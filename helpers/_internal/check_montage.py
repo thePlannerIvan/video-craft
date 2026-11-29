@@ -35,8 +35,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from montage import MIN_REUSE_GAP, ReuseLedger  # noqa: E402  唯一性只有一份实现
 
 PLAN_NAME = "montage-plan.json"

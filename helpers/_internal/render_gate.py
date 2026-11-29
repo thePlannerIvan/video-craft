@@ -39,8 +39,8 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 SURFACE_REL = "review/review-surface.json"
 SUBMISSIONS_REL = "review/review-submissions.json"

@@ -563,6 +563,19 @@
       font-size: 10.5px;
       color: var(--text-muted);
     }
+    .fb-card-time-badge {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 600;
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: var(--bg-input);
+      color: var(--text-secondary);
+      border: 1px solid var(--border);
+    }
+    .fb-card-time-badge.whole-step {
+      font-family: inherit;
+    }
     .fb-card-del {
       background: transparent;
       border: 1px solid transparent;
@@ -633,6 +646,60 @@
       border-color: var(--blue);
     }
     .mode-note { font-size: 10.5px; line-height: 1.4; color: var(--text-muted); }
+    .fb-meta-area {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .time-pin-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      flex-wrap: wrap;
+      padding: 4px 7px;
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      background: var(--bg-input);
+      font-size: 11px;
+    }
+    .time-pin-badge {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+    .time-pin-badge.locked {
+      color: var(--blue);
+    }
+    .time-pin-badge.whole-step {
+      font-family: inherit;
+      color: var(--amber);
+    }
+    .time-pin-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .time-pin-btn {
+      background: var(--bg-card);
+      color: var(--text-secondary);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 2px 7px;
+      font-size: 10.5px;
+      cursor: pointer;
+    }
+    .time-pin-btn:hover {
+      border-color: var(--border-strong);
+      color: var(--text);
+    }
+    .time-pin-btn.active {
+      background: var(--accent-soft);
+      border-color: var(--blue);
+      color: var(--blue);
+      font-weight: 600;
+    }
     #fb-text {
       width: 100%;
       min-height: 64px;
@@ -925,8 +992,7 @@
       align-items: stretch;
     }
     .center-feedback-slot .feedback::before { display: none; }
-    .center-feedback-slot .feedback .mode { grid-area: meta; }
-    .center-feedback-slot .feedback #mode-note { grid-area: meta; }
+    .center-feedback-slot .feedback .fb-meta-area { grid-area: meta; }
     .center-feedback-slot .feedback #fb-text {
       grid-area: input;
       min-height: 54px;
@@ -1147,11 +1213,20 @@
       </div>
       <div id="right-feedback-slot" class="right-feedback-slot">
         <div class="feedback">
-          <div class="mode" id="fb-mode">
-            <button type="button" class="mode-tab active" data-mode="overall" id="mode-overall">整片意见</button>
-            <button type="button" class="mode-tab" data-mode="step" id="mode-step">当前屏 · <span id="fb-step">未选中</span></button>
+          <div class="fb-meta-area">
+            <div class="mode" id="fb-mode">
+              <button type="button" class="mode-tab active" data-mode="overall" id="mode-overall">整片意见</button>
+              <button type="button" class="mode-tab" data-mode="step" id="mode-step">当前屏 · <span id="fb-step">未选中</span></button>
+            </div>
+            <div class="time-pin-bar" id="time-pin-bar" hidden>
+              <span class="time-pin-badge unlocked" id="time-pin-badge">写意见时自动锁定时刻</span>
+              <div class="time-pin-actions">
+                <button type="button" class="time-pin-btn" id="btn-time-recapture">重抓时刻</button>
+                <button type="button" class="time-pin-btn" id="btn-time-scope">本段整体</button>
+              </div>
+            </div>
+            <p class="mode-note" id="mode-note" hidden></p>
           </div>
-          <p class="mode-note" id="mode-note" hidden></p>
           <textarea id="fb-text" placeholder="写下修改意见"></textarea>
           <div id="stale-note" hidden></div>
           <div class="feedback-side-controls">
@@ -1968,10 +2043,14 @@
       choreoOverrides: {},     // { [stepId]: { focusMode, steps: { [snum]: { anim, camera, subDelayMs, relStartSec, cue } } } }
       svgEdits: {},            // { [stepId]: [ { id, type, value, dx, dy } ] }
       annotations: {},         // { [stepId]: [ { idx, xPct, yPct, wPct, hPct } ] }
-      pendingDraftStep: null
+      pendingDraftStep: null,
+      lockedTimeMs: null,
+      lockedTarget: null,
+      timeScope: "timestamp"   // "timestamp" | "step"
     };
 
     let fbMode = "overall";
+    let lastDisplayTimeMs = 0;
     const DRAFT_REL = "review/review-draft.json";
     let draftTimer = null;
     let review = null;
@@ -1988,6 +2067,104 @@
     function fmt(ms) {
       const s = Math.round(ms / 1000);
       return `${pad(Math.floor(s / 60))}:${pad(s % 60)}`;
+    }
+    function fmtTimestamp(ms) {
+      const clamped = Math.max(0, Number(ms) || 0);
+      const totalTenths = Math.floor(clamped / 100);
+      const tenths = totalTenths % 10;
+      const totalSec = Math.floor(totalTenths / 10);
+      return `${pad(Math.floor(totalSec / 60))}:${pad(totalSec % 60)}.${tenths}`;
+    }
+    function getCurrentPlaybackMs() {
+      if (stageViewMode === "live") {
+        return Math.max(0, Math.round(liveStage.currentMs || 0));
+      }
+      const readyMs = (el) => (el && el.getAttribute("src") && (el.readyState || 0) > 0)
+        ? Math.max(0, Math.round((el.currentTime || 0) * 1000))
+        : null;
+      const compVid = document.getElementById("composite-video-player");
+      const spkVid = document.getElementById("stage-speaker-video");
+      const compMs = readyMs(compVid);
+      if (stageViewMode === "composite" && compMs !== null) return compMs;
+      if (spkVid && !spkVid.hidden) {
+        const spkMs = readyMs(spkVid);
+        if (spkMs !== null) return spkMs;
+      }
+      if (compMs !== null) return compMs;
+      return Math.max(0, Math.round(lastDisplayTimeMs || 0));
+    }
+    function syncTimePinUi() {
+      const bar = document.getElementById("time-pin-bar");
+      const badge = document.getElementById("time-pin-badge");
+      const recaptureBtn = document.getElementById("btn-time-recapture");
+      const scopeBtn = document.getElementById("btn-time-scope");
+      if (!bar || !badge || !recaptureBtn || !scopeBtn) return;
+      if (fbMode !== "step") {
+        bar.hidden = true;
+        return;
+      }
+      bar.hidden = false;
+      if (state.timeScope === "step") {
+        badge.textContent = "本段整体";
+        badge.className = "time-pin-badge whole-step";
+        scopeBtn.textContent = "锁定此刻";
+        scopeBtn.classList.add("active");
+        recaptureBtn.hidden = true;
+      } else if (state.lockedTimeMs !== null) {
+        badge.textContent = `@ ${fmtTimestamp(state.lockedTimeMs)}`;
+        badge.className = "time-pin-badge locked";
+        scopeBtn.textContent = "本段整体";
+        scopeBtn.classList.remove("active");
+        recaptureBtn.hidden = false;
+      } else {
+        badge.textContent = "写意见时自动锁定时刻";
+        badge.className = "time-pin-badge unlocked";
+        scopeBtn.textContent = "本段整体";
+        scopeBtn.classList.remove("active");
+        recaptureBtn.hidden = false;
+      }
+    }
+    function resolveUnitId(st, chapterId, stepId) {
+      return st?.unitId
+        || window.__REVIEW_DATA__?.binding?.units?.find(u => u.sourceId === stepId && u.chapterId === chapterId)?.unitId
+        || null;
+    }
+    function applyFeedbackTarget(st) {
+      if (!st) return;
+      document.querySelectorAll(".step").forEach((e) => e.classList.remove("active"));
+      if (st.domEl) {
+        st.domEl.classList.add("active");
+        st.domEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+      state.chapter = st.chapterId || "";
+      state.step = st.id;
+      state.stepIndex = st.step;
+      state.durationMs = st.durationMs;
+      state.caption = st.caption || "";
+      document.getElementById("fb-step").textContent = st.id;
+    }
+    function lockFeedbackTarget() {
+      const st = state.currentScreenObj;
+      const chapter = st?.chapterId ?? state.chapter ?? "";
+      const step = st?.id ?? state.step ?? null;
+      state.timeScope = "timestamp";
+      state.lockedTimeMs = getCurrentPlaybackMs();
+      state.lockedTarget = step ? {
+        chapter,
+        step,
+        stepIndex: st?.step ?? state.stepIndex ?? null,
+        durationMs: st?.durationMs ?? state.durationMs ?? 0,
+        caption: st?.caption || "",
+        unitId: resolveUnitId(st, chapter, step),
+        screenObj: st || null,
+      } : null;
+      syncTimePinUi();
+    }
+    function resetTimeLock() {
+      state.lockedTimeMs = null;
+      state.lockedTarget = null;
+      state.timeScope = "timestamp";
+      syncTimePinUi();
     }
 
     function label(message, kind = "") {
@@ -2087,6 +2264,7 @@
       text.placeholder = mode === "overall" ? "写下修改意见" : "针对当前屏写下意见";
       const noteEl = document.getElementById("mode-note");
       if (noteEl) { noteEl.textContent = ""; noteEl.hidden = true; }
+      syncTimePinUi();
     }
 
     async function resolveSubmissionsRel() {
@@ -2259,6 +2437,18 @@
         tagBadge.className = "fb-card-badge";
         tagBadge.textContent = isOverall ? "整片" : `当前屏 · ${rec.stepId}`;
         badgeWrap.appendChild(tagBadge);
+
+        if (!isOverall && rec.timeScope !== "step" && typeof rec.playbackTimeMs === "number" && Number.isFinite(rec.playbackTimeMs) && rec.playbackTimeMs >= 0) {
+          const tsBadge = document.createElement("span");
+          tsBadge.className = "fb-card-time-badge";
+          tsBadge.textContent = `@ ${fmtTimestamp(rec.playbackTimeMs)}`;
+          badgeWrap.appendChild(tsBadge);
+        } else if (!isOverall && rec.timeScope === "step") {
+          const tsBadge = document.createElement("span");
+          tsBadge.className = "fb-card-time-badge whole-step";
+          tsBadge.textContent = "本段整体";
+          badgeWrap.appendChild(tsBadge);
+        }
 
         if (rec.type && rec.type !== "general") {
           const typeTag = document.createElement("span");
@@ -2698,6 +2888,7 @@
     let globalTotalDurationMs = 0;
 
     function updateScrubberDisplay(timeMs) {
+      lastDisplayTimeMs = Math.max(0, Number(timeMs) || 0);
       const tot = globalTotalDurationMs || (state.currentScreenObj ? state.currentScreenObj.durationMs : 1000) || 1;
       const pct = Math.min(100, Math.max(0, (timeMs / tot) * 100));
       const prog = document.getElementById("timeline-progress");
@@ -2710,12 +2901,21 @@
       }
     }
 
+    function stepEndMs(st) {
+      return Number.isFinite(Number(st?.endMs))
+        ? Number(st.endMs)
+        : (Number(st?.startMs) || 0) + (Number(st?.durationMs) || 0);
+    }
+    function findScreenAtMs(ms) {
+      return allScreensList.find(s => ms >= (Number(s.startMs) || 0) && ms < stepEndMs(s));
+    }
+
     // 活舞台的唯一时钟：bridge 每 200ms 报一次 time，进度条、字幕、当前屏都由它走。
     liveStage.setClock((ms, paused) => {
       if (stageViewMode !== "live") return;
       updateScrubberDisplay(ms);
-      const active = allScreensList.find(s => ms >= s.startMs && ms < s.endMs);
-      if (active && state.currentScreenObj?.id !== active.id) switchToScreen(active, false);
+      const active = findScreenAtMs(ms);
+      if (active && state.currentScreenObj?.id !== active.id) switchToScreen(active, false, { preserveLock: true });
       if (state.currentScreenObj) updateStageSubtitle(state.currentScreenObj, ms / 1000);
       const isPlaying = !paused;
       if (isGlobalPlaying !== isPlaying) {
@@ -2745,19 +2945,16 @@
       });
     }
 
-    async function switchToScreen(st, seekVideo = true) {
+    async function switchToScreen(st, seekVideo = true, options = {}) {
       if (!st) return;
-      document.querySelectorAll(".step").forEach((e) => e.classList.remove("active"));
-      if (st.domEl) {
-        st.domEl.classList.add("active");
-        st.domEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      const preserveLock = Boolean(options && options.preserveLock);
+      const isLocked = preserveLock && fbMode === "step" && state.lockedTimeMs !== null;
+      if (!preserveLock || (!isLocked && state.step !== st.id)) {
+        resetTimeLock();
       }
-      state.chapter = st.chapterId || "";
-      state.step = st.id;
-      state.stepIndex = st.step;
-      state.durationMs = st.durationMs;
-      state.caption = st.caption || "";
-      document.getElementById("fb-step").textContent = st.id;
+      if (!isLocked) {
+        applyFeedbackTarget(st);
+      }
 
       await loadScreenSvg(st, seekVideo);
       if (seekVideo && stageViewMode === "live") liveStage.seek((st.startMs || 0) / 1000);
@@ -2789,9 +2986,9 @@
       if (stageViewMode === "live") liveStage.seek(targetSec);
 
       // 寻找对应的 Screen
-      const targetScreen = allScreensList.find(s => targetMs >= s.startMs && targetMs < s.endMs) || allScreensList[0];
+      const targetScreen = findScreenAtMs(targetMs) || allScreensList[0];
       if (targetScreen && (!state.currentScreenObj || state.currentScreenObj.id !== targetScreen.id)) {
-        await switchToScreen(targetScreen, false);
+        await switchToScreen(targetScreen, false, { preserveLock: true });
       }
       updateStageSubtitle(targetScreen, targetSec);
       syncDemoProxyAt(targetSec, isGlobalPlaying);
@@ -3260,7 +3457,7 @@
         } catch {}
       }
       updateStageSubtitle(st, curT);
-      if (stageViewMode !== "live" || seekVideo) updateScrubberDisplay(st.startMs || 0);
+      if (seekVideo) updateScrubberDisplay(st.startMs || 0);
     }
 
     let speakerSyncRaf = null;
@@ -3344,7 +3541,7 @@
               const curIdx = allScreensList.findIndex(s => s.id === st.id);
               if (curIdx >= 0 && curIdx < allScreensList.length - 1) {
                 const nextScreen = allScreensList[curIdx + 1];
-                switchToScreen(nextScreen, false).then(() => {
+                switchToScreen(nextScreen, false, { preserveLock: true }).then(() => {
                   const nextSvgEl = document.querySelector("#svg-stage-host > svg");
                   if (nextSvgEl) playWithSpeakerOrTimers(nextScreen, nextSvgEl, null, true);
                 });
@@ -3630,16 +3827,8 @@
               <div class="step-caption">这一屏内容暂无法显示</div>`;
           }
           el.addEventListener("click", async () => {
-            document.querySelectorAll(".step").forEach((e) => e.classList.remove("active"));
-            el.classList.add("active");
-            state.chapter = ch.id;
-            state.step = st.id;
-            state.stepIndex = st.step;
-            state.durationMs = st.durationMs;
-            state.caption = st.caption || "";
-            document.getElementById("fb-step").textContent = st.id;
             setMode("step");
-            await loadScreenSvg(st, true);
+            await switchToScreen(st, true);
             if (spkVid && !spkVid.hidden && spkVid.src) {
               const svgEl = document.querySelector("#svg-stage-host > svg");
               if (svgEl) playWithSpeakerOrTimers(st, svgEl, null, false);
@@ -3744,6 +3933,7 @@
 
     function buildRecord(text) {
       const stale = staleNoted ? { stale: true, ...(loadedTimelineId ? { stale_timeline: loadedTimelineId } : {}) } : {};
+      const liveMs = getCurrentPlaybackMs();
       const common = {
         type: "general",
         text,
@@ -3753,33 +3943,48 @@
         batchId: "review-" + new Date().toISOString().slice(0, 10) + "-1",
         createdAt: new Date().toISOString(),
         snapshot: window.__REVIEW_DATA__?.snapshot || loadedTimelineId,
-        playbackTimeMs: stageViewMode === "live" ? Math.round(liveStage.currentMs) : Math.round((document.getElementById("composite-video-player").currentTime ||
-          document.getElementById("stage-speaker-video").currentTime || 0) * 1000),
+        playbackTimeMs: liveMs,
       };
       if (fbMode === "overall") {
         // adjustments 是**所有**记录都要带的字段：整片意见同样可能伴随画布微调，
         // 少了它，不选屏时做的改动就没有出口（2026-10-16 的实际事故）。
         return { phase: "overall", ...stale, ...common, adjustments: collectAdjustments() };
       }
+      const target = (state.lockedTimeMs !== null && state.lockedTarget) ? state.lockedTarget : null;
+      const targetScreen = target?.screenObj || state.currentScreenObj;
+      const targetChapter = target ? target.chapter : state.chapter;
+      const targetStep = target ? target.step : state.step;
+      const targetStepIndex = target ? target.stepIndex : state.stepIndex;
+      const targetDurationMs = target ? target.durationMs : state.durationMs;
       const active = document.querySelector(".step.active .step-caption");
-      return {
-        unitId: state.currentScreenObj?.unitId || window.__REVIEW_DATA__?.binding?.units?.find(u => u.sourceId === state.step && u.chapterId === state.chapter)?.unitId || null,
-        chapterId: state.chapter,
-        stepId: state.step,
-        animationAnchor: (() => {
-          const t = common.playbackTimeMs / 1000;
-          const cues = state.currentScreenObj?.cues || (window.__REVIEW_DATA__?.captions || [])
-            .filter(c => c.startMs >= (state.currentScreenObj?.startMs || 0) && c.startMs < (state.currentScreenObj?.endMs || 0))
-            .map(c => ({ relStartSec: c.start - (state.currentScreenObj?.startMs || 0) / 1000 }));
-          let index = -1;
-          cues.forEach((c, i) => { if (t >= (state.currentScreenObj.startMs || 0) / 1000 + (c.relStartSec || 0)) index = i; });
-          return { stepId: state.step, cueIndex: index < 0 ? null : index, timeMs: common.playbackTimeMs };
-        })(),
-        stepIndex: state.stepIndex,
-        caption: active ? active.textContent : "",
-        durationMs: state.durationMs,
-        ...stale,
+      const targetCaption = target ? target.caption : (active ? active.textContent : "");
+      const targetUnitId = target?.unitId || resolveUnitId(targetScreen, targetChapter, targetStep);
+      const stepTimeMs = state.timeScope === "step"
+        ? Math.max(0, Math.round(targetScreen?.startMs ?? liveMs))
+        : Math.max(0, Math.round(state.lockedTimeMs !== null ? state.lockedTimeMs : liveMs));
+      const stepCommon = {
         ...common,
+        playbackTimeMs: stepTimeMs,
+        timeScope: state.timeScope,
+      };
+      return {
+        unitId: targetUnitId,
+        chapterId: targetChapter,
+        stepId: targetStep,
+        animationAnchor: (() => {
+          const t = stepTimeMs / 1000;
+          const cues = targetScreen?.cues || (window.__REVIEW_DATA__?.captions || [])
+            .filter(c => c.startMs >= (targetScreen?.startMs || 0) && c.startMs < stepEndMs(targetScreen))
+            .map(c => ({ relStartSec: c.start - (targetScreen?.startMs || 0) / 1000 }));
+          let index = -1;
+          cues.forEach((c, i) => { if (t >= (targetScreen?.startMs || 0) / 1000 + (c.relStartSec || 0)) index = i; });
+          return { stepId: targetStep, cueIndex: index < 0 ? null : index, timeMs: stepTimeMs };
+        })(),
+        stepIndex: targetStepIndex,
+        caption: targetCaption,
+        durationMs: targetDurationMs,
+        ...stale,
+        ...stepCommon,
         adjustments: collectAdjustments(),
       };
     }
@@ -3800,7 +4005,28 @@
       await review.write(doc);
     }
 
-    document.getElementById("fb-text").addEventListener("focus", pauseGlobalPlayback);
+    function handleFeedbackFocus() {
+      pauseGlobalPlayback();
+      if (fbMode === "step" && state.timeScope !== "step" && state.lockedTimeMs === null) {
+        lockFeedbackTarget();
+      }
+    }
+    document.getElementById("fb-text").addEventListener("focus", handleFeedbackFocus);
+    document.getElementById("btn-time-recapture").addEventListener("click", () => {
+      if (state.currentScreenObj) applyFeedbackTarget(state.currentScreenObj);
+      lockFeedbackTarget();
+    });
+    document.getElementById("btn-time-scope").addEventListener("click", () => {
+      if (state.currentScreenObj) applyFeedbackTarget(state.currentScreenObj);
+      if (state.timeScope === "step") {
+        lockFeedbackTarget();
+      } else {
+        state.timeScope = "step";
+        state.lockedTimeMs = null;
+        state.lockedTarget = null;
+        syncTimePinUi();
+      }
+    });
     let saving = false;
     async function save() {
       if (saving) return;
@@ -3843,6 +4069,10 @@
         label(`已写入 · ${hhmmss} · 本批 ${records.length} 条${wakeNote}`, "ok");
         if (staleNoted) noteStaleFree("内容已更新，请刷新。", { withReload: true });
         document.getElementById("fb-text").value = "";
+        resetTimeLock();
+        if (fbMode === "step" && state.currentScreenObj && state.currentScreenObj.id !== state.step) {
+          applyFeedbackTarget(state.currentScreenObj);
+        }
         await clearDraft();
       } catch (e) {
         label(`保存失败：${e.message}`, "error");

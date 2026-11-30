@@ -357,6 +357,104 @@ class InboxCase(SurfaceWrittenCase):
         self.assertFalse(receipt["ok"])
         self.assertIn("unitId 不在当前审阅快照", receipt["rejected"][0]["reason"])
 
+    def test_old_snapshot_stale_unit_records_are_skipped_while_current_records_import(self):
+        (self.project / "review" / "review_data.json").write_text(json.dumps({
+            "snapshot": "snap-v2",
+            "binding": {"version": "video-craft-binding/1.0.0", "units": [
+                {"unitId": "visual:hero", "chapterId": "intro"},
+                {"unitId": "visual:moved", "chapterId": "body"},
+            ]}
+        }), encoding="utf-8")
+        post_submissions(self.project, [
+            dict(RECORD, unitId="visual:deleted", chapterId="intro", snapshot="snap-v1", text="已删旧段"),
+            dict(RECORD, unitId="visual:moved", chapterId="intro", snapshot="snap-v1", text="重排前旧章节"),
+            dict(RECORD, unitId="visual:hero", chapterId="intro", snapshot="snap-v2", text="本轮有效意见"),
+        ])
+        receipt = INBOX.import_submissions(self.project)
+        self.assertTrue(receipt["ok"], receipt)
+        self.assertEqual(receipt["rejected"], [])
+        self.assertEqual(len(receipt["skipped"]), 2)
+        for item in receipt["skipped"]:
+            self.assertEqual(item["reason"], "历史反馈（旧快照且段落已变更，已跳过）")
+        self.assertEqual(len(receipt["imported"]), 1)
+        written = self.lines("intro.jsonl")
+        self.assertEqual(len(written), 1)
+        self.assertEqual(written[0]["text"], "本轮有效意见")
+
+    def test_current_snapshot_or_empty_text_is_still_strictly_rejected(self):
+        (self.project / "review" / "review_data.json").write_text(json.dumps({
+            "snapshot": "snap-v2",
+            "binding": {"version": "video-craft-binding/1.0.0", "units": [
+                {"unitId": "visual:hero", "chapterId": "intro"},
+            ]}
+        }), encoding="utf-8")
+        post_submissions(self.project, [
+            dict(RECORD, unitId="visual:missing", chapterId="intro", snapshot="snap-v2", text="当前快照缺段"),
+            dict(RECORD, unitId="visual:missing", chapterId="intro", text="无快照缺段"),
+            dict(RECORD, unitId="visual:hero", chapterId="other", snapshot="snap-v2", text="当前快照错章"),
+            dict(RECORD, unitId="visual:missing", chapterId="intro", snapshot="snap-v1", text="   "),
+        ])
+        receipt = INBOX.import_submissions(self.project)
+        self.assertFalse(receipt["ok"])
+        self.assertEqual(receipt["skipped"], [])
+        self.assertEqual(len(receipt["rejected"]), 4)
+        self.assertIn("unitId 不在当前审阅快照", receipt["rejected"][0]["reason"])
+        self.assertIn("unitId 不在当前审阅快照", receipt["rejected"][1]["reason"])
+        self.assertIn("unitId 与 chapterId 不匹配", receipt["rejected"][2]["reason"])
+        self.assertIn("反馈内容为空", receipt["rejected"][3]["reason"])
+        self.assertFalse((self.project / "feedback").exists())
+
+    def test_cli_exits_zero_when_only_old_snapshot_records_are_skipped(self):
+        import contextlib
+        import io
+        (self.project / "review" / "review_data.json").write_text(json.dumps({
+            "snapshot": "snap-v2",
+            "binding": {"version": "video-craft-binding/1.0.0", "units": [
+                {"unitId": "visual:hero", "chapterId": "intro"},
+            ]}
+        }), encoding="utf-8")
+        post_submissions(self.project, [
+            dict(RECORD, unitId="visual:deleted", chapterId="intro", snapshot="snap-v1", text="旧段落意见"),
+            dict(RECORD, unitId="visual:hero", chapterId="intro", snapshot="snap-v2", text="新段落意见"),
+        ])
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = INBOX.main([str(self.project)])
+        self.assertEqual(rc, 0, buf.getvalue())
+        payload = json.loads(buf.getvalue())
+        self.assertTrue(payload["ok"])
+        self.assertEqual(len(payload["skipped"]), 1)
+        self.assertEqual(len(payload["imported"]), 1)
+
+    def test_route_of_distinguishes_import_skip_and_reject(self):
+        (self.project / "review" / "review_data.json").write_text(json.dumps({
+            "snapshot": "snap-v2",
+            "binding": {"version": "video-craft-binding/1.0.0", "units": [
+                {"unitId": "visual:hero", "chapterId": "intro"},
+            ]}
+        }), encoding="utf-8")
+        fname, routed, err = INBOX.route_of(
+            dict(RECORD, unitId="visual:hero", chapterId="intro", snapshot="snap-v2"),
+            self.project,
+        )
+        self.assertEqual(fname, "intro.jsonl")
+        self.assertIsNone(err)
+        self.assertEqual(routed["unitId"], "visual:hero")
+
+        fname, routed, err = INBOX.route_of(
+            dict(RECORD, unitId="visual:deleted", chapterId="intro", snapshot="snap-v1", text="旧段落意见"),
+            self.project,
+        )
+        self.assertIsNone(fname)
+        self.assertIsNone(err)
+
+        fname, routed, err = INBOX.route_of(
+            dict(RECORD, unitId="visual:missing", chapterId="intro", snapshot="snap-v2", text="当前快照缺段"),
+            self.project,
+        )
+        self.assertIsNone(fname)
+        self.assertIn("unitId 不在当前审阅快照", err)
+
     def test_garbage_submissions_are_refused_not_written(self):
         path = post_submissions(self.project, [])
         path.write_text("not json", encoding="utf-8")

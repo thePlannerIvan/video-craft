@@ -112,6 +112,34 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(how, "digest")
         self.assertFalse(entry.get("projected"))
 
+    def test_write_plan_prunes_stale_edl_entries_and_keeps_same_edl_entries(self):
+        digest = _edl.edl_digest(self.edit / "edl.json")
+        (self.edit / "segment_durations.json").write_text(json.dumps({
+            "stale_preview": {"durations": [1.0], "total_s": 1.0, "edl_sha256": "deadbeef", "fps": 30.0},
+            "cut": {"durations": [25.1, 5.866667], "total_s": 30.966667, "edl_sha256": digest, "fps": 30.0},
+        }), encoding="utf-8")
+        duration_plan.write_plan(self.edit, fps=30.0)
+        blob = json.loads((self.edit / "segment_durations.json").read_text(encoding="utf-8"))
+        self.assertNotIn("stale_preview", blob)
+        self.assertIn("cut", blob)
+        self.assertIn("plan", blob)
+
+    def test_write_plan_keeps_legacy_raw_digest_entry_while_pruning_stale(self):
+        canonical_digest = _edl.edl_digest(self.edit / "edl.json")
+        raw_digest = _edl.edl_raw_digest(self.edit / "edl.json")
+        self.assertNotEqual(canonical_digest, raw_digest)
+        (self.edit / "segment_durations.json").write_text(json.dumps({
+            "older_edl": {"durations": [1.0], "total_s": 1.0, "edl_sha256": "deadbeef", "fps": 30.0},
+            "legacy_final": {"durations": [25.1, 5.866667], "total_s": 30.966667, "edl_sha256": raw_digest, "fps": 30.0},
+            "canonical_cut": {"durations": [25.1, 5.866667], "total_s": 30.966667, "edl_sha256": canonical_digest, "fps": 30.0},
+        }), encoding="utf-8")
+        duration_plan.write_plan(self.edit, fps=30.0)
+        blob = json.loads((self.edit / "segment_durations.json").read_text(encoding="utf-8"))
+        self.assertNotIn("older_edl", blob)
+        self.assertIn("legacy_final", blob)
+        self.assertIn("canonical_cut", blob)
+        self.assertIn("plan", blob)
+
 
 if __name__ == "__main__":
     unittest.main()

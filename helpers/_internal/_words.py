@@ -14,6 +14,7 @@ the EDL contracts can never disagree about what "the same text" means.
 from __future__ import annotations
 
 import json
+import re
 import unicodedata
 from pathlib import Path
 
@@ -128,3 +129,39 @@ def words_inside(words: list[dict], lo: float, hi: float,
 
 def text_of(words: list[dict]) -> str:
     return "".join(w["text"] for w in words)
+
+
+def clean_text(text: str) -> str:
+    """Collapse whitespace and strip spaces between adjacent CJK characters/punctuation."""
+    text = " ".join(text.split())
+    text = re.sub(
+        r"(?<=[\u4e00-\u9fff\u3000-\u303f])\s+(?=[\u4e00-\u9fff\u3000-\u303f])",
+        "",
+        text,
+    )
+    text = re.sub(r"([，。！？、；：])\s+", r"\1", text)
+    text = re.sub(r"\s+([，。！？、；：])", r"\1", text)
+    return text.strip()
+
+
+def join_tokens(tokens: list[str]) -> str:
+    """Join CJK tokens without spaces while keeping Latin words readable."""
+    result = ""
+    previous = ""
+    for raw in tokens:
+        text = clean_text(raw)
+        if not text:
+            continue
+        if not result:
+            result = text
+        elif re.search(r"[A-Za-z0-9]", text) or re.search(r"[A-Za-z0-9]", previous):
+            if re.fullmatch(r"[A-Za-z0-9~～]+", previous) and re.fullmatch(r"[\u4e00-\u9fff]+", text):
+                result += text
+            elif previous in {"C", "端"} or text in {"端"}:
+                result += text
+            else:
+                result += " " + text
+        else:
+            result += text
+        previous = text
+    return clean_text(result)

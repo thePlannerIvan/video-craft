@@ -105,6 +105,22 @@ class SelectRenderRecordTests(unittest.TestCase):
         tag, _entry, how = EDL_LIB.select_render_record(blob, self.DIGEST, legacy_digest=legacy)
         self.assertEqual((tag, how), ("v2", "digest"))
 
+    def test_prune_stale_duration_records_keeps_accepted_digests(self):
+        legacy = hashlib.sha256(b"legacy-raw-edl").hexdigest()
+        older = hashlib.sha256(b"older-edl").hexdigest()
+        blob = {
+            "older": record([4.0], older),
+            "legacy": record([8.4] * 10, legacy),
+            "current": record([8.4] * 10, self.DIGEST),
+        }
+        pruned = EDL_LIB.prune_stale_duration_records(
+            blob, self.DIGEST, accepted_digests=(self.DIGEST, legacy)
+        )
+        self.assertEqual(pruned, ["older"])
+        self.assertNotIn("older", blob)
+        self.assertIn("legacy", blob)
+        self.assertIn("current", blob)
+
 
 class FixtureTests(unittest.TestCase):
     def setUp(self) -> None:

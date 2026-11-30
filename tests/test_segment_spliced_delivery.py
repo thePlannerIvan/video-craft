@@ -711,6 +711,75 @@ class ReviewFixesIntegrationTests(unittest.TestCase):
             self.assertTrue((proj / "成品" / f"{proj.name}_人物成片.mp4").is_file())
             self.assertTrue((proj / "成品" / f"{proj.name}_画面成片.mp4").is_file())
 
+    def test_light_canvas_storyboard_picks_voice_polish_and_auto_upgrades_projected_timeline(self) -> None:
+        """Storyboard split delivery on #EAEAEF canvas picks voice_polish.wav & upgrades projected timeline <= 0.10s."""
+        with tempfile.TemporaryDirectory() as td:
+            proj = (Path(td) / "sb_light_upgrade").resolve()
+            (proj / "edit" / "transcripts").mkdir(parents=True)
+            (proj / "edit" / "_engineering").mkdir(parents=True)
+            (proj / "timeline").mkdir(parents=True)
+            (proj / "material").mkdir(parents=True)
+
+            src_media = proj / "raw.mp4"
+            src_media.write_bytes(b"raw")
+            edl = proj / "edit" / "edl.json"
+            edl.write_text(json.dumps({
+                "sources": {"A": str(src_media)},
+                "ranges": [{"source": "A", "start": 0.0, "end": 2.0}],
+            }), encoding="utf-8")
+            (proj / "edit" / "transcripts" / "A.json").write_text(json.dumps({
+                "words": [{"type": "word", "text": "浅色极简演示", "start": 0.2, "end": 1.6}],
+            }, ensure_ascii=False), encoding="utf-8")
+            digest = edl_digest(edl)
+            (proj / "edit" / "segment_durations.json").write_text(json.dumps({
+                "plan": {"durations": [2.0], "total_s": 2.0, "edl_sha256": digest, "fps": 30.0, "projected": True},
+                "final": {"durations": [2.06], "total_s": 2.06, "edl_sha256": digest},
+            }), encoding="utf-8")
+            grouping = proj / "timeline" / "grouping.json"
+            grouping.write_text(json.dumps({
+                "chapters": [{"id": "ch01", "title": "演示", "steps": [{"id": "S01", "cueIndices": [0]}]}],
+            }, ensure_ascii=False), encoding="utf-8")
+
+            subprocess.run([sys.executable, str(HELPERS / "srt_export.py"), str(proj / "edit"), "--prepare", "--time-source", "projected"], check=True, capture_output=True)
+            (proj / "edit" / "semantic_lines.txt").write_text("浅色极简演示\n", encoding="utf-8")
+            subprocess.run([sys.executable, str(HELPERS / "srt_export.py"), str(proj / "edit"), "--lock"], check=True, capture_output=True)
+            subprocess.run([sys.executable, str(HELPERS / "srt_export.py"), str(proj / "edit"), "--build"], check=True, capture_output=True)
+            tl_path = proj / "timeline" / "timeline.json"
+            subprocess.run([
+                sys.executable, str(HELPERS / "timeline_derive.py"), str(proj / "edit"),
+                "--grouping", str(grouping), "--output-timeline", str(tl_path),
+            ], check=True, capture_output=True)
+            self.assertEqual(json.loads(tl_path.read_text(encoding="utf-8"))["timeSource"], "projected")
+
+            _make_person_video(proj / "edit" / "cut.mp4", size="720x1280", dur=2.06)
+            vp_wav = proj / "edit" / "_engineering" / "voice_polish.wav"
+            _make_tone_audio(vp_wav, dur=2.06, freq=320, codec="pcm_s16le")
+            _make_tone_audio(proj / "edit" / "_engineering" / "review_audio.m4a", dur=2.06, freq=220)
+            _make_color_video(proj / "material" / "bento_bg.mp4", size="1920x1080", dur=3.0, color="0xEAEAEF")
+            (proj / "frame.json").write_text(json.dumps({
+                "canvas": {"w": 1920, "h": 1080, "fps": 30},
+                "personSlot": {"x": 0, "y": 0, "w": 520, "h": 1080},
+                "captionSafe": {"x": 0, "y": 880, "w": 1920, "h": 200},
+            }), encoding="utf-8")
+            (proj / "storyboard.json").write_text(json.dumps({
+                "version": "storyboard/3",
+                "canvas": {"width": 1920, "height": 1080, "fps": 30},
+                "shots": [{
+                    "id": "V01", "kind": "footage", "engine": "ffmpeg-cut",
+                    "startSec": 0.0, "endSec": 2.06,
+                    "clip": "material/bento_bg.mp4", "clipIn": 0.0, "clipOut": 2.06,
+                }],
+            }), encoding="utf-8")
+
+            proc = _run_deliver(proj)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            report = json.loads((proj / "成品" / f"{proj.name}_核验报告.json").read_text(encoding="utf-8"))
+            self.assertTrue(report["ok"], report)
+            self.assertTrue(report["delivery_ok"], report)
+            self.assertEqual(Path(report["input_identities"]["audio"]["path"]).resolve(), vp_wav.resolve())
+            self.assertEqual(json.loads(tl_path.read_text(encoding="utf-8"))["timeSource"], "measured")
+            self.assertTrue((proj / "成品" / "delivery.json").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

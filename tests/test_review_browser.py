@@ -721,6 +721,207 @@ class ReviewBrowserTests(unittest.TestCase):
             finally:
                 browser.close()
 
+    def test_step_focus_locks_timestamp_without_scrub_drift_and_hides_in_overall(self):
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            try:
+                page = browser.new_page(viewport={"width": 1440, "height": 900})
+                page.route("**/localhost:5176/**", lambda route: route.abort())
+                page.route("**/cdn.jsdelivr.net/**", lambda route: route.abort())
+                page.goto(self.host["url"], wait_until="domcontentloaded")
+                page.wait_for_selector(".step", timeout=15000)
+                page.wait_for_function("() => !document.getElementById('fb-save').disabled", timeout=15000)
+
+                # ① 整片模式隐藏时刻锁定栏，提交后历史卡片不展示时刻徽标
+                self.assertTrue(page.locator("#time-pin-bar").is_hidden())
+                page.fill("#fb-text", "整片建议不该带时刻徽标")
+                page.click("#fb-save")
+                wait_records(submissions_file(self.project), 1)
+                self.assertEqual(page.locator("#fb-history-list .fb-card.overall-card .fb-card-time-badge").count(), 0)
+
+                # ② 切到当前屏并拖到 2.5s（12s 总长里的 2500/12000），聚焦输入框立即锁定
+                page.click(".step:nth-child(2)")
+                page.wait_for_function("() => document.getElementById('mode-step').classList.contains('active')")
+                self.assertTrue(page.locator("#time-pin-bar").is_visible())
+
+                scrub = page.locator("#timeline-scrubber-wrap").bounding_box()
+                self.assertIsNotNone(scrub)
+                page.mouse.click(scrub["x"] + scrub["width"] * (2500.0 / 12000.0), scrub["y"] + scrub["height"] / 2)
+                page.focus("#fb-text")
+                page.wait_for_function(
+                    "() => /^@ 00:02\\./.test(document.getElementById('time-pin-badge').textContent.trim())",
+                    timeout=5000,
+                )
+                locked_label = page.inner_text("#time-pin-badge").strip()
+
+                # ③ 写意见中途再拖动进度条到 0.8s，已锁定时刻不得漂移
+                page.mouse.click(scrub["x"] + scrub["width"] * (800.0 / 12000.0), scrub["y"] + scrub["height"] / 2)
+                self.assertEqual(page.inner_text("#time-pin-badge").strip(), locked_label)
+
+                page.fill("#fb-text", "画面元素在这一瞬太挤")
+                page.click("#fb-save")
+                wait_records(submissions_file(self.project), 2)
+
+                records = json.loads(submissions_file(self.project).read_text(encoding="utf-8"))["records"]
+                step_rec = records[1]
+                self.assertEqual(step_rec["timeScope"], "timestamp")
+                self.assertGreaterEqual(step_rec["playbackTimeMs"], 2000)
+                self.assertLess(step_rec["playbackTimeMs"], 3000)
+                self.assertEqual(step_rec["animationAnchor"]["timeMs"], step_rec["playbackTimeMs"])
+
+                # 提交后重置为未锁定态；历史卡片明文显示 @ 00:02.x
+                self.assertNotIn("@", page.inner_text("#time-pin-badge"))
+                if page.locator("#fb-history-list details.fb-history").count():
+                    page.click("#fb-history-list details.fb-history summary")
+                step_cards = page.locator("#fb-history-list .fb-card:not(.overall-card) .fb-card-time-badge")
+                self.assertEqual(step_cards.count(), 1)
+                self.assertTrue(step_cards.first.is_visible())
+                self.assertEqual(step_cards.first.inner_text().strip(), locked_label)
+            finally:
+                browser.close()
+
+    def test_step_recapture_whole_step_toggle_reset_and_legacy_history(self):
+        from playwright.sync_api import sync_playwright
+
+        submissions = submissions_file(self.project)
+        submissions.write_text(json.dumps({
+            "contract_version": "video-craft-review-submissions/1.0.0",
+            "surface": "video-craft/visual",
+            "records": [
+                {"chapterId": "intro", "stepId": "intro-001", "text": "旧记录带时刻", "playbackTimeMs": 1500, "status": "open"},
+                {"chapterId": "intro", "stepId": "intro-001", "text": "旧记录无时刻", "status": "open"},
+            ],
+        }, ensure_ascii=False), encoding="utf-8")
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            try:
+                page = browser.new_page(viewport={"width": 1440, "height": 900})
+                page.route("**/localhost:5176/**", lambda route: route.abort())
+                page.route("**/cdn.jsdelivr.net/**", lambda route: route.abort())
+                page.goto(self.host["url"], wait_until="domcontentloaded")
+                page.wait_for_selector(".step", timeout=15000)
+                page.wait_for_function("() => !document.getElementById('fb-save').disabled", timeout=15000)
+
+                # ① 历史记录兼容：旧记录带 playbackTimeMs 展示 @ 00:01.5，无 playbackTimeMs 优雅降级
+                if page.locator("#fb-history-list details.fb-history").count():
+                    page.click("#fb-history-list details.fb-history summary")
+                cards = page.locator("#fb-history-list .fb-card")
+                self.assertEqual(cards.count(), 2)
+                self.assertEqual(cards.nth(0).locator(".fb-card-time-badge").inner_text().strip(), "@ 00:01.5")
+                self.assertEqual(cards.nth(1).locator(".fb-card-time-badge").count(), 0)
+
+                # ② 选第一屏，拖到 1.5s 聚焦锁定，再拖到 3.2s 点重抓时刻
+                page.click(".step:nth-child(2)")
+                page.wait_for_function("() => document.getElementById('mode-step').classList.contains('active')")
+                scrub = page.locator("#timeline-scrubber-wrap").bounding_box()
+                self.assertIsNotNone(scrub)
+                page.mouse.click(scrub["x"] + scrub["width"] * (1500.0 / 12000.0), scrub["y"] + scrub["height"] / 2)
+                page.focus("#fb-text")
+                page.wait_for_function(
+                    "() => /^@ 00:01\\./.test(document.getElementById('time-pin-badge').textContent.trim())",
+                    timeout=5000,
+                )
+
+                page.mouse.click(scrub["x"] + scrub["width"] * (3200.0 / 12000.0), scrub["y"] + scrub["height"] / 2)
+                page.click("#btn-time-recapture")
+                page.wait_for_function(
+                    "() => /^@ 00:03\\./.test(document.getElementById('time-pin-badge').textContent.trim())",
+                    timeout=5000,
+                )
+
+                # ③ 切屏后锁定状态重置为未锁定
+                page.click(".step:nth-child(3)")
+                page.wait_for_function("() => document.getElementById('fb-step').textContent === 'intro-002'")
+                self.assertNotIn("@", page.inner_text("#time-pin-badge"))
+
+                # ④ 聚焦锁定后切到「本段整体」并提交
+                page.focus("#fb-text")
+                page.wait_for_function(
+                    "() => /^@ /.test(document.getElementById('time-pin-badge').textContent.trim())",
+                    timeout=5000,
+                )
+                page.click("#btn-time-scope")
+                self.assertEqual(page.inner_text("#time-pin-badge").strip(), "本段整体")
+                page.fill("#fb-text", "这一屏整体节奏再慢半拍")
+                page.click("#fb-save")
+                wait_records(submissions, 3)
+
+                records = json.loads(submissions.read_text(encoding="utf-8"))["records"]
+                whole_rec = records[2]
+                self.assertEqual(whole_rec["timeScope"], "step")
+                self.assertIsInstance(whole_rec["playbackTimeMs"], int)
+
+                if page.locator("#fb-history-list details.fb-history").count():
+                    page.click("#fb-history-list details.fb-history summary")
+                latest_badge = page.locator("#fb-history-list .fb-card").nth(2).locator(".fb-card-time-badge").inner_text().strip()
+                self.assertEqual(latest_badge, "本段整体")
+                self.assertNotIn("@", latest_badge)
+            finally:
+                browser.close()
+
+    def test_cross_step_scrub_preserves_locked_timestamp_and_step_binding(self):
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            try:
+                page = browser.new_page(viewport={"width": 1440, "height": 900})
+                page.route("**/localhost:5176/**", lambda route: route.abort())
+                page.route("**/cdn.jsdelivr.net/**", lambda route: route.abort())
+                page.goto(self.host["url"], wait_until="domcontentloaded")
+                page.wait_for_selector(".step", timeout=15000)
+                page.wait_for_function("() => !document.getElementById('fb-save').disabled", timeout=15000)
+
+                # ① 选中第 1 屏（intro-001，0..4s），拖到 2.2s 并聚焦输入框锁定时刻与第 1 屏绑定
+                page.click(".step:nth-child(2)")
+                page.wait_for_function("() => document.getElementById('fb-step').textContent === 'intro-001'")
+                scrub = page.locator("#timeline-scrubber-wrap").bounding_box()
+                self.assertIsNotNone(scrub)
+                page.mouse.click(scrub["x"] + scrub["width"] * (2200.0 / 12000.0), scrub["y"] + scrub["height"] / 2)
+                page.focus("#fb-text")
+                page.wait_for_function(
+                    "() => /^@ 00:02\\./.test(document.getElementById('time-pin-badge').textContent.trim())",
+                    timeout=5000,
+                )
+                locked_label = page.inner_text("#time-pin-badge").strip()
+
+                # ② 跨屏拖动进度条到第 2 屏（intro-002，6.5s），不得清零锁定时刻也不得改绑第 2 屏
+                page.mouse.click(scrub["x"] + scrub["width"] * (6500.0 / 12000.0), scrub["y"] + scrub["height"] / 2)
+                page.wait_for_function(
+                    "() => document.getElementById('global-time-display').textContent.startsWith('00:07') || document.getElementById('global-time-display').textContent.startsWith('00:06')",
+                    timeout=5000,
+                )
+                self.assertEqual(page.inner_text("#time-pin-badge").strip(), locked_label)
+                self.assertEqual(page.inner_text("#fb-step").strip(), "intro-001")
+
+                # ③ 提交反馈：落盘记录仍绑定第 1 屏且保留第 1 屏的精确锁定时刻
+                page.fill("#fb-text", "切到后面核对参考后，仍对第 1 屏这一刻提意见")
+                page.click("#fb-save")
+                wait_records(submissions_file(self.project), 1)
+
+                records = json.loads(submissions_file(self.project).read_text(encoding="utf-8"))["records"]
+                self.assertEqual(len(records), 1)
+                rec = records[0]
+                self.assertEqual(rec["chapterId"], "intro")
+                self.assertEqual(rec["stepId"], "intro-001")
+                self.assertEqual(rec["stepIndex"], 1)
+                self.assertEqual(rec["caption"], "第一屏要说的话")
+                self.assertEqual(rec["durationMs"], 4000)
+                self.assertEqual(rec["timeScope"], "timestamp")
+                self.assertGreaterEqual(rec["playbackTimeMs"], 2000)
+                self.assertLess(rec["playbackTimeMs"], 3000)
+                self.assertEqual(rec["animationAnchor"]["stepId"], "intro-001")
+                self.assertEqual(rec["animationAnchor"]["timeMs"], rec["playbackTimeMs"])
+
+                # 提交后解除锁定，同步为当前浏览的第 2 屏
+                self.assertNotIn("@", page.inner_text("#time-pin-badge"))
+                self.assertEqual(page.inner_text("#fb-step").strip(), "intro-002")
+            finally:
+                browser.close()
+
 
 if __name__ == "__main__":
     unittest.main()

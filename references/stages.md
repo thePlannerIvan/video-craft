@@ -74,13 +74,13 @@
 
 **先读**：[captions-and-audio.md](captions-and-audio.md)。
 
-**先出工程态**：`_internal/duration_plan.py <edit>` 生成帧量化 `projected` 记录；必要时 `_internal/render.py <edit>/edl.json -o <edit>/_engineering/cut.mp4 --preview --no-subtitles` 出工程底片（绝不写 `edit/cut.mp4` 占用正式名）。
+**先出工程态**：`_internal/duration_plan.py <edit>` 生成帧量化 `projected` 记录；一旦通过 `_internal/render.py <edit>/edl.json -o <edit>/_engineering/cut.mp4 --preview --no-subtitles` 渲染出工程底片（绝不写 `edit/cut.mp4` 占用正式名），**立即**用 `--time-source measured` 重建字幕与 `timeline/timeline.json`（保留已审 `captions_article.txt` 与 `semantic_lines.txt`：`--prepare --force-prepare --time-source measured` → `--lock` → `--build` → `timeline_derive.py` → `--check`），使审阅、声景卡点与交付自此共用同一实测时间脊柱。
 
 **Article-First 语义字幕流程**：
 1. `helpers/srt_export.py <edit> --prepare` → 校对 `captions_article.txt`（可选写 `caption_corrections.json`）→ 写 `semantic_lines.txt`（10–18 字，上限 20 字，不跨段）
-2. `helpers/srt_export.py <edit> --lock` → `--build` → `--check`
+2. `helpers/srt_export.py <edit> --lock` → `--build` → `--check`（渲染 `edit/_engineering/cut.mp4` 后补 `--time-source measured` 升级）
 
-**完成标准**：`edit/segment_durations.json` 已记录对齐当前 EDL 的帧量化 `projected` 时长，`edit/subtitles.srt` 已通过 `helpers/srt_export.py <edit> --check`（无单行超限或句间零空隙），且工程底片仅写入 `edit/_engineering/`（未占用 `edit/cut.mp4` 或 `成品/**`）。
+**完成标准**：`edit/segment_durations.json` 已记录对齐当前 EDL 的时长度量（已出 `cut.mp4` 时须已切至 `measured` 并同步重建字幕与 `timeline.json`；未渲前至少具 `projected`），`edit/subtitles.srt` 已通过 `helpers/srt_export.py <edit> --check`（无单行超限或句间零空隙），且工程底片仅写入 `edit/_engineering/`（未占用 `edit/cut.mp4` 或 `成品/**`）。
 
 ## 6. 建立唯一时间脊柱
 
@@ -125,7 +125,7 @@
 
 仅当**作者明确要求出片**且**满足 [review-and-delivery.md](review-and-delivery.md) 双轨出片授权之一（网页零漂移提交，或当轮对话明确指令导出传入 `--approve-in-chat --approval-note "<原话>"`）**时执行：
 - 渲染前置按 [visual-timeline.md](visual-timeline.md)「渲染前置」与 [remotion-engine.md](remotion-engine.md)「5. Remotion 四道确定性质量门禁」执行（先过 `_internal/render_gate.py`；历史兼容工程按 [visual-checks.md](visual-checks.md) 执行）；
-- **按段分流与双轨交付**：`python3 "<craft>/helpers/deliver.py" "<project>" --render [--approve-in-chat --approval-note "<原话>"]`（完整分轨输出、`--composite` 与核验流程见 [review-and-delivery.md](review-and-delivery.md)）；
+- **按段分流与双轨交付**：`python3 "<craft>/helpers/deliver.py" "<project>" --render [--approve-in-chat --approval-note "<原话>"]`（默认优先拾取 `edit/_engineering/voice_polish.wav` / `edit/voice_polish.wav`；深浅底图字幕安全区统一由构建期 `Q3_SAFEZONE` 守门；若 `timeline.json` 仍为 `projected`，交付前触发 `0.10s` 实测对齐熔断——偏差 `≤ 0.10s` 自动保留已审 `captions_article.txt` 并升级为 `measured`，超差则硬拦截；完整分轨输出、`--composite` 与核验流程见 [review-and-delivery.md](review-and-delivery.md)）；
 - **纯混剪独立三件套**（无 `storyboard.json` 分段拼合时）：`montage.py render --concat --out <成品/...> --deliver` + `montage.py voice-cut` + `srt_export.py --build --check` + `check_montage.py --video`（细节见 [montage-route.md](montage-route.md) 与 [review-and-delivery.md](review-and-delivery.md)）；
 - **发送前指纹**：`state_fingerprint.py capture` → 发送前 `verify`；核验真实文件首中尾帧、响度（标准见 [captions-and-audio.md](captions-and-audio.md)）、音轨、字幕与交付说明。
 

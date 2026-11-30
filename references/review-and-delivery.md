@@ -49,7 +49,9 @@ python3 "<craft>/helpers/review_inbox.py" "<project>"
 
 0. 若存在旧预览服务先停止释放资源；Remotion 工程按 [remotion-engine.md](remotion-engine.md)「5. Remotion 四道确定性质量门禁」先过前置门禁并写入 `/tmp` 临时成片后再原子移入目标位置；
 1. **`helpers/deliver.py <project> --render [--visual-audio <soundscape.wav>] [--approve-in-chat --approval-note "<原话>"]`**（或 `--visuals <已有画面>` 加来源证据/`--visuals-confirm-current`）：
-   - 先过 `render_gate.py`、`film.py verify`（含 `lookdev --verify`；空占位 `pages/` 目录自动跳过）；Remotion 工程经外部运行壳渲染动效段并过四道门禁，历史旧工程走只读兼容；
+   - 先过 `render_gate.py`、`film.py verify`（含 `lookdev --verify`；空占位 `pages/` 目录自动跳过）；Remotion 工程经外部运行壳渲染动效段并过四道门禁，历史旧工程走只读兼容；深色与浅色底图的字幕安全区统一由前置 `check_visual_quality.py` 的 `Q3_SAFEZONE` 几何门禁把关；
+   - **实测时间轴 `0.10s` 熔断（渲染/封装前）**：工程已在第 5 步渲染 `edit/_engineering/cut.mp4` 后应立即以 `--time-source measured` 重建字幕与 `timeline.json`。若交付时 `edit/edl.json` 存在而 `timeline.json` 仍标 `projected`：当实测与预演总长偏差 `≤ 0.10s` 时，`deliver.py` 自动保留已审 `edit/captions_article.txt` 原文并运行 `srt_export.py`（`--prepare --force-prepare --time-source measured` → `--lock` → `--build`）与 `timeline_derive.py` + `--check` 升级为 `measured`；偏差 `> 0.10s` 或缺少实测记录时硬拒绝并提前阻断渲染与打包；
+   - 默认音频拾取优先 **Voice Polish** 主产物（`edit/_engineering/voice_polish.wav` → `edit/voice_polish.wav`），再回退旧候选（`composition/assets/audio.m4a` → `edit/_engineering/review_audio.m4a`）；
    - 由 `helpers/frame.py resolve` 读取权威画框尺寸与人物孔位，按 `storyboard.json` 分流拼接：纯 `footage` 与 `screen-demo` 由 FFmpeg 直接从高清母版裁切（`screen-demo` 保留清晰文字保护），与动效渲染段毫秒级拼合；
    - 有真人口播与画面层时默认 **`--mode split` 分轨交付**（声音双轨归属与响度标准见 [captions-and-audio.md](captions-and-audio.md)）：
      1. `<片名>_人物成片.mp4`：优先无损流式复用高码率 `edit/cut.mp4` + **Voice Polish** 纯净人声；

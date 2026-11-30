@@ -32,7 +32,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent / "_internal"))
 import _edl  # noqa: E402
 from _words import CAPTION_MAX_CONTENT as MAX_CONTENT_CHARS  # noqa: E402
+from _words import clean_text as _clean_text  # noqa: E402
 from _words import content_len as _content_len  # noqa: E402
+from _words import join_tokens as _join_tokens  # noqa: E402
 from _words import normalize as _normalize_shared  # noqa: E402
 
 
@@ -52,6 +54,7 @@ SRT_NAME = "subtitles.srt"
 SRT_GAP_TRIM_S = 0.04
 SRT_MIN_GAP_S = 0.03
 SRT_MIN_CUE_S = 0.30
+MIN_CONTENT_CHARS = 1
 CONTRACT_VERSION = 2
 
 # Normalization is imported from _words, NOT redefined here. This module used to
@@ -82,41 +85,6 @@ def _sha256(path: Path) -> str:
 def _json_sha256(value: object) -> str:
     data = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(data).hexdigest()
-
-
-def _clean_text(text: str) -> str:
-    text = " ".join(text.split())
-    text = re.sub(
-        r"(?<=[\u4e00-\u9fff\u3000-\u303f])\s+(?=[\u4e00-\u9fff\u3000-\u303f])",
-        "",
-        text,
-    )
-    text = re.sub(r"([，。！？、；：])\s+", r"\1", text)
-    text = re.sub(r"\s+([，。！？、；：])", r"\1", text)
-    return text.strip()
-
-
-def _join_tokens(tokens: list[str]) -> str:
-    """Join CJK tokens without spaces while keeping Latin words readable."""
-    result = ""
-    previous = ""
-    for raw in tokens:
-        text = _clean_text(raw)
-        if not text:
-            continue
-        if not result:
-            result = text
-        elif re.search(r"[A-Za-z0-9]", text) or re.search(r"[A-Za-z0-9]", previous):
-            if re.fullmatch(r"[A-Za-z0-9~～]+", previous) and re.fullmatch(r"[\u4e00-\u9fff]+", text):
-                result += text
-            elif previous in {"C", "端"} or text in {"端"}:
-                result += text
-            else:
-                result += " " + text
-        else:
-            result += text
-        previous = text
-    return _clean_text(result)
 
 
 def _match_text(text: str) -> str:
@@ -688,6 +656,68 @@ def check_article_srt(edit_dir: Path, edl_path: Path | None = None,
     )
 
 
+def check_semantic_lines(edit_dir: Path, lines_path: Path | None = None, *,
+                         min_chars: int = MIN_CONTENT_CHARS,
+                         max_chars: int = MAX_CONTENT_CHARS,
+                         as_json: bool = False) -> int:
+    """Validate every non-empty line in `semantic_lines.txt` in one pass."""
+    if min_chars < 1 or max_chars < min_chars:
+        _fail(f"invalid content-character bounds: min={min_chars}, max={max_chars}")
+    lines_file = (lines_path or (edit_dir / LINES_NAME)).resolve()
+    if not lines_file.exists():
+        _fail(f"no {lines_file.name}; write semantic lines before checking")
+
+    checked = 0
+    violations: list[dict] = []
+    for line_number, raw_line in enumerate(lines_file.read_text(encoding="utf-8").splitlines(), start=1):
+        line = raw_line.strip()
+        if not line:
+            continue
+        checked += 1
+        count = _content_len(line)
+        if count < min_chars or count > max_chars:
+            violations.append({
+                "lineNumber": line_number,
+                "contentChars": count,
+                "minChars": min_chars,
+                "maxChars": max_chars,
+                "reason": "too_short" if count < min_chars else "too_long",
+                "text": line,
+            })
+
+    if checked == 0:
+        _fail(f"{lines_file.name} has no non-empty lines")
+
+    if as_json:
+        payload = {
+            "ok": not violations,
+            "file": str(lines_file),
+            "checkedLines": checked,
+            "minChars": min_chars,
+            "maxChars": max_chars,
+            "violations": violations,
+        }
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return 0 if not violations else 1
+
+    if not violations:
+        print(f"line check OK: {checked} non-empty lines | allowed content chars {min_chars}..{max_chars}")
+        return 0
+
+    print(
+        f"line check FAIL: {len(violations)} of {checked} lines out of range "
+        f"({min_chars}..{max_chars} content chars):",
+        file=sys.stderr,
+    )
+    for item in violations:
+        print(
+            f"  L{item['lineNumber']}: {item['contentChars']} chars "
+            f"(allowed {min_chars}..{max_chars}) | {item['text']}",
+            file=sys.stderr,
+        )
+    return 1
+
+
 # Explicit legacy path retained for short-form or non-semantic captions.
 SENTENCE_ENDS = set(".!?。！？…")
 MAX_WORDS_PER_LINE = 30
@@ -761,6 +791,7 @@ def main() -> None:
     modes.add_argument("--prepare", action="store_true", help="extract caption_words.json and one complete captions_article.txt")
     modes.add_argument("--lock", action="store_true", help="verify and lock the reviewed article")
     modes.add_argument("--build", action="store_true", help="match semantic_lines.txt once and emit subtitles.srt")
+    modes.add_argument("--check-lines", action="store_true", help="precheck semantic_lines.txt content lengths without requiring caption_lock.json")
     modes.add_argument("--legacy-sentence", action="store_true", help="explicit legacy sentence grouping")
     parser.add_argument("--edl", type=Path, default=None, help="EDL path override")
     parser.add_argument("--article", type=Path, default=None, help=f"article path (default: {ARTICLE_NAME})")
@@ -772,11 +803,27 @@ def main() -> None:
     parser.add_argument("--force-prepare", action="store_true", help="allow --prepare to replace an existing article/word contract")
     parser.add_argument("-o", "--output", type=Path, default=None, help=f"SRT output path (default: {SRT_NAME})")
     parser.add_argument("--check", action="store_true", help="validate the generated article-first SRT; may follow --build")
+    parser.add_argument("--json", action="store_true", help="emit JSON output (supported by --check-lines)")
+    parser.add_argument("--min-chars", type=int, default=MIN_CONTENT_CHARS,
+                        help=f"minimum content characters per semantic line (default: {MIN_CONTENT_CHARS})")
+    parser.add_argument("--max-chars", type=int, default=MAX_CONTENT_CHARS,
+                        help=f"maximum content characters per semantic line (default: {MAX_CONTENT_CHARS})")
     parser.add_argument("--cue-len", type=str, default=None, help="legacy only: MIN-MAX content characters")
     args = parser.parse_args()
     edit_dir = args.edit_dir.resolve()
     edl_path = args.edl.resolve() if args.edl else None
 
+    if args.check_lines:
+        rc = check_semantic_lines(
+            edit_dir,
+            args.lines,
+            min_chars=args.min_chars,
+            max_chars=args.max_chars,
+            as_json=args.json,
+        )
+        if rc:
+            raise SystemExit(rc)
+        return
     if args.prepare:
         prepare_article(edit_dir, edl_path, args.article, args.words, args.corrections, args.force_prepare, time_source=args.time_source)
         return
@@ -803,7 +850,7 @@ def main() -> None:
             cue_len = (minimum, maximum)
         legacy_srt(edit_dir, edl_path, (args.output or (edit_dir / SRT_NAME)).resolve(), cue_len, args.corrections)
         return
-    parser.error("choose --prepare, --lock, --build, --check, or an explicit legacy mode; implicit SRT generation is disabled")
+    parser.error("choose --prepare, --lock, --build, --check, --check-lines, or an explicit legacy mode; implicit SRT generation is disabled")
 
 
 if __name__ == "__main__":

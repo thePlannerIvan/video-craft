@@ -45,7 +45,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _edl import edl_digest, load_edl  # noqa: E402
+from _edl import _file_digests, load_edl, prune_stale_duration_records  # noqa: E402
 
 PLAN_KEY = "plan"
 DEFAULT_FPS = 30.0
@@ -115,7 +115,7 @@ def write_plan(edit_dir: Path, fps: float | None = None, *,
     """Record the projection under `segment_durations.json["plan"]`."""
     edit_dir = Path(edit_dir).resolve()
     edl_path = edit_dir / "edl.json"
-    digest = edl_digest(edl_path)
+    digest, legacy_digest = _file_digests(edl_path)
     record_path = edit_dir / "segment_durations.json"
     try:
         blob = json.loads(record_path.read_text(encoding="utf-8")) if record_path.exists() else {}
@@ -124,9 +124,15 @@ def write_plan(edit_dir: Path, fps: float | None = None, *,
     if not isinstance(blob, dict):
         blob = {}
 
+    pruned = prune_stale_duration_records(
+        blob, digest, accepted_digests=(digest, legacy_digest)
+    )
     existing = blob.get(PLAN_KEY)
     if (isinstance(existing, dict) and existing.get("edl_sha256") == digest
             and not force):
+        if pruned:
+            record_path.write_text(json.dumps(blob, ensure_ascii=False, indent=1) + "\n",
+                                   encoding="utf-8")
         return {"action": "unchanged", "key": PLAN_KEY, "durations": existing["durations"],
                 "total_s": existing["total_s"], "fps": existing["fps"],
                 "path": str(record_path)}

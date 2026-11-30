@@ -301,3 +301,26 @@ def _load_duration_blob(edit_dir: Path):
     except json.JSONDecodeError:
         return None
     return blob if isinstance(blob, dict) else None
+
+
+def prune_stale_duration_records(
+    blob: dict,
+    current_digest: str | None,
+    *,
+    accepted_digests: set[str] | tuple[str | None, ...] | list[str | None] | None = None,
+) -> list[str]:
+    """Remove duration entries whose `edl_sha256` belongs to an older EDL."""
+    if not isinstance(blob, dict):
+        return []
+    keep = {d for d in (accepted_digests or ()) if d}
+    if current_digest:
+        keep.add(current_digest)
+    if not keep:
+        return []
+    stale = [
+        k for k, v in blob.items()
+        if isinstance(v, dict) and v.get("edl_sha256") and v["edl_sha256"] not in keep
+    ]
+    for k in stale:
+        blob.pop(k, None)
+    return sorted(stale)

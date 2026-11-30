@@ -44,6 +44,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent / "_internal"))
+from _words import join_tokens as _join_matched_tokens, normalize as _normalize_words  # noqa: E402
 
 CAPTIONS_NAME = "captions.json"
 WORDS_NAME = "caption_words.json"
@@ -362,10 +363,125 @@ def print_stats(entries: list[dict]) -> None:
             e["index"], e["durationMs"], e["segment"], e["text"][:52]))
 
 
+def _to_frame(seconds: float, fps: float) -> int:
+    return int(round(seconds * fps))
+
+
+def _load_words_readonly(edit_dir: Path, words_path: Path | None = None) -> dict:
+    path = (words_path or (edit_dir / WORDS_NAME)).resolve()
+    blob = _read_json(path)
+    if not isinstance(blob, dict) or not isinstance(blob.get("words"), list):
+        _fail(f"{path.name} must contain a words array")
+    return blob
+
+
+def find_word_matches(words_blob: dict, queries: list[str], *, fps: float = 30.0) -> dict:
+    """Find normalized contiguous word sequences in `caption_words.json`."""
+    raw_words = words_blob.get("words") or []
+    content_tokens: list[tuple[str, int, dict]] = []
+    for raw_idx, word in enumerate(raw_words):
+        norm = _normalize_words(str(word.get("text") or ""))
+        if norm:
+            content_tokens.append((norm, raw_idx, word))
+
+    stream_parts: list[str] = []
+    char_to_token: list[int] = []
+    token_starts: set[int] = set()
+    token_ends: set[int] = set()
+    offset = 0
+    for tok_idx, (norm, _, _) in enumerate(content_tokens):
+        token_starts.add(offset)
+        stream_parts.append(norm)
+        char_to_token.extend([tok_idx] * len(norm))
+        offset += len(norm)
+        token_ends.add(offset)
+    stream = "".join(stream_parts)
+
+    matches: list[dict] = []
+    for query in queries:
+        q_norm = _normalize_words(query)
+        if not q_norm:
+            continue
+        cursor = 0
+        while True:
+            pos = stream.find(q_norm, cursor)
+            if pos == -1:
+                break
+            end_pos = pos + len(q_norm)
+            if pos not in token_starts or end_pos not in token_ends:
+                cursor = pos + 1
+                continue
+            first_raw_idx = content_tokens[char_to_token[pos]][1]
+            last_raw_idx = content_tokens[char_to_token[end_pos - 1]][1]
+            first_word = raw_words[first_raw_idx]
+            last_word = raw_words[last_raw_idx]
+            start_sec = float(first_word["out_start"])
+            end_sec = float(last_word["out_end"])
+            segment_indices = sorted({
+                int(raw_words[i]["segment"])
+                for i in range(first_raw_idx, last_raw_idx + 1)
+            })
+            matches.append({
+                "query": query,
+                "matchedText": _join_matched_tokens(
+                    [str(raw_words[i].get("text") or "") for i in range(first_raw_idx, last_raw_idx + 1)]
+                ),
+                "startSec": start_sec,
+                "endSec": end_sec,
+                "startFrame": _to_frame(start_sec, fps),
+                "endFrame": _to_frame(end_sec, fps),
+                "segmentIndex": int(first_word["segment"]),
+                "segmentIndices": segment_indices,
+            })
+            cursor = end_pos
+    return {"fps": float(fps), "matches": matches}
+
+
+def build_anchors_payload(words_blob: dict, *, fps: float = 30.0) -> dict:
+    """Export full segment and word anchor summary from `caption_words.json`."""
+    segments = []
+    for seg in words_blob.get("segments") or []:
+        start_sec = float(seg.get("output_start", 0.0))
+        end_sec = float(seg.get("output_end", 0.0))
+        segments.append({
+            "segmentIndex": int(seg["index"]),
+            "source": seg.get("source"),
+            "startSec": start_sec,
+            "endSec": end_sec,
+            "startFrame": _to_frame(start_sec, fps),
+            "endFrame": _to_frame(end_sec, fps),
+            "wordCount": int(seg.get("word_count", 0)),
+        })
+    words = []
+    for word in words_blob.get("words") or []:
+        start_sec = float(word["out_start"])
+        end_sec = float(word["out_end"])
+        entry = {
+            "text": str(word["text"]),
+            "startSec": start_sec,
+            "endSec": end_sec,
+            "startFrame": _to_frame(start_sec, fps),
+            "endFrame": _to_frame(end_sec, fps),
+            "segmentIndex": int(word["segment"]),
+        }
+        if "segment_word" in word:
+            entry["segmentWordIndex"] = int(word["segment_word"])
+        if "transcript_index" in word:
+            entry["transcriptIndex"] = int(word["transcript_index"])
+        words.append(entry)
+    return {
+        "fps": float(fps),
+        "timelineSource": words_blob.get("timeline_source"),
+        "segments": segments,
+        "words": words,
+    }
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Derive timeline.json from the EDL, not from the SRT")
     ap.add_argument("edit_dir", type=Path)
     ap.add_argument("--edl", type=Path, default=None)
+    ap.add_argument("--words", type=Path, default=None, help="override caption_words.json path")
     ap.add_argument("--alignment", type=Path, default=None)
     ap.add_argument("--grouping", type=Path, default=None)
     ap.add_argument("--output-timeline", type=Path, default=None)
@@ -374,9 +490,36 @@ def main() -> int:
     ap.add_argument("--entries-only", action="store_true",
                     help="print the derived cue entries as JSON and exit")
     ap.add_argument("--stats", action="store_true")
+    ap.add_argument("--fps", type=float, default=30.0,
+                    help="frame rate for word/segment anchor queries (default: 30.0)")
+    ap.add_argument("--find-words", nargs="+", metavar="QUERY", default=None,
+                    help="read-only query for word/phrase timestamps and frames in caption_words.json")
+    ap.add_argument("--export-anchors", nargs="?", const="-", default=None, metavar="PATH",
+                    help="export full word & segment anchors to JSON file or '-' for stdout")
     args = ap.parse_args()
 
+    if args.fps <= 0:
+        ap.error("--fps must be positive")
+
     edit_dir = args.edit_dir.resolve()
+    if args.find_words is not None or args.export_anchors is not None:
+        words_blob = _load_words_readonly(edit_dir, args.words)
+        if args.find_words is not None:
+            print(json.dumps(find_word_matches(words_blob, args.find_words, fps=args.fps),
+                             ensure_ascii=False, indent=2))
+        if args.export_anchors is not None:
+            serialized = json.dumps(build_anchors_payload(words_blob, fps=args.fps),
+                                    ensure_ascii=False, indent=2)
+            if args.export_anchors == "-":
+                print(serialized)
+            else:
+                out_path = Path(args.export_anchors)
+                out_path.parent.mkdir(parents=True, exist_ok=True)
+                out_path.write_text(serialized + "\n", encoding="utf-8")
+                if args.find_words is None:
+                    print(f"Wrote anchors -> {out_path}")
+        if not any((args.entries_only, args.stats, args.output_timecode_map, args.grouping)):
+            return 0
     from _paths import timeline_file, check_timeline_output
     try:
         timeline_file(edit_dir)

@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""deliver.py：交付合成的两条硬判据 —— 有音轨、字幕安全区没有内容。
+"""deliver.py：交付合成的行为与契约测试。
 
 2026-10-21 的形态是「composition 只做画面层，人物与声音交付阶段贴回」。
-这里用 1 秒的合成素材跑一遍真 ffmpeg，钉住两件事：
-  · 成片必须真的有音轨（不是静音轨）；
-  · 画面层若把内容画进 captionSafe 区域，必须报红 —— 否则字幕会压住画面。
+这里用合成素材跑真 ffmpeg，钉住交付产物（含音轨、分轨/合流、实测对齐、浅色底图交付、
+交付指纹与核验报告）；字幕安全区防遮挡统一由构建期几何门禁 `Q3_SAFEZONE` 负责。
 """
 from __future__ import annotations
 
@@ -425,9 +424,10 @@ class DeliverIntegration(unittest.TestCase):
             tmp.mkdir(parents=True, exist_ok=True)
             data = self._run(tmp)
             self.assertEqual(data["exit"], 0, data)
+            self.assertTrue(data["ok"], data)
             names = {c["name"]: c for c in data["checks"]}
             self.assertTrue(names["成片有音轨"]["ok"], names["成片有音轨"])
-            self.assertTrue(names["字幕安全区无内容"]["ok"], names["字幕安全区无内容"])
+            self.assertNotIn("字幕安全区无内容", names)
 
     def test_render_cache_older_than_composition_is_stale(self):
         """改过 composition 之后，旧的 _render/visuals.mp4 必须被判为新旧不符并重渲，
@@ -522,14 +522,89 @@ class DeliverIntegration(unittest.TestCase):
                                    False, True, True)
             self.assertEqual(code, 1)
 
-    def test_content_in_caption_band_goes_red(self):
+    def test_light_canvas_split_delivery_passes_and_q3_safezone_blocks_intrusion(self):
+        """浅色 #EAEAEF 底图分轨交付一次绿灯并写出 delivery.json；字幕区侵入由 Q3_SAFEZONE 在构建期拦截。"""
         with tempfile.TemporaryDirectory() as td:
-            tmp = self._fixture(Path(td) / "demo", band_content=True)
-            tmp.mkdir(parents=True, exist_ok=True)
-            data = self._run(tmp)
-            self.assertEqual(data["exit"], 1, data)
-            names = {c["name"]: c for c in data["checks"]}
-            self.assertFalse(names["字幕安全区无内容"]["ok"], names["字幕安全区无内容"])
+            proj = (Path(td) / "light_bento").resolve()
+            (proj / "composition" / "_render").mkdir(parents=True)
+            (proj / "composition" / "src").mkdir(parents=True)
+            (proj / "edit" / "_engineering").mkdir(parents=True)
+            (proj / "composition" / "index.html").write_text(
+                '<!doctype html><html><body>'
+                '<div id="root" data-composition-id="main" data-start="0" data-width="1920" data-height="1080" data-duration="1.5" data-fps="30">'
+                '<svg viewBox="0 0 1920 1080">'
+                '<rect x="0" y="0" width="1920" height="1080" fill="#EAEAEF"/>'
+                '<g id="ch01"><rect x="700" y="160" width="900" height="420" fill="#FFFFFF"/></g>'
+                '</svg></div>'
+                '<script>window.__timelines = window.__timelines || {}; window.__timelines["main"] = { seek: function(){} };</script>'
+                '</body></html>',
+                encoding="utf-8",
+            )
+            subprocess.run([
+                "ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+                "-i", "color=c=0xEAEAEF:s=1920x1080:r=30:d=1.5",
+                "-vf", "drawbox=x=700:y=160:w=900:h=420:color=0x11131A@1:t=fill",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                str(proj / "composition" / "_render" / "visuals.mp4"),
+            ], check=True)
+            subprocess.run([
+                "ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+                "-i", "testsrc2=s=720x1280:r=30:d=1.5",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                str(proj / "edit" / "cut.mp4"),
+            ], check=True)
+            subprocess.run([
+                "ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+                "-i", "sine=frequency=440:duration=1.5",
+                "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2",
+                str(proj / "edit" / "_engineering" / "voice_polish.wav"),
+            ], check=True)
+            (proj / "frame.json").write_text(json.dumps({
+                "canvas": {"w": 1920, "h": 1080, "fps": 30},
+                "personSlot": {"x": 0, "y": 0, "w": 520, "h": 1080},
+                "captionSafe": {"x": 0, "y": 880, "w": 1920, "h": 200},
+            }), encoding="utf-8")
+            self._edl(proj)
+            from _edl import edl_digest
+            edl = proj / "edit" / "edl.json"
+            edl.write_text(json.dumps({"ranges": [{"start": 0, "end": 1.5}]}), encoding="utf-8")
+            (proj / "edit" / "segment_durations.json").write_text(json.dumps({
+                "final": {"durations": [1.5], "total_s": 1.5, "edl_sha256": edl_digest(edl)},
+            }), encoding="utf-8")
+            deliver._record_visual_source(proj, proj / "composition" / "_render" / "visuals.mp4", "manual-confirmation")
+
+            env = dict(os.environ, DSH_TEST="1")
+            proc = subprocess.run(
+                [sys.executable, str(DELIVER_SCRIPT), str(proj), "--skip-gate", "--json"],
+                env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            report = json.loads((proj / "成品" / f"{proj.name}_核验报告.json").read_text(encoding="utf-8"))
+            self.assertTrue(report["ok"], report)
+            self.assertTrue(report["delivery_ok"], report)
+            self.assertEqual(report["delivery_mode"], "split")
+            self.assertNotIn("字幕安全区无内容", {c["name"] for c in report["checks"]})
+            delivery_fp = proj / "成品" / "delivery.json"
+            self.assertTrue(delivery_fp.is_file(), "delivery.json must be written on ok delivery")
+            from state_fingerprint import capture, compare
+            self.assertEqual(compare(json.loads(delivery_fp.read_text(encoding="utf-8")), capture(proj)), [])
+
+            # Intrusion into captionSafe on the same light #EAEAEF canvas is blocked by Q3_SAFEZONE
+            html = proj / "composition" / "index.html"
+            html.write_text(
+                html.read_text(encoding="utf-8").replace('y="160" width="900" height="420"', 'y="910" width="900" height="120"'),
+                encoding="utf-8",
+            )
+            deliver._record_visual_source(proj, proj / "composition" / "_render" / "visuals.mp4", "manual-confirmation")
+            bad = subprocess.run(
+                [sys.executable, str(DELIVER_SCRIPT), str(proj), "--skip-gate", "--json"],
+                env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(bad.returncode, 0)
+            bad_rep = json.loads((proj / "成品" / f"{proj.name}_核验报告.json").read_text(encoding="utf-8"))
+            q_check = next(c for c in bad_rep["checks"] if c["name"] == "构建期画面体检")
+            self.assertFalse(q_check["ok"])
+            self.assertIn("Q3_SAFEZONE", q_check["detail"])
 
     def test_missing_visual_layer_is_refused_without_render_flag(self):
         """审阅停在工程态：没有画面层时 deliver 必须拒绝，不能自动渲染。"""
@@ -1048,6 +1123,271 @@ class SplitDeliveryContractTests(unittest.TestCase):
             bad_report = json.loads((project / "成品" / f"{project.name}_核验报告.json").read_text(encoding="utf-8"))
             failed_names = {c["name"] for c in bad_report["checks"] if not c["ok"]}
             self.assertTrue("画面中帧非全黑" in failed_names or "画面尾帧非全黑" in failed_names, bad_report["checks"])
+
+    def test_default_audio_prefers_voice_polish_wav_over_legacy_candidates(self):
+        candidates = [
+            "edit/_engineering/voice_polish.wav",
+            "edit/voice_polish.wav",
+            "composition/assets/audio.m4a",
+            "edit/_engineering/review_audio.m4a",
+        ]
+        for idx in range(len(candidates)):
+            with self.subTest(expected=candidates[idx]), tempfile.TemporaryDirectory() as td:
+                project = (Path(td) / f"aud_prio_{idx}").resolve()
+                (project / "composition/_render").mkdir(parents=True)
+                (project / "composition/assets").mkdir(parents=True)
+                (project / "edit/_engineering").mkdir(parents=True)
+
+                self._make_video(
+                    project / "composition/_render/visuals.mp4",
+                    size="1920x1080", dur=1.0,
+                    color="0x050607",
+                    vf="drawbox=x=700:y=200:w=1000:h=500:color=0xF2EBDD@1:t=fill",
+                )
+                self._make_video(project / "edit/cut.mp4", size="720x1280", dur=1.0)
+                for rel in candidates[idx:]:
+                    target = project / rel
+                    if target.suffix == ".wav":
+                        subprocess.run([
+                            "ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+                            "-i", "sine=frequency=440:duration=1.0",
+                            "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2", str(target),
+                        ], check=True)
+                    else:
+                        self._make_audio(target, dur=1.0)
+
+                (project / "recompose.json").write_text(json.dumps({
+                    "canvas": {"w": 1920, "h": 1080, "fps": 30},
+                    "personSlot": {"x": 0, "y": 0, "w": 500, "h": 1080},
+                    "captionSafe": {"x": 0, "y": 880, "w": 1920, "h": 200},
+                }), encoding="utf-8")
+                from _edl import edl_digest
+                edl = project / "edit/edl.json"
+                edl.write_text(json.dumps({"ranges": [{"start": 0, "end": 1.0}]}), encoding="utf-8")
+                (project / "edit/segment_durations.json").write_text(json.dumps({
+                    "final": {"durations": [1.0], "total_s": 1.0, "edl_sha256": edl_digest(edl)},
+                }), encoding="utf-8")
+                deliver._record_visual_source(project, project / "composition/_render/visuals.mp4", "manual-confirmation")
+
+                env = dict(os.environ, DSH_TEST="1")
+                proc = subprocess.run(
+                    [sys.executable, str(DELIVER_SCRIPT), str(project), "--skip-gate", "--json"],
+                    env=env, capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                report = json.loads((project / "成品" / f"{project.name}_核验报告.json").read_text(encoding="utf-8"))
+                self.assertEqual(
+                    Path(report["input_identities"]["audio"]["path"]).resolve(),
+                    (project / candidates[idx]).resolve(),
+                )
+
+    def _seed_projected_timeline_project(
+        self,
+        project: Path,
+        *,
+        projected_durs: list[float],
+        measured_durs: list[float],
+        with_visuals: bool = True,
+    ) -> tuple[Path, str]:
+        from _edl import edl_digest
+        (project / "edit" / "transcripts").mkdir(parents=True)
+        (project / "edit" / "_engineering").mkdir(parents=True)
+        (project / "timeline").mkdir(parents=True)
+        (project / "composition" / "_render").mkdir(parents=True)
+
+        src_media = project / "raw_A.mp4"
+        src_media.write_bytes(b"source-placeholder")
+        edl = project / "edit" / "edl.json"
+        edl.write_text(json.dumps({
+            "sources": {"A": str(src_media)},
+            "ranges": [
+                {"source": "A", "start": 0.0, "end": 1.0},
+                {"source": "A", "start": 1.0, "end": 2.0},
+            ],
+        }), encoding="utf-8")
+        (project / "edit" / "transcripts" / "A.json").write_text(json.dumps({
+            "words": [
+                {"type": "word", "text": "第一句", "start": 0.1, "end": 0.8},
+                {"type": "word", "text": "第二句", "start": 1.1, "end": 1.8},
+            ],
+        }, ensure_ascii=False), encoding="utf-8")
+
+        digest = edl_digest(edl)
+        (project / "edit" / "segment_durations.json").write_text(json.dumps({
+            "plan": {
+                "durations": projected_durs,
+                "total_s": round(sum(projected_durs), 6),
+                "edl_sha256": digest,
+                "fps": 30.0,
+                "projected": True,
+            },
+            "final": {
+                "durations": measured_durs,
+                "total_s": round(sum(measured_durs), 6),
+                "edl_sha256": digest,
+            },
+        }), encoding="utf-8")
+
+        grouping = project / "timeline" / "grouping.json"
+        grouping.write_text(json.dumps({
+            "chapters": [{
+                "id": "ch01",
+                "title": "开场",
+                "steps": [
+                    {"id": "step-01", "cueIndices": [0]},
+                    {"id": "step-02", "cueIndices": [1]},
+                ],
+            }],
+        }, ensure_ascii=False), encoding="utf-8")
+
+        srt_script = DELIVER_SCRIPT.parent / "srt_export.py"
+        derive_script = DELIVER_SCRIPT.parent / "timeline_derive.py"
+        subprocess.run(
+            [sys.executable, str(srt_script), str(project / "edit"), "--prepare", "--time-source", "projected"],
+            check=True, capture_output=True, text=True,
+        )
+        # Simulate creator's reviewed punctuation in captions_article.txt
+        reviewed_article = "第一句，\n\n第二句！\n"
+        (project / "edit" / "captions_article.txt").write_text(reviewed_article, encoding="utf-8")
+        (project / "edit" / "semantic_lines.txt").write_text("第一句\n\n第二句\n", encoding="utf-8")
+        subprocess.run(
+            [sys.executable, str(srt_script), str(project / "edit"), "--lock"],
+            check=True, capture_output=True, text=True,
+        )
+        subprocess.run(
+            [sys.executable, str(srt_script), str(project / "edit"), "--build"],
+            check=True, capture_output=True, text=True,
+        )
+        tl_path = project / "timeline" / "timeline.json"
+        subprocess.run(
+            [sys.executable, str(derive_script), str(project / "edit"),
+             "--grouping", str(grouping), "--output-timeline", str(tl_path)],
+            check=True, capture_output=True, text=True,
+        )
+
+        total_m = sum(measured_durs)
+        self._make_video(project / "edit" / "cut.mp4", size="720x1280", dur=total_m)
+        subprocess.run([
+            "ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+            "-i", f"sine=frequency=440:duration={total_m:.3f}",
+            "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2",
+            str(project / "edit" / "_engineering" / "voice_polish.wav"),
+        ], check=True)
+        (project / "frame.json").write_text(json.dumps({
+            "canvas": {"w": 1920, "h": 1080, "fps": 30},
+            "personSlot": {"x": 0, "y": 0, "w": 520, "h": 1080},
+            "captionSafe": {"x": 0, "y": 880, "w": 1920, "h": 200},
+        }), encoding="utf-8")
+        if with_visuals:
+            vis = project / "composition" / "_render" / "visuals.mp4"
+            self._make_video(
+                vis, size="1920x1080", dur=total_m, color="0xEAEAEF",
+                vf="drawbox=x=700:y=160:w=900:h=420:color=0x11131A@1:t=fill",
+            )
+            deliver._record_visual_source(project, vis, "manual-confirmation")
+        return tl_path, reviewed_article
+
+    def test_projected_timeline_over_100ms_drift_refuses_before_rendering(self):
+        with tempfile.TemporaryDirectory() as td:
+            project = (Path(td) / "proj_over_100ms").resolve()
+            tl_path, reviewed_article = self._seed_projected_timeline_project(
+                project,
+                projected_durs=[1.0, 1.0],
+                measured_durs=[1.08, 1.07],  # 2.15s vs 2.00s (+0.15s > 0.10s)
+                with_visuals=False,
+            )
+            env = dict(os.environ, DSH_TEST="1")
+            proc = subprocess.run(
+                [sys.executable, str(DELIVER_SCRIPT), str(project), "--skip-gate", "--render", "--json"],
+                env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(proc.returncode, 0)
+            report = json.loads((project / "成品" / f"{project.name}_核验报告.json").read_text(encoding="utf-8"))
+            fuse = next((c for c in report["checks"] if c["name"] == "时间轴实测对齐"), None)
+            self.assertIsNotNone(fuse, report["checks"])
+            self.assertFalse(fuse["ok"], fuse)
+            self.assertIn("0.10", fuse["detail"])
+            check_names = {c["name"] for c in report["checks"]}
+            self.assertNotIn("画面层渲染", check_names)
+            self.assertNotIn("人物成片封装", check_names)
+            self.assertEqual(json.loads(tl_path.read_text(encoding="utf-8"))["timeSource"], "projected")
+            self.assertEqual((project / "edit" / "captions_article.txt").read_text(encoding="utf-8"), reviewed_article)
+            self.assertFalse((project / "成品" / f"{project.name}_人物成片.mp4").exists())
+            self.assertFalse((project / "成品" / f"{project.name}_画面成片.mp4").exists())
+
+    def test_projected_timeline_upgrade_passes_alignment_and_rolls_back_edit_on_failure(self):
+        with tempfile.TemporaryDirectory() as td:
+            project = (Path(td) / "proj_tx_rollback").resolve()
+            tl_path, _reviewed_article = self._seed_projected_timeline_project(
+                project,
+                projected_durs=[1.0, 1.0],
+                measured_durs=[1.02, 1.03],  # +0.05s <= 0.10s
+                with_visuals=True,
+            )
+            # Stale/invalid alignment.json causes timeline_derive --alignment to fail,
+            # verifying both that --alignment is passed and that edit/ + timeline.json roll back cleanly.
+            (project / "timeline" / "alignment.json").write_text(
+                json.dumps({"timelineSource": "measured", "entriesHash": "stale-hash", "blueprintAlignments": []}),
+                encoding="utf-8",
+            )
+            tracked = [
+                project / "edit" / "captions_article.txt",
+                project / "edit" / "caption_words.json",
+                project / "edit" / "caption_lock.json",
+                project / "edit" / "captions.json",
+                project / "edit" / "subtitles.srt",
+                tl_path,
+            ]
+            before = {p: p.read_bytes() for p in tracked}
+
+            env = dict(os.environ, DSH_TEST="1")
+            proc = subprocess.run(
+                [sys.executable, str(DELIVER_SCRIPT), str(project), "--skip-gate", "--json"],
+                env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(proc.returncode, 0)
+            report = json.loads((project / "成品" / f"{project.name}_核验报告.json").read_text(encoding="utf-8"))
+            fuse = next((c for c in report["checks"] if c["name"] == "时间轴实测对齐"), None)
+            self.assertIsNotNone(fuse, report["checks"])
+            self.assertFalse(fuse["ok"], fuse)
+            self.assertIn("timeline_derive", fuse["detail"])
+            for p, expected in before.items():
+                with self.subTest(path=p.name):
+                    self.assertEqual(p.read_bytes(), expected)
+
+    def test_projected_timeline_within_100ms_auto_upgrades_to_measured_and_preserves_article(self):
+        with tempfile.TemporaryDirectory() as td:
+            project = (Path(td) / "proj_within_100ms").resolve()
+            tl_path, reviewed_article = self._seed_projected_timeline_project(
+                project,
+                projected_durs=[1.0, 1.0],
+                measured_durs=[1.02, 1.03],  # 2.05s vs 2.00s (+0.05s <= 0.10s)
+                with_visuals=True,
+            )
+            self.assertEqual(json.loads(tl_path.read_text(encoding="utf-8"))["timeSource"], "projected")
+
+            env = dict(os.environ, DSH_TEST="1")
+            proc = subprocess.run(
+                [sys.executable, str(DELIVER_SCRIPT), str(project), "--skip-gate", "--json"],
+                env=env, capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            report = json.loads((project / "成品" / f"{project.name}_核验报告.json").read_text(encoding="utf-8"))
+            self.assertTrue(report["ok"], report)
+            self.assertTrue(report["delivery_ok"], report)
+            fuse = next((c for c in report["checks"] if c["name"] == "时间轴实测对齐"), None)
+            self.assertIsNotNone(fuse, report["checks"])
+            self.assertTrue(fuse["ok"], fuse)
+            self.assertTrue(any("projected" in n and "measured" in n for n in report["notes"]), report["notes"])
+
+            upgraded_tl = json.loads(tl_path.read_text(encoding="utf-8"))
+            self.assertEqual(upgraded_tl["timeSource"], "measured")
+            self.assertEqual(upgraded_tl["measuredTotalMs"], 2050)
+            self.assertEqual((project / "edit" / "captions_article.txt").read_text(encoding="utf-8"), reviewed_article)
+            words = json.loads((project / "edit" / "caption_words.json").read_text(encoding="utf-8"))
+            self.assertEqual(words["timeline_source"], "measured")
+            self.assertAlmostEqual(words["segments"][1]["output_start"], 1.02, places=3)
+            self.assertTrue((project / "成品" / "delivery.json").is_file())
 
 
 if __name__ == "__main__":

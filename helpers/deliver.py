@@ -40,7 +40,6 @@ sys.path.insert(0, str(HELPERS))
 sys.path.insert(0, str(INTERNAL))
 
 BLACK_LUMA = 6.0          # 低于它视为全黑
-BAND_LUMA = 24.0          # 字幕区里出现高于它的内容 → 会被字幕压住
 _LEGACY_PAGE_SUFFIXES = {".md", ".svg", ".json"}
 _IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
 _MOTION_KINDS = {"motion", "model", "card-deck", "xhs"}
@@ -936,21 +935,6 @@ def _stage_ffmpeg_replace(cmd_prefix: list[str], dest: Path) -> subprocess.Compl
         return proc
 
 
-def _check_caption_safe(visual_file: Path, dur_v: float, geo: dict, check) -> None:
-    band = geo["caption"]
-    crop = (int(band["w"]), int(band["h"]), int(band["x"]), int(band["y"]))
-    if crop[0] <= 0 or crop[1] <= 0:
-        check("字幕安全区无内容", True, "无字幕安全区")
-        return
-    intrusions = []
-    for at in (dur_v * 0.25, dur_v * 0.5, dur_v * 0.75):
-        luma = _frame_luma(visual_file, at, crop)
-        if luma is not None and luma > BAND_LUMA:
-            intrusions.append((round(at, 1), round(luma, 1)))
-    check("字幕安全区无内容", not intrusions,
-          "空" if not intrusions else f"这些时刻有内容会被字幕压住：{intrusions[:4]}")
-
-
 def _check_non_black_frames(video_file: Path, dur: float, check) -> None:
     for label, at in (("首帧", 0.4), ("中帧", dur / 2), ("尾帧", max(0.0, dur - 0.6))):
         luma = _frame_luma(video_file, at)
@@ -1213,6 +1197,236 @@ def _delivery_verdict(edit_dir: Path, target: Path, media: Path | None = None,
     return result
 
 
+def _resolve_srt_path(project: Path, name: str, explicit: Path | None = None) -> Path | None:
+    return _pick(project, explicit, [project / "edit/subtitles.srt",
+                                     project / "成品" / f"{name}_字幕.srt"])
+
+
+def _visual_candidates(
+    project: Path,
+    motion_engine: str | None = None,
+    remotion_dir: Path | None = None,
+) -> list[Path]:
+    if motion_engine is None:
+        import remotion_stage
+        motion_engine, remotion_dir = remotion_stage.detect_motion_engine(project)
+    candidates: list[Path] = []
+    if motion_engine == "remotion" and remotion_dir is not None:
+        candidates.append(remotion_dir / "_render" / "visuals.mp4")
+    else:
+        candidates.append(project / "remotion/_render/visuals.mp4")
+    candidates.append(project / "composition/_render/visuals.mp4")
+    return candidates
+
+
+def _resolve_projected_seconds(
+    edit_dir: Path,
+    edl_path: Path,
+    seg_count: int,
+    time_doc: dict,
+) -> float | None:
+    """Return total projected seconds from segment_durations, duration_plan, or timeline.json."""
+    from _edl import duration_record
+    proj_durs, proj_src, _, proj_prob = duration_record(
+        edit_dir, seg_count, edl_path=edl_path, time_source="projected"
+    )
+    if not proj_prob and proj_src == "projected" and proj_durs:
+        return sum(proj_durs)
+    try:
+        import duration_plan
+        plan_durs, _ = duration_plan.plan_durations(edit_dir)
+        if plan_durs:
+            return sum(plan_durs)
+    except (ImportError, OSError, ValueError, RuntimeError):
+        pass
+    total_ms = time_doc.get("totalDurationMs")
+    if isinstance(total_ms, (int, float)) and total_ms > 0:
+        return float(total_ms) / 1000.0
+    return None
+
+
+def _ensure_measured_timeline(
+    project: Path,
+    edit_dir: Path,
+    current_timeline: Path | None,
+    time_doc: dict,
+    visuals_arg: Path | None,
+    check,
+    note,
+) -> tuple[bool, dict, bool]:
+    """Enforce measured timeline alignment before rendering/packaging when timeline is projected."""
+    edl_path = edit_dir / "edl.json"
+    if not edl_path.is_file() or current_timeline is None or time_doc.get("timeSource") != "projected":
+        return True, time_doc, False
+
+    try:
+        edl_data = json.loads(edl_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        check("时间轴实测对齐", False, f"无法读取 EDL：{exc}")
+        return False, time_doc, False
+    ranges = edl_data.get("ranges") or []
+    seg_count = len(ranges)
+
+    from _edl import duration_record
+    measured_durs, m_src, _, m_prob = duration_record(
+        edit_dir, seg_count, edl_path=edl_path, time_source="measured"
+    )
+    if m_prob or m_src != "measured" or not measured_durs:
+        check(
+            "时间轴实测对齐",
+            False,
+            f"timeline.json 仍为 projected 且缺少与当前 EDL 匹配的实测段时长（{m_prob or '请先渲染 edit/_engineering/cut.mp4 获取 measured 记录'}）",
+        )
+        return False, time_doc, False
+
+    projected_s = _resolve_projected_seconds(edit_dir, edl_path, seg_count, time_doc)
+    if projected_s is None:
+        check("时间轴实测对齐", False, "timeline.json 为 projected 但无法确定预演总时长；请先以 --time-source measured 重建字幕与 timeline.json")
+        return False, time_doc, False
+
+    measured_s = sum(measured_durs)
+    diff_s = measured_s - projected_s
+    if abs(diff_s) > 0.10:
+        check(
+            "时间轴实测对齐",
+            False,
+            f"实测总长 {measured_s:.3f}s 与预演 {projected_s:.3f}s 偏差 {diff_s:+.3f}s（超过 0.10s 阈值）；"
+            "请先用 srt_export.py --prepare --force-prepare --time-source measured → --lock → --build 与 "
+            "timeline_derive.py 重建实测字幕及 timeline.json 再交付",
+        )
+        return False, time_doc, False
+
+    def _find_timeline_sidecar(filename: str) -> Path | None:
+        return next(
+            (
+                cand
+                for cand in (
+                    current_timeline.parent / filename,
+                    project / "timeline" / filename,
+                    edit_dir / "timeline" / filename,
+                )
+                if cand.is_file()
+            ),
+            None,
+        )
+
+    grouping_path = _find_timeline_sidecar("grouping.json")
+    if grouping_path is None:
+        check(
+            "时间轴实测对齐",
+            False,
+            "timeline.json 为 projected，自动升级缺少 timeline/grouping.json；请补齐后手动重跑 timeline_derive.py",
+        )
+        return False, time_doc, False
+    alignment_path = _find_timeline_sidecar("alignment.json")
+
+    valid_visuals: list[tuple[Path, str]] = []
+    seen_cands: set[Path] = set()
+    for cand in ([visuals_arg] if visuals_arg is not None else []) + _visual_candidates(project):
+        resolved_cand = cand.resolve()
+        if resolved_cand in seen_cands:
+            continue
+        seen_cands.add(resolved_cand)
+        if cand.is_file() and not _render_is_stale(project, cand):
+            try:
+                proof = json.loads(cand.with_suffix(cand.suffix + ".sources.json").read_text(encoding="utf-8"))
+                origin = str(proof.get("origin") or "manual-confirmation")
+            except (OSError, ValueError):
+                origin = "manual-confirmation"
+            valid_visuals.append((cand, origin))
+
+    tx_paths: list[Path] = [
+        edit_dir / fname
+        for fname in (
+            "captions_article.txt",
+            "caption_words.json",
+            "caption_lock.json",
+            "captions.json",
+            "subtitles.srt",
+        )
+    ]
+    tx_paths.append(current_timeline)
+    step_durations = project / "remotion" / "src" / "data" / "step-durations.json"
+    if step_durations.is_file():
+        tx_paths.append(step_durations)
+    snapshot: dict[Path, bytes | None] = {
+        p: (p.read_bytes() if p.is_file() else None)
+        for p in tx_paths
+    }
+    article_path = edit_dir / "captions_article.txt"
+    saved_article = snapshot[article_path]
+    srt_script = str(HELPERS / "srt_export.py")
+    derive_script = str(HELPERS / "timeline_derive.py")
+
+    def _restore_snapshot() -> None:
+        for path, raw in snapshot.items():
+            if raw is None:
+                path.unlink(missing_ok=True)
+            else:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(raw)
+
+    def _run_py(cmd: list[str]) -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, *cmd], capture_output=True, text=True)
+
+    try:
+        prep = _run_py([srt_script, str(edit_dir), "--prepare", "--force-prepare", "--time-source", "measured"])
+    except Exception:
+        _restore_snapshot()
+        raise
+    if prep.returncode != 0:
+        _restore_snapshot()
+        check("时间轴实测对齐", False, f"实测字幕 prepare 失败：{(prep.stderr or prep.stdout).strip()[-400:]}")
+        return False, time_doc, False
+    if saved_article is not None:
+        article_path.write_bytes(saved_article)
+
+    derive_cmd = [
+        derive_script,
+        str(edit_dir),
+        "--grouping",
+        str(grouping_path),
+        "--output-timeline",
+        str(current_timeline),
+    ]
+    if alignment_path is not None:
+        derive_cmd.extend(["--alignment", str(alignment_path)])
+    if step_durations.is_file():
+        derive_cmd.extend(["--output-durations", str(step_durations)])
+
+    try:
+        for label, cmd in (
+            ("lock", [srt_script, str(edit_dir), "--lock", "--time-source", "measured"]),
+            ("build", [srt_script, str(edit_dir), "--build", "--time-source", "measured"]),
+            ("timeline_derive", derive_cmd),
+            ("check", [srt_script, str(edit_dir), "--check", "--time-source", "measured"]),
+        ):
+            proc = _run_py(cmd)
+            if proc.returncode != 0:
+                _restore_snapshot()
+                check(
+                    "时间轴实测对齐",
+                    False,
+                    f"实测时间轴自动升级（{label}）失败：{(proc.stderr or proc.stdout).strip()[-400:]}",
+                )
+                return False, time_doc, False
+    except Exception:
+        _restore_snapshot()
+        raise
+
+    for vp, origin in valid_visuals:
+        _record_visual_source(project, vp, origin)
+
+    new_doc = json.loads(current_timeline.read_text(encoding="utf-8"))
+    check(
+        "时间轴实测对齐",
+        True,
+        f"预演 {projected_s:.3f}s 与实测 {measured_s:.3f}s 偏差 {diff_s:+.3f}s ≤ 0.10s，已自动升级字幕与 timeline.json 为 measured",
+    )
+    note(f"时间轴已由 projected 自动升级为 measured（偏差 {diff_s:+.3f}s ≤ 0.10s，保留已审 captions_article.txt）")
+    return True, new_doc, True
+
+
 def deliver(project: Path, visuals: Path | None, person: Path | None, audio: Path | None,
             srt: Path | None, out_dir: Path | None, burn: bool, skip_gate: bool,
             as_json: bool, no_person: bool = False, render: bool = False,
@@ -1294,10 +1508,13 @@ def deliver(project: Path, visuals: Path | None, person: Path | None, audio: Pat
         project / "edit/_engineering/person_master.mp4",
         project / "edit/_engineering/cut.mp4",
     ])
-    audio_path = _pick(project, audio, [project / "composition/assets/audio.m4a",
-                                        project / "edit/_engineering/review_audio.m4a"])
-    srt_path = _pick(project, srt, [project / "edit/subtitles.srt",
-                                    project / "成品" / f"{name}_字幕.srt"])
+    audio_path = _pick(project, audio, [
+        project / "edit/_engineering/voice_polish.wav",
+        project / "edit/voice_polish.wav",
+        project / "composition/assets/audio.m4a",
+        project / "edit/_engineering/review_audio.m4a",
+    ])
+    srt_path = _resolve_srt_path(project, name, srt)
     if visual_audio is not None:
         va_resolved = visual_audio.expanduser().resolve()
         if not check("画面声景", va_resolved.is_file(), str(va_resolved)):
@@ -1331,6 +1548,14 @@ def deliver(project: Path, visuals: Path | None, person: Path | None, audio: Pat
             problems = source_problems(project, time_doc, media=audio_path, srt=srt_path)
             if not check('外部音频与字幕来源', not problems, '；'.join(problems) if problems else '当前媒体、字幕、alignment 与 timeline 一致'):
                 return stop()
+        else:
+            tl_ok, time_doc, tl_upgraded = _ensure_measured_timeline(
+                project, edit_dir, current_timeline, time_doc, visuals, check, note
+            )
+            if not tl_ok:
+                return stop()
+            if tl_upgraded and srt is None:
+                srt_path = _resolve_srt_path(project, name, srt)
     except (OSError, ValueError, TypeError) as exc:
         check('当前时间依据', False, str(exc))
         return stop()
@@ -1393,12 +1618,7 @@ def deliver(project: Path, visuals: Path | None, person: Path | None, audio: Pat
         or sb_path is None
         or _storyboard_needs_visual_base(project, sb_path, sb_doc)
     )
-    visual_candidates: list[Path] = []
-    if motion_engine == "remotion" and remotion_dir is not None:
-        visual_candidates.append(remotion_dir / "_render" / "visuals.mp4")
-    else:
-        visual_candidates.append(project / "remotion/_render/visuals.mp4")
-    visual_candidates.append(project / "composition/_render/visuals.mp4")
+    visual_candidates = _visual_candidates(project, motion_engine, remotion_dir)
     visual_path = _pick(project, visuals, visual_candidates)
     if visual_path is not None and visuals_confirm_current:
         _record_visual_source(project, visual_path, 'manual-confirmation')
@@ -1590,7 +1810,6 @@ def deliver(project: Path, visuals: Path | None, person: Path | None, audio: Pat
                   f"{pa.get('codec_name', '无')} {audio_ch or ''}ch")
             _check_non_black_frames(person_out, dur_p, check)
             _check_visual_non_black(visual_out, dur_v, geo, check)
-            _check_caption_safe(visual_out, dur_v, geo, check)
             _export_delivered_srt(srt_path, srt_out, edit_dir, project, dur_p, burn, check, note)
             split_deliverables: dict[str, str | None] = {
                 "person": str(person_out),
@@ -1679,7 +1898,6 @@ def deliver(project: Path, visuals: Path | None, person: Path | None, audio: Pat
         _v, _a, dur = _check_video_specs(target, geo, check, require_audio=True)
         check("时长", abs(dur - dur_v) <= 0.5, f"{dur:.2f}s（画面层 {dur_v:.2f}s）")
         _check_non_black_frames(target, dur, check)
-        _check_caption_safe(visual_path, dur_v, geo, check)
         _export_delivered_srt(srt_path, srt_out, edit_dir, project, dur, burn, check, note)
 
         comp_inputs: dict[str, Path | None] = {

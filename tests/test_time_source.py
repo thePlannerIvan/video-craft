@@ -226,5 +226,164 @@ class CaptionFollowsPictureTimeline(unittest.TestCase):
             self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
 
+class TimelineWordAnchorsCliTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.edit = Path(self._tmp.name) / "demo" / "edit"
+        self.edit.mkdir(parents=True)
+        (self.edit / "caption_words.json").write_text(json.dumps({
+            "version": 2,
+            "timeline_source": "measured",
+            "total_duration": 6.0,
+            "segments": [
+                {
+                    "index": 0, "source": "A", "source_start": 0.0, "source_end": 3.0,
+                    "speed": 1.0, "output_start": 0.0, "output_end": 3.0, "word_count": 6,
+                },
+                {
+                    "index": 1, "source": "A", "source_start": 5.0, "source_end": 8.0,
+                    "speed": 1.0, "output_start": 3.0, "output_end": 6.0, "word_count": 4,
+                },
+            ],
+            "words": [
+                {"segment": 0, "segment_word": 0, "transcript_index": 0, "text": "我们的",
+                 "source_start": 0.1, "source_end": 0.4, "out_start": 0.1, "out_end": 0.4},
+                {"segment": 0, "segment_word": 1, "transcript_index": 1, "text": "核心",
+                 "source_start": 0.5, "source_end": 0.8, "out_start": 0.5, "out_end": 0.8},
+                {"segment": 0, "segment_word": 2, "transcript_index": 2, "text": "故事",
+                 "source_start": 0.8, "source_end": 1.1, "out_start": 0.8, "out_end": 1.1},
+                {"segment": 0, "segment_word": 3, "transcript_index": 3, "text": "线",
+                 "source_start": 1.1, "source_end": 1.4, "out_start": 1.1, "out_end": 1.4},
+                {"segment": 0, "segment_word": 4, "transcript_index": 4, "text": "叫",
+                 "source_start": 1.5, "source_end": 1.7, "out_start": 1.5, "out_end": 1.7},
+                {"segment": 0, "segment_word": 5, "transcript_index": 5, "text": "Wayfinder",
+                 "source_start": 1.8, "source_end": 2.5, "out_start": 1.8, "out_end": 2.5},
+                {"segment": 1, "segment_word": 0, "transcript_index": 10, "text": "告别",
+                 "source_start": 5.1, "source_end": 5.5, "out_start": 3.1, "out_end": 3.5},
+                {"segment": 1, "segment_word": 1, "transcript_index": 11, "text": "PPT",
+                 "source_start": 5.6, "source_end": 5.9, "out_start": 3.6, "out_end": 3.9},
+                {"segment": 1, "segment_word": 2, "transcript_index": 12, "text": "-",
+                 "source_start": 5.9, "source_end": 5.9, "out_start": 3.9, "out_end": 3.9},
+                {"segment": 1, "segment_word": 3, "transcript_index": 13, "text": "Hell",
+                 "source_start": 6.0, "source_end": 6.4, "out_start": 4.0, "out_end": 4.4},
+            ],
+        }, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _run_derive(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(ROOT / "helpers" / "timeline_derive.py"), str(self.edit), *args],
+            capture_output=True, text=True,
+        )
+
+    def test_find_words_matches_zh_and_en_without_grouping_or_captions(self):
+        proc = self._run_derive("--find-words", "核心故事线", "wayfinder", "PPT Hell", "不存在的词")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        payload = json.loads(proc.stdout)
+        self.assertEqual(payload["fps"], 30.0)
+        matches = payload["matches"]
+        self.assertEqual(len(matches), 3, matches)
+
+        zh, wf, ppt = matches
+        self.assertEqual(zh["query"], "核心故事线")
+        self.assertEqual(zh["matchedText"], "核心故事线")
+        self.assertAlmostEqual(zh["startSec"], 0.5)
+        self.assertAlmostEqual(zh["endSec"], 1.4)
+        self.assertEqual(zh["startFrame"], 15)
+        self.assertEqual(zh["endFrame"], 42)
+        self.assertEqual(zh["segmentIndex"], 0)
+        self.assertEqual(zh["segmentIndices"], [0])
+
+        self.assertEqual(wf["query"], "wayfinder")
+        self.assertEqual(wf["matchedText"], "Wayfinder")
+        self.assertAlmostEqual(wf["startSec"], 1.8)
+        self.assertAlmostEqual(wf["endSec"], 2.5)
+        self.assertEqual(wf["startFrame"], 54)
+        self.assertEqual(wf["endFrame"], 75)
+        self.assertEqual(wf["segmentIndex"], 0)
+        self.assertEqual(wf["segmentIndices"], [0])
+
+        self.assertEqual(ppt["query"], "PPT Hell")
+        self.assertIn("PPT", ppt["matchedText"])
+        self.assertIn("Hell", ppt["matchedText"])
+        self.assertAlmostEqual(ppt["startSec"], 3.6)
+        self.assertAlmostEqual(ppt["endSec"], 4.4)
+        self.assertEqual(ppt["startFrame"], 108)
+        self.assertEqual(ppt["endFrame"], 132)
+        self.assertEqual(ppt["segmentIndex"], 1)
+        self.assertEqual(ppt["segmentIndices"], [1])
+
+    def test_find_words_cross_segment_and_cjk_token_boundary_guard(self):
+        cross = self._run_derive("--find-words", "Wayfinder 告别")
+        self.assertEqual(cross.returncode, 0, cross.stdout + cross.stderr)
+        matches = json.loads(cross.stdout)["matches"]
+        self.assertEqual(len(matches), 1, matches)
+        self.assertEqual(matches[0]["matchedText"], "Wayfinder告别")
+        self.assertEqual(matches[0]["segmentIndex"], 0)
+        self.assertEqual(matches[0]["segmentIndices"], [0, 1])
+
+        # A multi-character CJK token ("故事线") must not be partially swallowed by "故事".
+        blob = json.loads((self.edit / "caption_words.json").read_text(encoding="utf-8"))
+        blob["words"] = [
+            {"segment": 0, "segment_word": 0, "transcript_index": 0, "text": "核心",
+             "source_start": 0.1, "source_end": 0.4, "out_start": 0.1, "out_end": 0.4},
+            {"segment": 0, "segment_word": 1, "transcript_index": 1, "text": "故事线",
+             "source_start": 0.5, "source_end": 1.0, "out_start": 0.5, "out_end": 1.0},
+            {"segment": 0, "segment_word": 2, "transcript_index": 2, "text": "Wayfinder",
+             "source_start": 1.1, "source_end": 1.6, "out_start": 1.1, "out_end": 1.6},
+        ]
+        (self.edit / "caption_words.json").write_text(json.dumps(blob, ensure_ascii=False), encoding="utf-8")
+        partial = self._run_derive("--find-words", "故事", "Way", "故事线")
+        self.assertEqual(partial.returncode, 0, partial.stdout + partial.stderr)
+        p_matches = json.loads(partial.stdout)["matches"]
+        self.assertEqual([m["query"] for m in p_matches], ["故事线"])
+        self.assertEqual(p_matches[0]["matchedText"], "故事线")
+        self.assertEqual(p_matches[0]["segmentIndices"], [0])
+
+    def test_find_words_unmatched_and_custom_fps(self):
+        proc_empty = self._run_derive("--find-words", "不存在")
+        self.assertEqual(proc_empty.returncode, 0, proc_empty.stdout + proc_empty.stderr)
+        self.assertEqual(json.loads(proc_empty.stdout)["matches"], [])
+
+        proc_fps = self._run_derive("--fps", "24", "--find-words", "核心故事线")
+        self.assertEqual(proc_fps.returncode, 0, proc_fps.stdout + proc_fps.stderr)
+        payload = json.loads(proc_fps.stdout)
+        self.assertEqual(payload["fps"], 24.0)
+        self.assertEqual(payload["matches"][0]["startFrame"], 12)
+        self.assertEqual(payload["matches"][0]["endFrame"], 34)
+
+    def test_export_anchors_stdout_and_file_without_grouping(self):
+        proc = self._run_derive("--fps", "25", "--export-anchors")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        payload = json.loads(proc.stdout)
+        self.assertEqual(payload["fps"], 25.0)
+        self.assertEqual(len(payload["segments"]), 2)
+        self.assertEqual(payload["segments"][0]["segmentIndex"], 0)
+        self.assertAlmostEqual(payload["segments"][0]["startSec"], 0.0)
+        self.assertAlmostEqual(payload["segments"][0]["endSec"], 3.0)
+        self.assertEqual(payload["segments"][0]["startFrame"], 0)
+        self.assertEqual(payload["segments"][0]["endFrame"], 75)
+
+        self.assertEqual(len(payload["words"]), 10)
+        wf = payload["words"][5]
+        self.assertEqual(wf["text"], "Wayfinder")
+        self.assertAlmostEqual(wf["startSec"], 1.8)
+        self.assertAlmostEqual(wf["endSec"], 2.5)
+        self.assertEqual(wf["startFrame"], 45)
+        self.assertEqual(wf["endFrame"], 62)
+        self.assertEqual(wf["segmentIndex"], 0)
+
+        out_path = self.edit / "timeline" / "anchors.json"
+        proc_file = self._run_derive("--export-anchors", str(out_path))
+        self.assertEqual(proc_file.returncode, 0, proc_file.stdout + proc_file.stderr)
+        self.assertTrue(out_path.is_file())
+        file_payload = json.loads(out_path.read_text(encoding="utf-8"))
+        self.assertEqual(file_payload["fps"], 30.0)
+        self.assertEqual(len(file_payload["words"]), 10)
+        self.assertEqual(file_payload["words"][5]["startFrame"], 54)
+
+
 if __name__ == "__main__":
     unittest.main()

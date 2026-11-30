@@ -51,6 +51,7 @@ MAX_RECORDS = 500
 STORYBOARD_ID = "storyboard"
 OVERALL_ID = "overall"
 PHASE_FILES = ((STORYBOARD_ID, STORYBOARD_FILE), (OVERALL_ID, OVERALL_FILE))
+HISTORICAL_SKIP_REASON = "历史反馈（旧快照且段落已变更，已跳过）"
 
 
 def cursor_path(project: Path) -> Path:
@@ -137,45 +138,79 @@ def phase_file(record: dict):
     return None
 
 
-def route_of(record: dict, project: Path | None = None) -> tuple:
-    """一条记录该进哪个文件。Plan 检查点单走 `storyboard.jsonl`。
+def _load_review_binding(project: Path | None) -> tuple[str, dict]:
+    if project is None:
+        return "", {}
+    data_path = Path(project) / "review" / "review_data.json"
+    try:
+        data = json.loads(data_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "", {}
+    current_snapshot = str(data.get("snapshot") or "").strip()
+    units = {u.get("unitId"): u for u in (data.get("binding") or {}).get("units", [])}
+    return current_snapshot, units
 
-    返回 `(filename, record, error)`：`filename=None` 表示这条被拒，`error` 说明理由。
-    **拒绝要出声**——静默丢一条意见正是这套东西最坏的失败方式。
+
+def classify_record(record: dict, project: Path | None = None,
+                    binding: tuple[str, dict] | None = None) -> tuple[str, str, dict]:
+    """判定一条提交记录走收件、跳过（历史反馈）还是拒绝。
+
+    返回 `("import", filename, routed)`、`("skip", reason, record)` 或 `("reject", error, record)`。
     """
     filename = phase_file(record)
     if filename is not None:
         routed = dict(record)
         routed.setdefault("phase", str(record.get("phase")).strip())   # 与旧服务端同一个补法（此处是空操作）
-        return filename, routed, None
+        return "import", filename, routed
     # 新构建器交出 binding/1 时，unitId 是唯一可回指键。保留旧 fixture 和
-    # 老项目的 stepId 兼容，但新提交若带 unitId 必须能在当前快照中找到，
-    # 且不能用另一个 chapterId 伪装它的归属。
+    # 老项目的 stepId 兼容，但当前快照下的新提交若带 unitId 必须能在当前快照中找到，
+    # 且不能用另一个 chapterId 伪装它的归属；早于当前快照且段落已变更失效的旧记录按历史跳过。
     unit_id = str(record.get("unitId") or "").strip()
-    if unit_id:
-        if project is not None:
-            data_path = Path(project) / "review" / "review_data.json"
-            try:
-                data = json.loads(data_path.read_text(encoding="utf-8"))
-                units = {u.get("unitId"): u for u in (data.get("binding") or {}).get("units", [])}
-            except (OSError, ValueError):
-                units = {}
-            bound = units.get(unit_id)
-            if not bound:
-                return None, record, f"unitId 不在当前审阅快照：{unit_id}"
+    text_empty = not str(record.get("text") or "").strip()
+    if unit_id and project is not None:
+        current_snapshot, units = binding if binding is not None else _load_review_binding(project)
+        bound = units.get(unit_id)
+        rec_snapshot = str(record.get("snapshot") or "").strip()
+        is_old_snapshot = bool(rec_snapshot and current_snapshot and rec_snapshot != current_snapshot)
+        binding_error = None
+        if not bound:
+            binding_error = f"unitId 不在当前审阅快照：{unit_id}"
+        else:
             expected_chapter = str(bound.get("chapterId") or "").strip()
             supplied_chapter = str(record.get("chapterId") or "").strip()
             if expected_chapter and supplied_chapter and expected_chapter != supplied_chapter:
-                return None, record, f"unitId 与 chapterId 不匹配：{unit_id} ≠ {supplied_chapter}"
-            if expected_chapter and not supplied_chapter:
+                binding_error = f"unitId 与 chapterId 不匹配：{unit_id} ≠ {supplied_chapter}"
+            elif expected_chapter and not supplied_chapter:
                 record = dict(record)
                 record["chapterId"] = expected_chapter
+        if binding_error:
+            if text_empty:
+                return "reject", "反馈内容为空", record
+            if is_old_snapshot:
+                return "skip", HISTORICAL_SKIP_REASON, record
+            return "reject", binding_error, record
     chapter_id = str(record.get("chapterId") or "").strip()
     if not chapter_id:
-        return None, record, "缺少 chapterId"
-    if not str(record.get("text") or "").strip():
-        return None, record, "反馈内容为空"
-    return record_filename(chapter_id), record, None
+        return "reject", "缺少 chapterId", record
+    if text_empty:
+        return "reject", "反馈内容为空", record
+    return "import", record_filename(chapter_id), record
+
+
+def route_of(record: dict, project: Path | None = None) -> tuple:
+    """一条记录该进哪个文件。Plan 检查点单走 `storyboard.jsonl`。
+
+    返回 `(filename, record, error)`：`filename` 为目标文件名时表示应导入；
+    `filename=None` 且 `error=None` 表示历史快照已跳过；`filename=None` 且
+    `error` 非空表示这条被拒，`error` 说明理由。
+    **拒绝要出声**——静默丢一条意见正是这套东西最坏的失败方式。
+    """
+    action, target, routed = classify_record(record, project)
+    if action == "import":
+        return target, routed, None
+    if action == "skip":
+        return None, routed, None
+    return None, routed, target
 
 
 def import_submissions(project: Path, dry_run: bool = False) -> dict:
@@ -189,6 +224,7 @@ def import_submissions(project: Path, dry_run: bool = False) -> dict:
     doc = json.loads(submissions_path(project).read_text(encoding="utf-8")) if submissions_path(project).is_file() else {}
     legacy_adjustments = {key: doc[key] for key in ('choreography_overrides', 'svg_edits') if doc.get(key)}
     imported = load_cursor(project)
+    binding = _load_review_binding(project)
     receipt = {"ok": True, "submissions": str(submissions_path(project)),
                "seen": len(records), "imported": [], "skipped": [], "rejected": [],
                "legacy_adjustments": legacy_adjustments}
@@ -213,12 +249,16 @@ def import_submissions(project: Path, dry_run: bool = False) -> dict:
             receipt["imported"].append({"index": index, **info, "hash": digest,
                                         "density": applied})
             continue
-        filename, routed, error = route_of(record, project)
-        if filename is None:
-            receipt["rejected"].append({"index": index, "reason": error,
+        action, target, routed = classify_record(record, project, binding=binding)
+        if action == "skip":
+            receipt["skipped"].append({"index": index, "reason": target})
+            continue
+        if action == "reject":
+            receipt["rejected"].append({"index": index, "reason": target,
                                         "chapterId": routed.get("chapterId"),
                                         "record": routed})
             continue
+        filename = target
         if dry_run:
             receipt["imported"].append({"index": index, "file": f"feedback/{filename}",
                                         "dry_run": True, "hash": digest})

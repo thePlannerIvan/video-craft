@@ -152,6 +152,29 @@ class RenderRateTests(unittest.TestCase):
             ["24", "24"],
         )
 
+    def test_extract_all_segments_prunes_stale_edl_records_and_writes_canonical_digest(self):
+        edl = self._edl()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            edit_dir = Path(temp_dir)
+            (edit_dir / "edl.json").write_text(json.dumps(edl, indent=2), encoding="utf-8")
+            from _edl import edl_digest
+            digest = edl_digest(edit_dir / "edl.json")
+            (edit_dir / "segment_durations.json").write_text(json.dumps({
+                "stale_cut": {"durations": [9.0], "total_s": 9.0, "edl_sha256": "0" * 64, "fps": 30.0},
+                "plan": {"durations": [1.0, 1.0], "total_s": 2.0, "edl_sha256": digest, "fps": 30.0, "projected": True},
+            }), encoding="utf-8")
+            with (
+                patch.object(render, "extract_segment", return_value=1.0),
+                patch.object(render, "check_segment", side_effect=lambda p, e, g: e),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                render.extract_all_segments(edl, edit_dir, preview=False, fps="30", clips_tag="cut")
+            blob = json.loads((edit_dir / "segment_durations.json").read_text(encoding="utf-8"))
+            self.assertNotIn("stale_cut", blob)
+            self.assertIn("plan", blob)
+            self.assertIn("cut", blob)
+            self.assertEqual(blob["cut"]["edl_sha256"], digest)
+
 
 if __name__ == "__main__":
     unittest.main()

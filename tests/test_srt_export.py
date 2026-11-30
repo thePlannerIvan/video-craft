@@ -1,5 +1,7 @@
 import importlib.util
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -188,9 +190,6 @@ class ArticleFirstSrtTests(unittest.TestCase):
             MODULE.build_article_srt(edit)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 class BoundaryWordInclusion(unittest.TestCase):
     """段尾被切点吃到一小截的词：整字丢掉会把句子断成「你要解决」。
 
@@ -215,3 +214,79 @@ class BoundaryWordInclusion(unittest.TestCase):
         texts = [w["text"] for w in kept]
         self.assertNotIn("跨段", texts, texts)
         self.assertIn("后", texts, texts)
+
+
+class CheckLinesCliTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.edit = Path(self._tmp.name)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _run_srt(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(HELPER), str(self.edit), *args],
+            capture_output=True, text=True,
+        )
+
+    def test_check_lines_passes_without_lock_and_respects_content_len(self) -> None:
+        (self.edit / "semantic_lines.txt").write_text(
+            "他说：“这 个 数 据 是 3,200 万，不 是 320 万。”\n"
+            "\n"
+            + ("字" * 20) + "\n"
+            + "好\n",
+            encoding="utf-8",
+        )
+        proc = self._run_srt("--check-lines", "--json")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        payload = json.loads(proc.stdout)
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["checkedLines"], 3)
+        self.assertEqual(payload["minChars"], 1)
+        self.assertEqual(payload["maxChars"], MODULE.MAX_CONTENT_CHARS)
+        self.assertEqual(payload["violations"], [])
+
+        proc_text = self._run_srt("--check-lines")
+        self.assertEqual(proc_text.returncode, 0, proc_text.stdout + proc_text.stderr)
+
+    def test_check_lines_reports_all_violations_in_one_pass(self) -> None:
+        long_21 = "一" * 21
+        punct_only = "。。。"
+        long_24 = "字" * 24
+        (self.edit / "semantic_lines.txt").write_text(
+            f"合法行\n\n{long_21}\n{punct_only}\n{long_24}\n",
+            encoding="utf-8",
+        )
+        proc = self._run_srt("--check-lines", "--json")
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        payload = json.loads(proc.stdout)
+        self.assertFalse(payload["ok"])
+        self.assertEqual(payload["checkedLines"], 4)
+        violations = payload["violations"]
+        self.assertEqual([v["lineNumber"] for v in violations], [3, 4, 5])
+        self.assertEqual([v["contentChars"] for v in violations], [21, 0, 24])
+        self.assertEqual([v["text"] for v in violations], [long_21, punct_only, long_24])
+        for v in violations:
+            self.assertEqual(v["minChars"], 1)
+            self.assertEqual(v["maxChars"], MODULE.MAX_CONTENT_CHARS)
+
+        proc_human = self._run_srt("--check-lines")
+        self.assertEqual(proc_human.returncode, 1)
+        combined = proc_human.stdout + proc_human.stderr
+        for token in ("3", "4", "5", "21", "0", "24", long_21, punct_only, long_24):
+            self.assertIn(token, combined)
+
+    def test_check_lines_supports_lines_override(self) -> None:
+        custom = self.edit / "custom_lines.txt"
+        custom.write_text("第一行正常\n\n" + ("超" * 22) + "\n", encoding="utf-8")
+        proc = self._run_srt("--check-lines", "--lines", str(custom), "--json")
+        self.assertEqual(proc.returncode, 1)
+        payload = json.loads(proc.stdout)
+        self.assertEqual(len(payload["violations"]), 1)
+        self.assertEqual(payload["violations"][0]["lineNumber"], 3)
+        self.assertEqual(payload["violations"][0]["contentChars"], 22)
+
+
+if __name__ == "__main__":
+    unittest.main()

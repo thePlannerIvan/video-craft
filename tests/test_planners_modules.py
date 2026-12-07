@@ -2,6 +2,7 @@
 """Unit tests for the read-only planners_modules resolver in video-craft."""
 from __future__ import annotations
 
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -9,6 +10,7 @@ from pathlib import Path
 
 SKILL_ROOT = Path(__file__).resolve().parents[1]
 LIB_PARENT = SKILL_ROOT / "helpers" / "_internal"
+RESOLVER_PATH = LIB_PARENT / "lib" / "planners_modules.py"
 if str(LIB_PARENT) not in sys.path:
     sys.path.insert(0, str(LIB_PARENT))
 
@@ -20,7 +22,7 @@ class PlannersModulesResolverTests(unittest.TestCase):
         installer = LIB_PARENT / "lib" / "planners_modules_install.py"
         self.assertFalse(installer.exists(), "planners_modules_install.py must be retired")
 
-    def test_resolves_planners_modules_home_monorepo_and_install_dir_read_only(self) -> None:
+    def test_resolves_planners_modules_home_monorepo_install_dir_and_runtime_roots_read_only(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             base = Path(raw)
             home_dir = base / "home"
@@ -33,6 +35,7 @@ class PlannersModulesResolverTests(unittest.TestCase):
             (repo_root / "00-system" / "planners-fact-check").mkdir(parents=True)
             (install_dir / "planners-note").mkdir(parents=True)
             (home_dir / ".planners-modules" / "planners-extra").mkdir(parents=True)
+            (home_dir / ".gemini" / "config" / "skills" / "planners-gemini-only").mkdir(parents=True)
 
             resolved_home = planners_modules.resolve_module(
                 "planners-review-core",
@@ -70,6 +73,31 @@ class PlannersModulesResolverTests(unittest.TestCase):
             )
             self.assertEqual(resolved_default_dot, home_dir / ".planners-modules" / "planners-extra")
 
+            resolved_gemini = planners_modules.resolve_module(
+                "planners-gemini-only",
+                env={},
+                home=home_dir,
+                skills_root=skills_root,
+                repo_root=repo_root,
+            )
+            self.assertEqual(resolved_gemini, home_dir / ".gemini" / "config" / "skills" / "planners-gemini-only")
+
+            candidates = [
+                str(p)
+                for p in planners_modules.module_candidates(
+                    "planners-review-core",
+                    env={},
+                    home=home_dir,
+                    skills_root=skills_root,
+                    repo_root=repo_root,
+                )
+            ]
+            for rel in (".agents/skills", ".codex/skills", ".claude/skills", ".gemini/config/skills"):
+                self.assertTrue(
+                    any(c.endswith(f"{rel}/planners-review-core") for c in candidates),
+                    f"Missing runtime skill root {rel} in {candidates}",
+                )
+
     def test_missing_module_raises_clear_error_without_creating_directories(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             base = Path(raw)
@@ -98,9 +126,20 @@ class PlannersModulesResolverTests(unittest.TestCase):
                 "Read-only resolver must not create directories",
             )
 
-    def test_module_script_resolves_live_monorepo_modules(self) -> None:
+    def test_module_script_help_and_symlinked_check_cli(self) -> None:
         script_path = planners_modules.module_script("planners-review-core", "scripts/review-host.mjs")
         self.assertTrue(script_path.is_file())
+
+        help_res = subprocess.run([sys.executable, str(RESOLVER_PATH), "--help"], capture_output=True, text=True)
+        self.assertEqual(help_res.returncode, 0, help_res.stderr)
+        self.assertIn("--check", help_res.stdout)
+
+        with tempfile.TemporaryDirectory() as raw:
+            link_path = Path(raw) / "planners_modules_link.py"
+            link_path.symlink_to(RESOLVER_PATH)
+            sym_res = subprocess.run([sys.executable, str(link_path), "--check"], capture_output=True, text=True)
+            self.assertEqual(sym_res.returncode, 0, sym_res.stdout + sym_res.stderr)
+            self.assertIn("✓ planners-review-core →", sym_res.stdout)
 
 
 if __name__ == "__main__":

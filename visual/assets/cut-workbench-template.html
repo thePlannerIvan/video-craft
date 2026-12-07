@@ -1,0 +1,3234 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="video-craft-edl-sha256" content="__EDL_SHA256__" />
+<!-- 审阅桥注入点：裸标记独占一行，全页只此一次。 -->
+{{REVIEW_BRIDGE}}
+<title>__PROJECT_TITLE_HTML__ · 逐字剪辑</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='16 16 68 68'%3E%3Cstyle%3E.ink%7Bfill:%231F2328%7D@media(prefers-color-scheme:dark)%7B.ink%7Bfill:%23E9E9EC%7D%7D%3C/style%3E%3Cpath class='ink' d='M20 25.5 A3.5 3.5 0 0 1 23.5 22 H33.5 A3.5 3.5 0 0 1 37 25.5 V59 H54.5 A3.5 3.5 0 0 1 58 62.5 V72.5 A3.5 3.5 0 0 1 54.5 76 H20 Z'/%3E%3Ccircle cx='55' cy='42' r='14.5' fill='%23E24B2B'/%3E%3Ccircle class='ink' cx='70' cy='68' r='7'/%3E%3C/svg%3E" />
+<style>
+/*__WORKBENCH_TOKENS__*/
+
+/* === Cut Workbench Bento Studio === */
+:root,
+body {
+  /* Strict 5-Token Semantic Type Scale */
+  --type-mono: 11px;
+  --type-meta: 12px;
+  --type-ui: 13px;
+  --type-title: 14px;
+  --type-content: 16px;
+
+  /* Domain Slots — Cut Workbench */
+  --cut-del-fg: #B42318;
+  --cut-del-bg: rgb(180 35 24 / 8%);
+  --cut-active-bg: rgb(24 24 27 / 9%);
+  --cut-drag-bg: rgb(226 75 43 / 14%);
+  --cut-pause-bg: var(--wb-trough);
+}
+
+body[data-ds-dark-theme] {
+  --cut-del-fg: #F08076;
+  --cut-del-bg: rgb(240 128 118 / 13%);
+  --cut-active-bg: rgb(255 255 255 / 12%);
+  --cut-drag-bg: rgb(226 75 43 / 24%);
+}
+
+@media (prefers-color-scheme: dark) {
+  body:not([data-ds-light-theme]) {
+    --cut-del-fg: #F08076;
+    --cut-del-bg: rgb(240 128 118 / 13%);
+    --cut-active-bg: rgb(255 255 255 / 12%);
+    --cut-drag-bg: rgb(226 75 43 / 24%);
+  }
+}
+
+::selection {
+  background: var(--wb-sel-bg);
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  background: var(--wb-bottom);
+  color: var(--wb-ink);
+  font-family: var(--wb-font-sans);
+  font-size: var(--type-ui);
+  line-height: 1.5;
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+/* === Studio Shell === */
+.studio-shell {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 8px 10px 10px;
+  background: var(--wb-bottom);
+  min-width: 0;
+}
+
+/* === Quiet Topbar === */
+.wb-topbar {
+  min-height: var(--wb-topbar-h);
+  padding: 4px 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  user-select: none;
+  flex-shrink: 0;
+  overflow: visible;
+  min-width: 0;
+}
+
+.wb-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.wb-seal {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  color: var(--wb-ink-strong);
+}
+
+.wb-title {
+  font-size: var(--type-title);
+  font-weight: 600;
+  color: var(--wb-ink-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  letter-spacing: -0.01em;
+}
+
+.wb-stage-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: var(--wb-radius-sm);
+  background: var(--wb-trough);
+  border: 1px solid var(--wb-line);
+  font-size: var(--type-meta);
+  font-weight: 500;
+  color: var(--wb-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.wb-tele-badge {
+  font-family: var(--wb-font-mono);
+  font-size: var(--type-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--wb-muted);
+  background: var(--wb-paper);
+  border: 1px solid var(--wb-line);
+  padding: 4px 9px;
+  border-radius: var(--wb-radius-sm);
+  white-space: nowrap;
+}
+
+.wb-top-right {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  position: relative;
+  flex-shrink: 0;
+}
+
+.wb-divider {
+  width: 1px;
+  height: 16px;
+  background: var(--wb-line-strong);
+  margin: 0 3px;
+}
+
+.wb-icon-btn {
+  position: relative;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: var(--wb-radius-sm);
+  color: var(--wb-muted);
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  font-size: var(--type-meta);
+  font-weight: 500;
+  transition: background var(--wb-dur-fast) var(--wb-ease-out), color var(--wb-dur-fast) var(--wb-ease-out), transform var(--wb-dur-fast) var(--wb-ease-out), border-color var(--wb-dur-fast) var(--wb-ease-out);
+}
+
+.wb-icon-btn svg {
+  width: 16px;
+  height: 16px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex-shrink: 0;
+}
+
+.wb-icon-btn:hover {
+  background: var(--wb-hover);
+  color: var(--wb-ink-strong);
+}
+
+.wb-icon-btn:active {
+  transform: scale(var(--wb-press-scale));
+}
+
+.wb-icon-btn:focus-visible {
+  outline: 2px solid var(--wb-focus-ring);
+  outline-offset: 1px;
+}
+
+.wb-icon-btn.active {
+  background: var(--wb-paper);
+  color: var(--wb-ink-strong);
+  border-color: var(--wb-line-strong);
+}
+
+.wb-icon-btn.primary {
+  background: var(--wb-accent);
+  color: var(--wb-on-accent);
+  border-color: transparent;
+  padding: 0 11px;
+}
+
+.wb-icon-btn.primary:hover {
+  opacity: 0.92;
+  background: var(--wb-accent);
+  color: var(--wb-on-accent);
+}
+
+.wb-icon-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.wb-badge-num {
+  font-size: var(--type-mono);
+  font-family: var(--wb-font-mono);
+  font-variant-numeric: tabular-nums;
+  padding: 1px 5px;
+  border-radius: var(--wb-radius-sm);
+  background: var(--wb-trough);
+  color: var(--wb-ink);
+}
+
+.wb-status-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.wb-status-btn {
+  width: 32px;
+  height: 32px;
+  border: 0;
+  background: transparent;
+  display: grid;
+  place-items: center;
+  cursor: default;
+  border-radius: var(--wb-radius-sm);
+}
+
+.wb-status-btn:hover {
+  background: var(--wb-hover);
+}
+
+.wb-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--wb-status-off);
+  transition: background var(--wb-dur-base) var(--wb-ease-out);
+}
+
+.wb-dot.ok {
+  background: var(--wb-status-ok);
+}
+
+.wb-dot.busy {
+  background: var(--wb-status-busy);
+}
+
+.wb-status-pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 196px;
+  padding: 10px 12px;
+  background: var(--wb-paper);
+  border: 1px solid var(--wb-line-strong);
+  border-radius: var(--wb-radius-md);
+  box-shadow: var(--wb-popover-shadow);
+  font-size: var(--type-meta);
+  color: var(--wb-prose-ink);
+  z-index: 60;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-3px);
+  transition: opacity var(--wb-dur-fast) var(--wb-ease-out), transform var(--wb-dur-fast) var(--wb-ease-out);
+}
+
+.wb-status-pop::before {
+  content: "";
+  position: absolute;
+  top: -10px;
+  left: 0;
+  right: 0;
+  height: 10px;
+}
+
+.wb-status-wrap.open .wb-status-pop {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0);
+}
+
+.wb-status-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--wb-muted);
+  margin-top: 5px;
+  font-size: var(--type-meta);
+}
+
+.wb-status-row strong {
+  color: var(--wb-ink);
+  font-weight: 500;
+}
+
+/* === Bento Cards (Level 1 Outer Surface: 12px) === */
+.bento-card {
+  background: var(--wb-paper);
+  border-radius: var(--wb-radius-lg);
+  box-shadow: var(--wb-paper-border);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.bento-head {
+  padding: 8px 14px;
+  min-height: 44px;
+  border-bottom: 1px solid var(--wb-line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.bento-head-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.bento-label {
+  font-size: var(--type-meta);
+  font-weight: 500;
+  color: var(--wb-muted);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.bento-meta-pill {
+  font-family: var(--wb-font-mono);
+  font-size: var(--type-mono);
+  font-variant-numeric: tabular-nums;
+  padding: 3px 8px;
+  border-radius: var(--wb-radius-sm);
+  background: var(--wb-trough);
+  color: var(--wb-muted);
+  white-space: nowrap;
+}
+
+/* === Main Bento Row (2 Columns Default + Slide-over Drawer) === */
+.bento-row {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 10px;
+  position: relative;
+}
+
+/* Bento 1: Single Full-Height Studio Monitor */
+.bento-monitor {
+  width: var(--monitor-w, clamp(360px, 42%, 600px));
+  min-width: 240px;
+  flex-shrink: 0;
+  transition: width var(--wb-dur-base) var(--wb-ease-out);
+}
+
+.bento-monitor.resizing {
+  transition: none;
+}
+
+.bento-monitor.portrait-mode {
+  --monitor-w: clamp(240px, 27%, 340px);
+}
+
+.stage-viewport {
+  flex: 1;
+  min-height: 0;
+  container-type: size;
+  padding: 14px;
+  background: var(--wb-rail);
+  display: grid;
+  place-items: center;
+}
+
+.stage-canvas-box {
+  position: relative;
+  width: min(100cqw, calc(100cqh * 16 / 9));
+  height: min(100cqh, calc(100cqw * 9 / 16));
+  background: #141416;
+  border-radius: var(--wb-radius-md);
+  overflow: hidden;
+  border: 1px solid var(--wb-line-strong);
+  display: grid;
+  place-items: center;
+}
+
+.bento-monitor.portrait-mode .stage-canvas-box {
+  width: min(100cqw, calc(100cqh * 9 / 16));
+  height: min(100cqh, calc(100cqw * 16 / 9));
+}
+
+.stage-canvas-box video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  background: #141416;
+  cursor: pointer;
+}
+
+.stage-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: #9898A2;
+  font-size: var(--type-meta);
+  pointer-events: none;
+}
+
+.stage-empty[hidden] {
+  display: none;
+}
+
+.stage-empty svg {
+  width: 28px;
+  height: 28px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.5;
+  opacity: 0.7;
+}
+
+.stage-caption-pill {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  max-width: 88%;
+  padding: 5px 12px;
+  border-radius: var(--wb-radius-sm);
+  background: rgb(17 17 19 / 82%);
+  color: #F4F4F6;
+  font-size: var(--type-ui);
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+.stage-caption-pill[hidden] {
+  display: none;
+}
+
+.stage-cut-badge {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  padding: 3px 8px;
+  border-radius: var(--wb-radius-sm);
+  background: rgb(17 17 19 / 78%);
+  color: #F08076;
+  font-size: var(--type-mono);
+  font-family: var(--wb-font-mono);
+  pointer-events: none;
+}
+
+.stage-cut-badge[hidden] {
+  display: none;
+}
+
+/* Splitter */
+.bento-splitter {
+  width: 10px;
+  margin: 0 -5px;
+  z-index: 12;
+  cursor: col-resize;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.bento-splitter::after {
+  content: "";
+  width: 3px;
+  height: 30px;
+  border-radius: var(--wb-radius-sm);
+  background: var(--wb-line-strong);
+  opacity: 0;
+  transition: opacity var(--wb-dur-fast) var(--wb-ease-out);
+}
+
+.bento-splitter:hover::after,
+.bento-splitter.dragging::after {
+  opacity: 1;
+}
+
+/* Bento 2: Quiet Transcript Cut Deck */
+.bento-cut-deck {
+  flex: 1;
+  min-width: 0;
+}
+
+.seg-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: var(--wb-radius-md);
+  background: var(--wb-trough);
+}
+
+.seg-pill {
+  height: 24px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--wb-radius-sm);
+  background: transparent;
+  font-size: var(--type-meta);
+  color: var(--wb-muted);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--wb-dur-fast) var(--wb-ease-out), color var(--wb-dur-fast) var(--wb-ease-out);
+}
+
+.seg-pill:hover {
+  color: var(--wb-ink);
+}
+
+.seg-pill.active {
+  background: var(--wb-paper);
+  color: var(--wb-ink-strong);
+  font-weight: 500;
+  box-shadow: 0 1px 2px rgb(16 18 22 / 6%);
+}
+
+.cut-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.wb-banner {
+  padding: 7px 14px;
+  font-size: var(--type-meta);
+  border-bottom: 1px solid var(--wb-line);
+  background: var(--wb-rail);
+  color: var(--wb-prose-ink);
+  flex-shrink: 0;
+}
+
+.wb-banner[hidden] {
+  display: none;
+}
+
+.wb-banner.ok {
+  color: var(--wb-status-ok);
+}
+
+.wb-banner.err {
+  color: var(--wb-danger);
+}
+
+.wb-banner.warn {
+  color: var(--wb-status-busy);
+}
+
+.transcript-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 16px 36px;
+  user-select: none;
+}
+
+.clip-row {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  gap: 14px;
+  padding: 13px 12px;
+  border-radius: var(--wb-radius-md);
+  border-top: 1px solid transparent;
+  transition: background var(--wb-dur-fast) var(--wb-ease-out);
+}
+
+.clip-row + .clip-row {
+  margin-top: 4px;
+  border-top-color: var(--wb-line);
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+.clip-row.active-clip {
+  background: var(--wb-rail);
+  border-top-color: transparent;
+  border-radius: var(--wb-radius-md);
+}
+
+.clip-row[hidden] {
+  display: none;
+}
+
+.clip-gutter {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 4px;
+  cursor: pointer;
+}
+
+.clip-tc-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--wb-font-mono);
+  font-size: var(--type-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--wb-muted);
+}
+
+.clip-active-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--wb-brand-seal);
+  opacity: 0;
+  flex-shrink: 0;
+}
+
+.clip-row.active-clip .clip-active-dot {
+  opacity: 1;
+}
+
+.clip-row.active-clip .clip-tc-row {
+  color: var(--wb-ink-strong);
+  font-weight: 580;
+}
+
+.clip-name {
+  font-size: var(--type-meta);
+  color: var(--wb-muted);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.clip-cut-stat {
+  font-family: var(--wb-font-mono);
+  font-size: var(--type-mono);
+  color: var(--cut-del-fg);
+}
+
+.beat-flow {
+  font-size: var(--type-content);
+  line-height: 2;
+  color: var(--wb-prose-ink);
+  letter-spacing: 0.01em;
+}
+
+.tok {
+  display: inline;
+  padding: 2px 2px;
+  border-radius: var(--wb-radius-sm);
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  cursor: pointer;
+  transition: background 80ms ease, color 80ms ease;
+}
+
+.tok:hover {
+  background: var(--wb-hover);
+}
+
+.tok.current {
+  background: var(--cut-active-bg);
+  color: var(--wb-ink-strong);
+  font-weight: var(--wb-prose-strong-weight);
+}
+
+.tok.preview-sel {
+  background: var(--cut-drag-bg);
+  color: var(--wb-ink-strong);
+}
+
+.tok.deleted,
+.tok.cut {
+  color: var(--cut-del-fg);
+  background: var(--cut-del-bg);
+  text-decoration: line-through;
+  text-decoration-thickness: 1.5px;
+}
+
+.tok.cut.restored {
+  color: var(--wb-status-ok);
+  background: transparent;
+  text-decoration: none;
+  border-bottom: 1.5px solid var(--wb-status-ok);
+}
+
+.tok.hidden-by-filter {
+  display: none;
+}
+
+.tok.fixed {
+  border-bottom: 1.5px dashed var(--wb-status-ok);
+}
+
+.pause-pill {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  margin: 0 4px;
+  padding: 1px 7px;
+  height: 21px;
+  border-radius: var(--wb-radius-sm);
+  border: 1px solid var(--wb-line);
+  background: var(--cut-pause-bg);
+  font-family: var(--wb-font-mono);
+  font-size: var(--type-mono);
+  color: var(--wb-muted);
+  cursor: pointer;
+  transition: border-color var(--wb-dur-fast) var(--wb-ease-out), color var(--wb-dur-fast) var(--wb-ease-out);
+}
+
+.pause-pill:hover {
+  border-color: var(--wb-line-strong);
+  color: var(--wb-ink-strong);
+}
+
+.pause-pill.trimmed {
+  color: var(--wb-brand-seal);
+  border-color: color-mix(in srgb, var(--wb-brand-seal) 38%, transparent);
+}
+
+.cut-chunk-row {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--wb-line);
+  font-size: var(--type-ui);
+}
+
+/* Slide-Over Deleted Feed Drawer (Hidden by default) */
+.bento-deleted {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 280px;
+  z-index: 35;
+  box-shadow: var(--wb-overlay-shadow);
+  border: 1px solid var(--wb-line-strong);
+}
+
+.bento-deleted[hidden] {
+  display: none;
+}
+
+.feed-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 6px 14px 16px;
+}
+
+.feed-item {
+  position: relative;
+  padding: 10px 30px 10px 0;
+  border-radius: var(--wb-radius-sm);
+}
+
+.feed-item + .feed-item::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 20px;
+  height: 1px;
+  background: var(--wb-line-strong);
+}
+
+.feed-meta {
+  font-family: var(--wb-font-mono);
+  font-size: var(--type-mono);
+  color: var(--wb-muted);
+  margin-bottom: 3px;
+}
+
+.feed-text {
+  font-size: var(--type-ui);
+  color: var(--wb-prose-ink);
+  line-height: 1.5;
+  text-decoration: line-through;
+  opacity: 0.85;
+  overflow-wrap: anywhere;
+}
+
+.feed-item.is-restored .feed-text {
+  text-decoration: none;
+  color: var(--wb-status-ok);
+  opacity: 1;
+}
+
+.feed-restore {
+  position: absolute;
+  top: 8px;
+  right: 0;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  background: transparent;
+  color: var(--wb-muted);
+  border-radius: var(--wb-radius-sm);
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity var(--wb-dur-fast) var(--wb-ease-out), background var(--wb-dur-fast) var(--wb-ease-out);
+}
+
+.feed-item:hover .feed-restore,
+.feed-restore:focus-visible {
+  opacity: 1;
+}
+
+.feed-restore:hover {
+  background: var(--wb-hover);
+  color: var(--wb-ink-strong);
+}
+
+.feed-restore svg {
+  width: 14px;
+  height: 14px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.feed-empty {
+  padding: 28px 6px;
+  text-align: center;
+  font-size: var(--type-meta);
+  color: var(--wb-muted);
+}
+
+/* === Full-Width Bottom Bento: Slim Segmented Scrubber + Compact Transport === */
+.bento-dock {
+  flex-shrink: 0;
+  overflow: visible;
+}
+
+.slim-scrub-wrap {
+  padding: 10px 14px 2px;
+}
+
+.slim-scrub {
+  position: relative;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.scrub-seg {
+  position: relative;
+  height: 7px;
+  border-radius: var(--wb-radius-sm);
+  background: var(--wb-trough);
+  overflow: hidden;
+  transition: height var(--wb-dur-fast) var(--wb-ease-out), background var(--wb-dur-fast) var(--wb-ease-out);
+}
+
+.slim-scrub:hover .scrub-seg {
+  height: 9px;
+}
+
+.scrub-seg.active {
+  background: var(--wb-line-strong);
+}
+
+.scrub-fill-seg {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  background: var(--wb-accent);
+  pointer-events: none;
+}
+
+.scrub-cut-mark {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--cut-del-fg);
+  opacity: 0.72;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.slim-needle {
+  position: absolute;
+  top: 50%;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--wb-brand-seal);
+  border: 2px solid var(--wb-paper);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 28%);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  z-index: 5;
+  left: 0%;
+}
+
+.wb-transport {
+  padding: 6px 14px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  user-select: none;
+}
+
+.wb-tr-left {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.wb-tr-time {
+  font-family: var(--wb-font-mono);
+  font-size: var(--type-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--wb-muted);
+  padding: 0 8px;
+  white-space: nowrap;
+}
+
+.wb-tr-right {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.wb-speed-pill {
+  height: 30px;
+  min-width: 44px;
+  padding: 0 9px;
+  border: 1px solid var(--wb-line);
+  background: var(--wb-trough);
+  border-radius: var(--wb-radius-sm);
+  font-family: var(--wb-font-mono);
+  font-size: var(--type-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--wb-ink);
+  cursor: pointer;
+  transition: background var(--wb-dur-fast) var(--wb-ease-out), transform var(--wb-dur-fast) var(--wb-ease-out);
+}
+
+.wb-speed-pill:hover {
+  background: var(--wb-hover);
+}
+
+.wb-speed-pill:active {
+  transform: scale(var(--wb-press-scale));
+}
+
+/* Portaled Popovers */
+.wb-speed-menu {
+  position: fixed;
+  padding: 6px;
+  background: var(--wb-paper);
+  border: 1px solid var(--wb-line-strong);
+  border-radius: var(--wb-radius-md);
+  box-shadow: var(--wb-popover-shadow);
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 3px;
+  min-width: 240px;
+  z-index: 75;
+}
+
+.wb-speed-menu[hidden] {
+  display: none;
+}
+
+.wb-speed-opt {
+  height: 28px;
+  border: 0;
+  background: transparent;
+  border-radius: var(--wb-radius-sm);
+  font-family: var(--wb-font-mono);
+  font-size: var(--type-mono);
+  color: var(--wb-muted);
+  cursor: pointer;
+}
+
+.wb-speed-opt:hover {
+  background: var(--wb-hover);
+  color: var(--wb-ink-strong);
+}
+
+.wb-speed-opt.active {
+  background: var(--wb-accent);
+  color: var(--wb-on-accent);
+}
+
+.wb-popover {
+  position: fixed;
+  z-index: 75;
+  background: var(--wb-paper);
+  border: 1px solid var(--wb-line-strong);
+  border-radius: var(--wb-radius-md);
+  box-shadow: var(--wb-popover-shadow);
+  padding: 12px 14px;
+  min-width: 224px;
+  max-width: min(340px, calc(100vw - 16px));
+}
+
+.wb-popover[hidden] {
+  display: none;
+}
+
+.pop-title {
+  font-size: var(--type-meta);
+  color: var(--wb-muted);
+  margin-bottom: 8px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.pop-chips {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.pop-chip {
+  height: 28px;
+  padding: 0 9px;
+  border-radius: var(--wb-radius-sm);
+  border: 1px solid var(--wb-line-strong);
+  background: transparent;
+  font-family: var(--wb-font-mono);
+  font-size: var(--type-mono);
+  cursor: pointer;
+}
+
+.pop-chip:hover {
+  background: var(--wb-hover);
+}
+
+.pop-chip.active {
+  background: var(--wb-accent);
+  color: var(--wb-on-accent);
+  border-color: transparent;
+}
+
+.pop-input,
+.pop-textarea {
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: var(--wb-radius-sm);
+  border: 1px solid var(--wb-line-strong);
+  background: var(--wb-canvas);
+  font-size: var(--type-ui);
+  margin-bottom: 10px;
+}
+
+.pop-input {
+  height: 34px;
+}
+
+.pop-textarea {
+  min-height: 76px;
+  resize: vertical;
+  line-height: 1.5;
+}
+
+.pop-input:focus,
+.pop-textarea:focus {
+  outline: 2px solid var(--wb-focus-ring);
+  outline-offset: 1px;
+}
+
+.pop-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.pop-action-btns {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.pop-state {
+  font-size: var(--type-meta);
+  color: var(--wb-muted);
+  overflow-wrap: anywhere;
+}
+
+.pop-btn {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: var(--wb-radius-sm);
+  border: 1px solid var(--wb-line-strong);
+  background: transparent;
+  font-size: var(--type-meta);
+  cursor: pointer;
+}
+
+.pop-btn.primary {
+  background: var(--wb-accent);
+  color: var(--wb-on-accent);
+  border-color: transparent;
+}
+
+/* Tooltip, Toast, Modal */
+.wb-tooltip {
+  position: fixed;
+  z-index: 90;
+  pointer-events: none;
+  padding: 5px 9px;
+  border-radius: var(--wb-radius-sm);
+  background: var(--wb-toolbar-bg);
+  border: 1px solid var(--wb-toolbar-border);
+  color: #F4F4F6;
+  font-size: var(--type-meta);
+  white-space: nowrap;
+  box-shadow: var(--wb-popover-shadow);
+  opacity: 0;
+  transform: translateY(2px);
+  transition: opacity 90ms var(--wb-ease-out), transform 90ms var(--wb-ease-out);
+}
+
+.wb-tooltip.show {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.wb-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 96px;
+  transform: translate(-50%, 8px);
+  z-index: 80;
+  height: 36px;
+  padding: 0 8px 0 14px;
+  border-radius: var(--wb-radius-md);
+  background: var(--wb-toast-bg);
+  border: 1px solid var(--wb-toast-border);
+  color: #F4F4F6;
+  font-size: var(--type-ui);
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  box-shadow: var(--wb-overlay-shadow);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--wb-dur-base) var(--wb-ease-out), transform var(--wb-dur-base) var(--wb-ease-out);
+}
+
+.wb-toast.show {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translate(-50%, 0);
+}
+
+.wb-toast-undo {
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--wb-radius-sm);
+  background: rgb(255 255 255 / 14%);
+  color: #FFFFFF;
+  font-size: var(--type-meta);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.wb-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgb(16 18 22 / 36%);
+  z-index: 95;
+  display: grid;
+  place-items: center;
+}
+
+.wb-modal-backdrop[hidden] {
+  display: none;
+}
+
+.wb-modal {
+  width: min(420px, 92vw);
+  background: var(--wb-paper);
+  border: 1px solid var(--wb-line-strong);
+  border-radius: var(--wb-radius-lg);
+  box-shadow: var(--wb-overlay-shadow);
+  padding: 18px 20px;
+}
+
+.wb-modal h2 {
+  margin: 0 0 12px;
+  font-size: var(--type-title);
+  font-weight: 600;
+  color: var(--wb-ink-strong);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.kbd-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--wb-line);
+  font-size: var(--type-ui);
+  color: var(--wb-prose-ink);
+}
+
+.kbd-row:last-child {
+  border-bottom: 0;
+}
+
+.kbd {
+  font-family: var(--wb-font-mono);
+  font-size: var(--type-mono);
+  padding: 2px 6px;
+  border-radius: var(--wb-radius-sm);
+  background: var(--wb-trough);
+  border: 1px solid var(--wb-line-strong);
+  color: var(--wb-ink);
+}
+
+/* === Responsive Breakpoints === */
+@media (max-width: 1080px) {
+  .wb-tele-badge {
+    display: none;
+  }
+}
+
+@media (max-width: 860px) {
+  .wb-title {
+    display: none;
+  }
+  .wb-topbar {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .bento-row {
+    flex-direction: column;
+  }
+  .bento-splitter {
+    display: none;
+  }
+  .bento-monitor,
+  .bento-monitor.portrait-mode {
+    width: 100% !important;
+    min-width: 0;
+    height: clamp(188px, 30vh, 270px);
+  }
+  .stage-viewport {
+    padding: 10px;
+  }
+  .clip-row {
+    grid-template-columns: 74px minmax(0, 1fr);
+    gap: 10px;
+    padding: 10px 8px;
+  }
+}
+</style>
+</head>
+<body>
+<div class="studio-shell">
+  <!-- 1. Quiet Topbar -->
+  <header class="wb-topbar">
+    <div class="wb-brand">
+      <div class="wb-seal" aria-hidden="true">
+        <svg class="brand-mark" width="20" height="20" viewBox="16 16 68 68" role="img" aria-label="Planners-note" focusable="false">
+          <path d="M20 25.5 A3.5 3.5 0 0 1 23.5 22 H33.5 A3.5 3.5 0 0 1 37 25.5 V59 H54.5 A3.5 3.5 0 0 1 58 62.5 V72.5 A3.5 3.5 0 0 1 54.5 76 H20 Z" fill="currentColor"/>
+          <circle cx="55" cy="42" r="14.5" fill="var(--wb-brand-seal, #E24B2B)"/>
+          <circle cx="70" cy="68" r="7" fill="currentColor"/>
+        </svg>
+      </div>
+      <span class="wb-title" id="project-title">__PROJECT_TITLE_HTML__</span>
+      <span class="wb-stage-badge" id="wb-stage-badge">逐字剪辑</span>
+      <span class="wb-tele-badge" id="top-tele">0.0s / 0.0s</span>
+    </div>
+
+    <div class="wb-top-right">
+      <button type="button" class="wb-icon-btn" id="btn-toggle-deleted" data-tip="已剪清单" title="已剪清单" aria-label="已剪清单" aria-expanded="false">
+        <svg viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg>
+        <span class="wb-badge-num" id="del-count-badge">0</span>
+      </button>
+      <span class="wb-divider" aria-hidden="true"></span>
+      <div class="wb-status-wrap" id="status-wrap">
+        <button type="button" class="wb-status-btn" id="status-btn" aria-label="同步状态">
+          <span class="wb-dot" id="status-dot"></span>
+        </button>
+        <div class="wb-status-pop" id="status-pop">
+          <div style="font-weight:580;color:var(--wb-ink-strong)" id="status-title">准备就绪</div>
+          <div class="wb-status-row"><span>同步通道</span><strong id="net">连接中</strong></div>
+          <div class="wb-status-row"><span>已选删词</span><strong id="status-cuts">0 词</strong></div>
+        </div>
+      </div>
+      <a class="wb-icon-btn" id="page-reload" href="" data-tip="重新载入" title="重新载入" aria-label="重新载入">
+        <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+      </a>
+      <button type="button" class="wb-icon-btn" id="btn-theme" data-tip="切换明暗主题" title="切换明暗主题" aria-label="切换明暗主题">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"/></svg>
+      </button>
+      <button type="button" class="wb-icon-btn" id="btn-help" data-tip="快捷键 (?)" title="快捷键 (?)" aria-label="快捷键">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+      </button>
+      <span class="wb-divider" aria-hidden="true"></span>
+      <button type="button" class="wb-icon-btn" id="btn-overall-comment" data-tip="整段意见" title="整段意见" aria-label="整段意见">
+        <svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+      </button>
+      <button type="button" class="wb-icon-btn primary" id="btn-apply-cut" data-tip="应用当前剪辑选择" title="应用剪辑" aria-label="应用剪辑">应用剪辑</button>
+    </div>
+  </header>
+
+  <!-- 2. Two-Column Bento Workspace + Slide-Over Deleted Drawer -->
+  <div class="bento-row" id="bento-row">
+    <!-- Bento 1: Clean Full-Height Monitor -->
+    <section class="bento-card bento-monitor" id="bento-monitor">
+      <div class="bento-head">
+        <span class="bento-meta-pill" id="monitor-ratio-pill">16:9</span>
+        <button type="button" class="wb-icon-btn" id="btn-orientation" data-tip="切换横屏 / 竖屏" title="切换横屏 / 竖屏" aria-label="切换横屏或竖屏">
+          <svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2"/></svg>
+        </button>
+      </div>
+      <div class="stage-viewport">
+        <div class="stage-canvas-box" id="stage-box">
+          <video id="main" playsinline></video>
+          <div class="stage-empty" id="stage-empty" hidden>
+            <svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><polygon points="10 9 16 12 10 15 10 9" fill="currentColor" stroke="none"/></svg>
+            <span id="stage-empty-label">暂无预览画面</span>
+          </div>
+          <div class="stage-cut-badge" id="stage-cut-badge" hidden>已标删</div>
+          <div class="stage-caption-pill" id="stage-caption" hidden></div>
+        </div>
+      </div>
+    </section>
+
+    <div class="bento-splitter" id="cut-splitter" role="separator" aria-label="调整监看区宽度"></div>
+
+    <!-- Bento 2: Quiet Transcript Cut Deck -->
+    <main class="bento-card bento-cut-deck">
+      <div class="bento-head">
+        <div class="seg-pills" role="tablist" aria-label="片段过滤">
+          <button type="button" class="seg-pill active" data-filter="all">全部</button>
+          <button type="button" class="seg-pill" data-filter="kept">仅保留</button>
+          <button type="button" class="seg-pill" data-filter="deleted">仅已删</button>
+        </div>
+        <div class="cut-tools">
+          <button type="button" class="wb-icon-btn" id="btn-batch-pause" data-tip="收紧停顿" title="收紧停顿" aria-label="收紧停顿">
+            <svg viewBox="0 0 24 24"><line x1="6" y1="5" x2="6" y2="19"/><line x1="18" y1="5" x2="18" y2="19"/><path d="M9 12h6"/><path d="M12 9l-3 3 3 3"/><path d="M12 9l3 3-3 3"/></svg>
+          </button>
+          <button type="button" class="wb-icon-btn" id="btn-fix-mode" data-tip="改字模式" title="改字模式" aria-label="改字模式">
+            <svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+          </button>
+          <button type="button" class="wb-icon-btn" id="btn-undo" data-tip="撤销 (⌘Z)" title="撤销" aria-label="撤销" disabled>
+            <svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
+          </button>
+          <button type="button" class="wb-icon-btn" id="btn-clear-cuts" data-tip="恢复全部删改" title="恢复全部删改" aria-label="恢复全部删改">
+            <svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="wb-banner warn" id="staleness" hidden></div>
+      <div class="wb-banner warn" id="coarse-warning" hidden></div>
+      <div class="wb-banner" id="save-state" role="status" hidden></div>
+      <div class="transcript-scroll" id="transcript-scroll">
+        <div id="transcript-root"></div>
+      </div>
+    </main>
+
+    <!-- Slide-Over Deleted Drawer (Hidden by default) -->
+    <aside class="bento-card bento-deleted" id="bento-deleted" hidden>
+      <div class="bento-head">
+        <span class="bento-label">已剪清单</span>
+        <span class="bento-meta-pill" id="rail-del-count">0 处</span>
+      </div>
+      <div class="feed-list" id="deleted-feed"></div>
+    </aside>
+  </div>
+
+  <!-- 3. Compact Bottom Bento: Slim Segmented Scrubber + Transport -->
+  <footer class="bento-card bento-dock">
+    <div class="slim-scrub-wrap">
+      <div class="slim-scrub" id="slim-scrub" role="slider" aria-label="播放进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <div class="slim-needle" id="ruler-needle"></div>
+      </div>
+    </div>
+    <div class="wb-transport">
+      <div class="wb-tr-left">
+        <button type="button" class="wb-icon-btn primary" id="btn-play" data-tip="播放 / 暂停 (Space)" title="播放 / 暂停 (Space)" aria-label="播放或暂停">
+          <svg id="icon-play" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4" fill="currentColor" stroke="none"/></svg>
+        </button>
+        <button type="button" class="wb-icon-btn" id="btn-prev" data-tip="上一段 (←)" title="上一段 (←)" aria-label="上一段">
+          <svg viewBox="0 0 24 24"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5"/></svg>
+        </button>
+        <button type="button" class="wb-icon-btn" id="btn-next" data-tip="下一段 (→)" title="下一段 (→)" aria-label="下一段">
+          <svg viewBox="0 0 24 24"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/></svg>
+        </button>
+        <span class="wb-tr-time" id="time-display">00:00.0 / 00:00.0</span>
+      </div>
+
+      <div class="wb-tr-right">
+        <button type="button" class="wb-speed-pill" id="btn-speed" data-tip="倍速 ([ / ])" title="倍速 ([ / ])">1x</button>
+        <button type="button" class="wb-icon-btn active" id="btn-cc" data-tip="字幕显示 (C)" title="字幕显示 (C)" aria-label="字幕显示">
+          <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 10a2 2 0 1 0 0 4"/><path d="M17 10a2 2 0 1 0 0 4"/></svg>
+        </button>
+        <button type="button" class="wb-icon-btn active" id="btn-cut-preview" data-tip="跳过已删词段预览" title="剪后预览" aria-label="剪后预览">
+          <svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/></svg>
+        </button>
+      </div>
+    </div>
+  </footer>
+</div>
+
+<div id="vpool" hidden></div>
+
+<!-- Portaled Popovers -->
+<div class="wb-speed-menu" id="speed-menu" hidden></div>
+
+<div class="wb-popover" id="batch-pause-pop" hidden>
+  <div class="pop-title"><span>全部停顿收紧上限</span></div>
+  <div class="pop-chips" id="batch-pause-chips">
+    <button type="button" class="pop-chip" data-batch-pause="keep">原样</button>
+    <button type="button" class="pop-chip" data-batch-pause="0.6">0.6s</button>
+    <button type="button" class="pop-chip" data-batch-pause="0.4">0.4s</button>
+    <button type="button" class="pop-chip" data-batch-pause="0.2">0.2s</button>
+  </div>
+</div>
+
+<div class="wb-popover" id="pause-pop" hidden>
+  <div class="pop-title"><span>停顿时长</span><span id="pause-raw-dur" style="font-family:var(--wb-font-mono)">0.0s</span></div>
+  <div class="pop-chips" id="pause-chips">
+    <button type="button" class="pop-chip" data-val="0.2">0.2s</button>
+    <button type="button" class="pop-chip" data-val="0.4">0.4s</button>
+    <button type="button" class="pop-chip" data-val="0.6">0.6s</button>
+    <button type="button" class="pop-chip" data-val="keep">原样</button>
+  </div>
+</div>
+
+<div class="wb-popover" id="fix-pop" hidden>
+  <div class="pop-title"><span>改字</span></div>
+  <input type="text" class="pop-input" id="fix-input" aria-label="修改文字" />
+  <div class="pop-actions">
+    <div class="pop-action-btns">
+      <button type="button" class="pop-btn" id="fix-cancel">取消</button>
+      <button type="button" class="pop-btn primary" id="fix-ok">确认</button>
+    </div>
+  </div>
+</div>
+
+<div class="wb-popover" id="overall-pop" hidden>
+  <div class="pop-title"><span>整段意见</span></div>
+  <textarea class="pop-textarea" id="ov-text" placeholder="写下整段节奏或剪辑意见…" aria-label="整段意见"></textarea>
+  <div class="pop-actions">
+    <span class="pop-state" id="ov-state"></span>
+    <div class="pop-action-btns">
+      <button type="button" class="pop-btn" id="ov-cancel">取消</button>
+      <button type="button" class="pop-btn primary" id="ov-send">发送</button>
+    </div>
+  </div>
+</div>
+
+<div class="wb-modal-backdrop" id="shortcut-modal" hidden>
+  <div class="wb-modal" role="dialog" aria-label="快捷键总览">
+    <h2><span>快捷键</span><button type="button" class="wb-icon-btn" id="btn-close-modal" aria-label="关闭"><svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button></h2>
+    <div class="kbd-row"><span>播放 / 暂停</span><kbd class="kbd">Space</kbd></div>
+    <div class="kbd-row"><span>上一段 / 下一段</span><kbd class="kbd">← / →</kbd></div>
+    <div class="kbd-row"><span>减速 / 加速</span><kbd class="kbd">[ / ]</kbd></div>
+    <div class="kbd-row"><span>字幕开关</span><kbd class="kbd">C</kbd></div>
+    <div class="kbd-row"><span>撤销最近删改</span><kbd class="kbd">⌘Z</kbd></div>
+    <div class="kbd-row"><span>关闭浮层</span><kbd class="kbd">Esc</kbd></div>
+  </div>
+</div>
+
+<div class="wb-tooltip" id="wb-tooltip"></div>
+<div class="wb-toast" id="wb-toast"><span id="toast-msg"></span><button type="button" class="wb-toast-undo" id="toast-undo">撤销</button></div>
+
+<script>
+let review = null;
+const SEGS = __SEGS__;
+const SRC = __SRC__;
+const CUES = __CUES__;
+const DELETED = __DELETED__;
+const COARSE = __COARSE__;
+const TOTAL = __TOTAL__;
+const EDIT_REL = __EDIT_REL__;
+const PROJECT_TITLE = __PROJECT_TITLE__;
+
+const SPEEDS = [0.8, 1, 1.25, 1.5, 2];
+
+if (COARSE && COARSE.count) {
+  const box = document.getElementById("coarse-warning");
+  box.textContent = "当前仅支持整句选择";
+  box.hidden = false;
+}
+
+/* === Dual-Host Dark Theme Sync === */
+let _syncingTheme = false;
+function syncHostThemeFromHostAttrs() {
+  if (_syncingTheme) return;
+  _syncingTheme = true;
+  try {
+    const htmlEl = document.documentElement;
+    const bodyEl = document.body;
+    const hasDarkClass = htmlEl.classList.contains("ds-dark-theme");
+    const hasHtmlDarkAttr = htmlEl.getAttribute("data-ds-dark-theme") === "true" || htmlEl.hasAttribute("data-ds-dark-theme");
+    if (hasDarkClass || hasHtmlDarkAttr) {
+      bodyEl.removeAttribute("data-ds-light-theme");
+      if (!bodyEl.hasAttribute("data-ds-dark-theme")) {
+        bodyEl.setAttribute("data-ds-dark-theme", "");
+      }
+    }
+  } finally {
+    _syncingTheme = false;
+  }
+}
+syncHostThemeFromHostAttrs();
+if (typeof MutationObserver === "function") {
+  const themeObserver = new MutationObserver(() => syncHostThemeFromHostAttrs());
+  themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["class", "data-ds-dark-theme"] });
+}
+
+/* === State === */
+const state = {
+  playing: false,
+  t: 0,
+  cur: -1,
+  speed: 1,
+  cc: true,
+  cutPreview: true,
+  fixMode: false,
+  portrait: false,
+  userToggledOrientation: false,
+  showDeletedRail: false,
+  filter: "all",
+  batchPauseVal: null,
+  lastClickG: null,
+  undoStack: [],
+  activePause: null,
+  activeFixG: null,
+};
+
+const sel = new Set();           // "w:G"
+const pauseTargets = new Map();  // "g:SI:GI" -> number
+const restoreSet = new Set();    // coordKey(src, start, end)
+const fixes = new Map();         // coordKey(src, start, end) -> text
+
+const byG = new Map();
+const allWordItems = [];
+SEGS.forEach((seg, si) => {
+  seg.items.forEach((it) => {
+    const rec = { seg, si, item: it };
+    byG.set(it.g, rec);
+    allWordItems.push(rec);
+  });
+});
+
+function coordKey(src, start, end) {
+  return JSON.stringify([String(src), Number(start), Number(end)]);
+}
+
+function parseCoordKey(key) {
+  const [src, start, end] = JSON.parse(key);
+  return { src: String(src), start: Number(start), end: Number(end) };
+}
+
+function wordKey(seg, it) {
+  return coordKey(seg.orig_src || seg.src, it.ws, it.we);
+}
+
+/* === Video Pool === */
+const vids = {};
+for (const k of Object.keys(SRC)) {
+  const v = document.createElement("video");
+  v.preload = "metadata";
+  v.muted = true;
+  v.playsInline = true;
+  document.getElementById("vpool").appendChild(v);
+  vids[k] = v;
+}
+const mainVideo = document.getElementById("main");
+const stageEmpty = document.getElementById("stage-empty");
+let curSrc = null;
+let assetsResolved = false;
+
+function setOrientation(portrait, isUser) {
+  if (isUser) state.userToggledOrientation = true;
+  state.portrait = !!portrait;
+  document.getElementById("btn-orientation").classList.toggle("active", state.portrait);
+  const monitorEl = document.getElementById("bento-monitor");
+  monitorEl.classList.toggle("portrait-mode", state.portrait);
+  monitorEl.style.removeProperty("--monitor-w");
+  document.getElementById("monitor-ratio-pill").textContent = state.portrait ? "9:16" : "16:9";
+}
+
+mainVideo.addEventListener("loadedmetadata", () => {
+  stageEmpty.hidden = true;
+  if (!state.userToggledOrientation && mainVideo.videoWidth > 0 && mainVideo.videoHeight > mainVideo.videoWidth) {
+    setOrientation(true, false);
+  }
+});
+mainVideo.addEventListener("error", () => {
+  stageEmpty.hidden = false;
+});
+if (!SEGS.length || !Object.keys(SRC).length) {
+  stageEmpty.hidden = false;
+}
+
+/* === Utilities === */
+function fmtT(sec) {
+  if (!isFinite(sec) || sec < 0) sec = 0;
+  const m = Math.floor(sec / 60);
+  const s = sec - m * 60;
+  return String(m).padStart(2, "0") + ":" + s.toFixed(1).padStart(4, "0");
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function clampPopover(pop, left, top) {
+  pop.hidden = false;
+  const rect = pop.getBoundingClientRect();
+  const maxLeft = Math.max(8, window.innerWidth - rect.width - 8);
+  const maxTop = Math.max(8, window.innerHeight - rect.height - 8);
+  pop.style.left = Math.min(maxLeft, Math.max(8, left)) + "px";
+  pop.style.top = Math.min(maxTop, Math.max(8, top)) + "px";
+}
+
+function closeAllPopovers() {
+  document.getElementById("speed-menu").hidden = true;
+  document.getElementById("batch-pause-pop").hidden = true;
+  document.getElementById("pause-pop").hidden = true;
+  document.getElementById("fix-pop").hidden = true;
+  document.getElementById("overall-pop").hidden = true;
+}
+
+/* === Tooltip (180ms hover, 40ms warm switch) === */
+const tipEl = document.getElementById("wb-tooltip");
+let tipTimer = null;
+let tipWarmUntil = 0;
+document.addEventListener("pointerenter", (e) => {
+  const btn = e.target.closest?.("[data-tip]");
+  if (!btn) return;
+  clearTimeout(tipTimer);
+  const delay = Date.now() < tipWarmUntil ? 40 : 180;
+  tipTimer = setTimeout(() => {
+    tipEl.textContent = btn.dataset.tip || "";
+    if (!tipEl.textContent) return;
+    tipEl.style.left = "0px";
+    tipEl.style.top = "0px";
+    tipEl.classList.add("show");
+    const r = btn.getBoundingClientRect();
+    const tw = tipEl.offsetWidth || 96;
+    const th = tipEl.offsetHeight || 28;
+    const left = Math.min(window.innerWidth - tw - 8, Math.max(8, r.left + r.width / 2 - tw / 2));
+    const top = r.bottom + 8 + th > window.innerHeight - 8 ? Math.max(8, r.top - th - 6) : r.bottom + 8;
+    tipEl.style.left = left + "px";
+    tipEl.style.top = top + "px";
+    tipWarmUntil = Date.now() + 450;
+  }, delay);
+}, true);
+document.addEventListener("pointerleave", (e) => {
+  if (e.target.closest?.("[data-tip]")) {
+    clearTimeout(tipTimer);
+    tipEl.classList.remove("show");
+  }
+}, true);
+
+/* === Status & Toast === */
+const statusWrap = document.getElementById("status-wrap");
+const statusDot = document.getElementById("status-dot");
+const statusTitle = document.getElementById("status-title");
+let statusHoverTimer = null;
+let savePulseTimer = null;
+
+statusWrap.addEventListener("mouseenter", () => {
+  clearTimeout(statusHoverTimer);
+  statusWrap.classList.add("open");
+});
+statusWrap.addEventListener("mouseleave", () => {
+  statusHoverTimer = setTimeout(() => statusWrap.classList.remove("open"), 140);
+});
+
+const toastEl = document.getElementById("wb-toast");
+const toastMsg = document.getElementById("toast-msg");
+const toastUndoBtn = document.getElementById("toast-undo");
+let toastTimer = null;
+let currentUndo = null;
+
+function showToast(msg, allowUndo) {
+  toastMsg.textContent = msg;
+  currentUndo = allowUndo ? undoLast : null;
+  toastUndoBtn.hidden = !currentUndo;
+  toastEl.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    toastEl.classList.remove("show");
+    currentUndo = null;
+  }, 5000);
+}
+toastUndoBtn.addEventListener("click", () => {
+  if (currentUndo) {
+    currentUndo();
+    currentUndo = null;
+  }
+  toastEl.classList.remove("show");
+});
+
+function showSaveState(msg, kind) {
+  const el = document.getElementById("save-state");
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.remove("ok", "err", "warn");
+  if (kind) el.classList.add(kind);
+  el.hidden = false;
+}
+
+/* === Undo Snapshot Stack === */
+function pushUndoSnapshot() {
+  state.undoStack.push({
+    sel: new Set(sel),
+    pauseTargets: new Map(pauseTargets),
+    restoreSet: new Set(restoreSet),
+    fixes: new Map(fixes),
+  });
+}
+
+function undoLast() {
+  const snap = state.undoStack.pop();
+  if (!snap) return;
+  sel.clear();
+  snap.sel.forEach((v) => sel.add(v));
+  pauseTargets.clear();
+  snap.pauseTargets.forEach((v, k) => pauseTargets.set(k, v));
+  restoreSet.clear();
+  snap.restoreSet.forEach((v) => restoreSet.add(v));
+  fixes.clear();
+  snap.fixes.forEach((v, k) => fixes.set(k, v));
+  syncTranscriptClasses();
+  if (state.cutPreview && state.cur >= 0) seekTo(state.t, false, true);
+  scheduleAutoSave("已撤销上一步改动", false);
+}
+
+/* === Payload & Auto-Save === */
+function buildSelectionsPayload() {
+  const words = [];
+  for (const k of sel) {
+    if (!k.startsWith("w:")) continue;
+    const rec = byG.get(Number(k.slice(2)));
+    if (!rec) continue;
+    words.push({
+      src: rec.seg.orig_src || rec.seg.src,
+      start: rec.item.ws,
+      end: rec.item.we,
+    });
+  }
+  const pauses = [];
+  for (const [k, target] of pauseTargets.entries()) {
+    const parts = k.split(":");
+    const si = Number(parts[1]);
+    const gi = Number(parts[2]);
+    const seg = SEGS[si];
+    const gap = seg && seg.gaps[gi];
+    if (!seg || !gap) continue;
+    pauses.push({
+      src: seg.orig_src || seg.src,
+      start: gap.gs,
+      end: gap.ge,
+      target: Number(target),
+    });
+  }
+  const restores = [];
+  restoreSet.forEach((wkey) => {
+    restores.push(parseCoordKey(wkey));
+  });
+  const fixArr = [];
+  fixes.forEach((text, k) => {
+    fixArr.push({ ...parseCoordKey(k), text });
+  });
+  return { words, pauses, restore: restores, fixes: fixArr, dir: EDIT_REL };
+}
+
+let autoSaveTimer = null;
+async function writeSelectionsNow() {
+  if (!review) return false;
+  const payload = buildSelectionsPayload();
+  statusDot.classList.add("busy");
+  statusTitle.textContent = "自动保存中…";
+  try {
+    await review.write(payload);
+    clearTimeout(savePulseTimer);
+    savePulseTimer = setTimeout(() => {
+      statusDot.classList.remove("busy");
+      statusDot.classList.add("ok");
+      statusTitle.textContent = "已自动保存";
+    }, 180);
+    return true;
+  } catch (_) {
+    statusDot.classList.remove("busy");
+    statusTitle.textContent = "自动保存失败";
+    return false;
+  }
+}
+
+function scheduleAutoSave(msg, allowUndo) {
+  if (msg) showToast(msg, allowUndo);
+  if (!review) return;
+  statusDot.classList.add("busy");
+  statusTitle.textContent = "自动保存中…";
+  clearTimeout(autoSaveTimer);
+  autoSaveTimer = setTimeout(() => { writeSelectionsNow(); }, 180);
+}
+
+/* === Cut Preview Intervals === */
+function deletedIntervalsBySrc() {
+  const bySrc = {};
+  for (const k of sel) {
+    if (!k.startsWith("w:")) continue;
+    const rec = byG.get(Number(k.slice(2)));
+    if (!rec) continue;
+    (bySrc[rec.seg.src] ||= []).push([rec.item.o0, rec.item.o1]);
+  }
+  for (const [k, target] of pauseTargets.entries()) {
+    const parts = k.split(":");
+    const seg = SEGS[Number(parts[1])];
+    const gap = seg && seg.gaps[Number(parts[2])];
+    if (!seg || !gap) continue;
+    const raw = gap.ge - gap.gs;
+    if (raw > target) {
+      const trimStart = gap.o0 - raw / 2 + target;
+      const trimEnd = gap.o0 + raw / 2;
+      if (trimEnd > trimStart) {
+        (bySrc[seg.src] ||= []).push([trimStart, trimEnd]);
+      }
+    }
+  }
+  for (const src in bySrc) {
+    bySrc[src].sort((a, b) => a[0] - b[0]);
+    const merged = [];
+    for (const iv of bySrc[src]) {
+      if (merged.length && iv[0] <= merged[merged.length - 1][1] + 0.12) {
+        merged[merged.length - 1][1] = Math.max(merged[merged.length - 1][1], iv[1]);
+      } else {
+        merged.push([iv[0], iv[1]]);
+      }
+    }
+    bySrc[src] = merged;
+  }
+  return bySrc;
+}
+
+function segAt(t) {
+  for (let i = 0; i < SEGS.length; i++) {
+    if (t >= SEGS[i].o0 && t < SEGS[i].o1) return i;
+  }
+  return -1;
+}
+
+function outToSrc(seg, outT) {
+  return Math.min(seg.end, seg.start + (outT - seg.o0) * (seg.speed || 1));
+}
+
+function applyCut(seg, outT) {
+  if (!state.cutPreview) return outToSrc(seg, outT);
+  const ivs = deletedIntervalsBySrc()[seg.src] || [];
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const [a, b] of ivs) {
+      if (outT >= a && outT < b) {
+        outT = b;
+        changed = true;
+      }
+    }
+  }
+  outT = Math.min(seg.o1, outT);
+  if (seg.o1 - outT < 0.5) outT = seg.o1;
+  return outToSrc(seg, outT);
+}
+
+/* === Transcript DOM & Sync === */
+const rootEl = document.getElementById("transcript-root");
+const scrollEl = document.getElementById("transcript-scroll");
+const tokEls = new Map();       // g -> span
+const pausePillEls = new Map(); // "g:si:gi" -> button
+const clipRowEls = [];
+const cutWords = [];            // [{ el, key }]
+
+function buildTranscriptDOM() {
+  rootEl.innerHTML = "";
+  tokEls.clear();
+  pausePillEls.clear();
+  clipRowEls.length = 0;
+  cutWords.length = 0;
+
+  const delAfter = new Map();
+  DELETED.forEach((d) => {
+    const bucket = d.after_seg >= 0 ? d.after_seg : 0;
+    if (!delAfter.has(bucket)) delAfter.set(bucket, []);
+    delAfter.get(bucket).push(d);
+  });
+
+  SEGS.forEach((seg, si) => {
+    const row = document.createElement("section");
+    row.className = "clip-row";
+    row.id = "wseg-" + si;
+    row.dataset.segIdx = String(si);
+
+    const gutter = document.createElement("div");
+    gutter.className = "clip-gutter";
+    const labelText = seg.beat || seg.label || ("片段 " + (si + 1));
+    gutter.innerHTML =
+      '<div class="clip-tc-row"><span class="clip-active-dot"></span><span>' + fmtT(seg.o0) + "</span></div>" +
+      '<div class="clip-name">' + escapeHtml(labelText) + "</div>" +
+      '<div class="clip-cut-stat" data-stat-seg="' + si + '"></div>';
+    gutter.addEventListener("click", () => {
+      seekTo(seg.o0 + 0.02, true, false);
+      play();
+    });
+
+    const flow = document.createElement("div");
+    flow.className = "beat-flow";
+
+    const ents = [];
+    seg.items.forEach((it, ni) => ents.push({ kind: "w", ni, o0: it.o0 }));
+    seg.gaps.forEach((g, gi) => ents.push({ kind: "g", ni: gi, o0: g.o0 }));
+    ents.sort((a, b) => a.o0 - b.o0);
+
+    for (const en of ents) {
+      if (en.kind === "w") {
+        const it = seg.items[en.ni];
+        const span = document.createElement("span");
+        span.className = "tok word" + (it.f ? " fixed" : "");
+        span.id = "w" + it.g;
+        span.dataset.g = String(it.g);
+        span.textContent = it.t;
+        span.addEventListener("dblclick", (ev) => {
+          ev.stopPropagation();
+          openFixPop(it.g, span);
+        });
+        flow.appendChild(span);
+        tokEls.set(it.g, span);
+      } else {
+        const gap = seg.gaps[en.ni];
+        const rawDur = gap.ge - gap.gs;
+        const pKey = "g:" + si + ":" + en.ni;
+        const pill = document.createElement("button");
+        pill.type = "button";
+        pill.className = "pause-pill";
+        pill.dataset.pauseKey = pKey;
+        pill.textContent = rawDur.toFixed(1) + "s";
+        pill.dataset.tip = "停顿 " + rawDur.toFixed(1) + "s";
+        pill.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          openPausePop(si, en.ni, pill);
+        });
+        flow.appendChild(pill);
+        pausePillEls.set(pKey, pill);
+      }
+    }
+
+    const dls = delAfter.get(si) || [];
+    if (dls.length) {
+      const cutWrap = document.createElement("div");
+      cutWrap.className = "cut-chunk-row";
+      cutWrap.hidden = true;
+      dls.forEach((d) => {
+        (d.words || []).forEach((w) => {
+          const wkey = coordKey(d.src, w.ws, w.we);
+          const s = document.createElement("span");
+          s.className = "tok cut" + (restoreSet.has(wkey) ? " restored" : "");
+          s.dataset.rk = wkey;
+          s.textContent = w.t;
+          cutWrap.appendChild(s);
+          cutWords.push({ el: s, key: wkey });
+        });
+      });
+      flow.appendChild(cutWrap);
+    }
+
+    row.append(gutter, flow);
+    rootEl.appendChild(row);
+    clipRowEls.push(row);
+  });
+
+  if (!SEGS.length && DELETED.length) {
+    const row = document.createElement("section");
+    row.className = "clip-row";
+    const gutter = document.createElement("div");
+    gutter.className = "clip-gutter";
+    gutter.innerHTML = '<div class="clip-tc-row"><span>已剪</span></div><div class="clip-name">历史已剪片段</div>';
+    const flow = document.createElement("div");
+    flow.className = "beat-flow";
+    DELETED.forEach((d) => {
+      (d.words || []).forEach((w) => {
+        const wkey = coordKey(d.src, w.ws, w.we);
+        const s = document.createElement("span");
+        s.className = "tok cut" + (restoreSet.has(wkey) ? " restored" : "");
+        s.dataset.rk = wkey;
+        s.textContent = w.t;
+        flow.appendChild(s);
+        cutWords.push({ el: s, key: wkey });
+      });
+    });
+    row.append(gutter, flow);
+    rootEl.appendChild(row);
+    clipRowEls.push(row);
+  }
+}
+
+function wIntervals() {
+  const bySrc = {};
+  for (const k of sel) {
+    if (!k.startsWith("w:")) continue;
+    const rec = byG.get(Number(k.slice(2)));
+    if (!rec) continue;
+    (bySrc[rec.seg.src] ||= []).push([rec.item.ws, rec.item.we]);
+  }
+  let total = 0;
+  for (const src in bySrc) {
+    const iv = bySrc[src].sort((a, b) => a[0] - b[0]);
+    let curIv = iv[0];
+    for (let i = 1; i < iv.length; i++) {
+      if (iv[i][0] <= curIv[1] + 0.12) curIv[1] = Math.max(curIv[1], iv[i][1]);
+      else {
+        total += curIv[1] - curIv[0];
+        curIv = iv[i];
+      }
+    }
+    total += curIv[1] - curIv[0];
+  }
+  return total;
+}
+
+function syncTranscriptClasses() {
+  let delWords = 0;
+  let wordCutSec = 0;
+  let pauseCutSec = 0;
+
+  for (const rec of allWordItems) {
+    const it = rec.item;
+    const el = tokEls.get(it.g);
+    if (!el) continue;
+    const isDel = sel.has("w:" + it.g);
+    const key = wordKey(rec.seg, it);
+    const fixedText = fixes.get(key);
+    const displayText = fixedText !== undefined ? fixedText : it.t;
+    const isFixed = fixedText !== undefined || !!it.f;
+
+    if (isDel) {
+      delWords++;
+      wordCutSec += Math.max(0, it.we - it.ws);
+    }
+    const isActive = state.cur === rec.si && state.t >= it.o0 && state.t <= it.o1 + 0.05;
+    el.classList.toggle("deleted", isDel);
+    el.classList.toggle("fixed", isFixed);
+    el.classList.toggle("current", isActive);
+    el.classList.toggle("hidden-by-filter", (state.filter === "kept" && isDel) || (state.filter === "deleted" && !isDel));
+    if (el.textContent !== displayText) el.textContent = displayText;
+  }
+
+  for (const [pKey, pill] of pausePillEls.entries()) {
+    const parts = pKey.split(":");
+    const seg = SEGS[Number(parts[1])];
+    const gap = seg && seg.gaps[Number(parts[2])];
+    if (!gap) continue;
+    const raw = gap.ge - gap.gs;
+    const target = pauseTargets.has(pKey) ? pauseTargets.get(pKey) : null;
+    pill.classList.toggle("trimmed", target !== null && raw > target);
+    pill.textContent = target !== null && raw > target ? target.toFixed(1) + "s" : raw.toFixed(1) + "s";
+  }
+
+  SEGS.forEach((seg, si) => {
+    let segCut = 0;
+    let hasDel = false;
+    seg.items.forEach((it) => {
+      if (sel.has("w:" + it.g)) {
+        segCut += Math.max(0, it.we - it.ws);
+        hasDel = true;
+      }
+    });
+    seg.gaps.forEach((gap, gi) => {
+      const pKey = "g:" + si + ":" + gi;
+      if (pauseTargets.has(pKey)) {
+        const saved = Math.max(0, (gap.ge - gap.gs) - pauseTargets.get(pKey));
+        segCut += saved;
+        pauseCutSec += saved;
+      }
+    });
+    const row = clipRowEls[si];
+    if (!row) return;
+    row.classList.toggle("active-clip", state.t >= seg.o0 && state.t < seg.o1);
+    const cutWrap = row.querySelector(".cut-chunk-row");
+    const hasPreCut = !!cutWrap;
+    if (cutWrap) cutWrap.hidden = state.filter !== "deleted";
+    row.hidden = state.filter === "deleted" && !hasDel && !hasPreCut;
+    const st = row.querySelector('[data-stat-seg="' + si + '"]');
+    if (st) st.textContent = segCut > 0.05 ? "-" + segCut.toFixed(1) + "s" : "";
+  });
+
+  cutWords.forEach((c) => {
+    c.el.classList.toggle("restored", restoreSet.has(c.key));
+  });
+
+  const keptSec = Math.max(0, TOTAL - wordCutSec - pauseCutSec);
+  document.getElementById("top-tele").textContent = keptSec.toFixed(1) + "s / " + TOTAL.toFixed(1) + "s";
+  document.getElementById("status-cuts").textContent = delWords + " 词";
+  document.getElementById("btn-undo").disabled = state.undoStack.length === 0;
+
+  renderDeletedFeed();
+  renderSlimScrubber();
+}
+
+function renderDeletedFeed() {
+  const feed = document.getElementById("deleted-feed");
+  const spans = [];
+  let curSpan = null;
+
+  for (const rec of allWordItems) {
+    if (sel.has("w:" + rec.item.g)) {
+      const key = wordKey(rec.seg, rec.item);
+      const txt = fixes.get(key) !== undefined ? fixes.get(key) : rec.item.t;
+      if (!curSpan || rec.si !== curSpan.si || rec.item.g !== curSpan.lastG + 1) {
+        curSpan = {
+          si: rec.si,
+          startG: rec.item.g,
+          lastG: rec.item.g,
+          s: rec.item.o0,
+          e: rec.item.o1,
+          text: txt,
+        };
+        spans.push(curSpan);
+      } else {
+        curSpan.lastG = rec.item.g;
+        curSpan.e = rec.item.o1;
+        curSpan.text += txt;
+      }
+    }
+  }
+
+  const totalCount = spans.length + DELETED.length;
+  document.getElementById("rail-del-count").textContent = totalCount + " 处";
+  document.getElementById("del-count-badge").textContent = String(totalCount);
+
+  if (!totalCount) {
+    feed.innerHTML = '<div class="feed-empty">暂无已剪片段</div>';
+    return;
+  }
+
+  feed.innerHTML = "";
+
+  spans.forEach((sp) => {
+    const item = document.createElement("div");
+    item.className = "feed-item";
+    item.innerHTML =
+      '<div class="feed-meta">' + fmtT(sp.s) + " – " + fmtT(sp.e) + "</div>" +
+      '<div class="feed-text">' + escapeHtml(sp.text) + "</div>";
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "feed-restore";
+    btn.dataset.tip = "恢复此片段";
+    btn.title = "恢复此片段";
+    btn.ariaLabel = "恢复此片段";
+    btn.innerHTML = '<svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>';
+    btn.addEventListener("click", () => {
+      pushUndoSnapshot();
+      for (let g = sp.startG; g <= sp.lastG; g++) sel.delete("w:" + g);
+      syncTranscriptClasses();
+      if (state.cutPreview && state.cur >= 0) seekTo(state.t, false, true);
+      scheduleAutoSave("已恢复「" + sp.text.slice(0, 10) + "」", true);
+    });
+    item.appendChild(btn);
+    feed.appendChild(item);
+  });
+
+  DELETED.forEach((d) => {
+    const keys = (d.words || []).map((w) => coordKey(d.src, w.ws, w.we));
+    const allRestored = keys.length > 0 && keys.every((k) => restoreSet.has(k));
+    const item = document.createElement("div");
+    item.className = "feed-item" + (allRestored ? " is-restored" : "");
+    item.innerHTML =
+      '<div class="feed-meta">' + fmtT(d.start) + " – " + fmtT(d.end) + "</div>" +
+      '<div class="feed-text">' + escapeHtml(d.text) + "</div>";
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "feed-restore";
+    btn.dataset.tip = allRestored ? "取消恢复" : "恢复此片段";
+    btn.title = btn.dataset.tip;
+    btn.ariaLabel = btn.dataset.tip;
+    btn.innerHTML = '<svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>';
+    btn.addEventListener("click", () => {
+      pushUndoSnapshot();
+      keys.forEach((k) => {
+        if (allRestored) restoreSet.delete(k);
+        else restoreSet.add(k);
+      });
+      syncTranscriptClasses();
+      scheduleAutoSave(allRestored ? "已取消恢复" : "已恢复「" + d.text.slice(0, 10) + "」", true);
+    });
+    item.appendChild(btn);
+    feed.appendChild(item);
+  });
+}
+
+/* === Slim Minimal Segmented Scrubber === */
+const slimScrub = document.getElementById("slim-scrub");
+function renderSlimScrubber() {
+  slimScrub.querySelectorAll(".scrub-seg").forEach((n) => n.remove());
+  SEGS.forEach((seg, si) => {
+    const dur = Math.max(0.05, seg.o1 - seg.o0);
+    const segEl = document.createElement("div");
+    const active = state.t >= seg.o0 && state.t < seg.o1;
+    segEl.className = "scrub-seg" + (active ? " active" : "");
+    segEl.style.flex = String(dur);
+    segEl.dataset.tip = (seg.beat || seg.label || ("片段 " + (si + 1))) + " · " + fmtT(seg.o0);
+
+    const fill = document.createElement("div");
+    fill.className = "scrub-fill-seg";
+    const prog = state.t >= seg.o1 ? 100 : (state.t <= seg.o0 ? 0 : (state.t - seg.o0) / dur * 100);
+    fill.style.width = prog.toFixed(2) + "%";
+    segEl.appendChild(fill);
+
+    seg.items.forEach((it) => {
+      if (sel.has("w:" + it.g)) {
+        const mark = document.createElement("span");
+        mark.className = "scrub-cut-mark";
+        mark.style.left = Math.max(0, (it.o0 - seg.o0) / dur * 100) + "%";
+        mark.style.width = Math.max(2, (it.o1 - it.o0) / dur * 100) + "%";
+        segEl.appendChild(mark);
+      }
+    });
+    slimScrub.appendChild(segEl);
+  });
+}
+
+let scrubbing = false;
+function scrubAt(clientX) {
+  if (TOTAL <= 0) return;
+  const r = slimScrub.getBoundingClientRect();
+  const ratio = Math.max(0, Math.min(1, (clientX - r.left) / Math.max(1, r.width)));
+  seekTo(ratio * TOTAL, false, false);
+}
+slimScrub.addEventListener("pointerdown", (e) => {
+  scrubbing = true;
+  pause();
+  slimScrub.setPointerCapture?.(e.pointerId);
+  scrubAt(e.clientX);
+});
+window.addEventListener("pointermove", (e) => {
+  if (scrubbing) scrubAt(e.clientX);
+});
+window.addEventListener("pointerup", (e) => {
+  if (!scrubbing) return;
+  scrubbing = false;
+  try { slimScrub.releasePointerCapture?.(e.pointerId); } catch (_) {}
+});
+
+/* === Playback Engine === */
+let rafId = null;
+function setPlayIcon(isPlaying) {
+  document.getElementById("icon-play").innerHTML = isPlaying
+    ? '<rect x="6" y="4" width="4" height="16" fill="currentColor" stroke="none"/><rect x="14" y="4" width="4" height="16" fill="currentColor" stroke="none"/>'
+    : '<polygon points="6 4 20 12 6 20 6 4" fill="currentColor" stroke="none"/>';
+}
+
+function syncPlaybackUI() {
+  const pct = TOTAL > 0 ? Math.min(100, Math.max(0, state.t / TOTAL * 100)) : 0;
+  document.getElementById("ruler-needle").style.left = pct.toFixed(2) + "%";
+  slimScrub.setAttribute("aria-valuenow", String(Math.round(pct)));
+  document.getElementById("time-display").textContent = fmtT(state.t) + " / " + fmtT(TOTAL);
+
+  const capEl = document.getElementById("stage-caption");
+  let capText = "";
+  if (state.cc && CUES.length) {
+    const c = CUES.find((x) => state.t >= x.s && state.t < x.e);
+    if (c) capText = c.t;
+  } else if (state.cc && state.cur >= 0) {
+    const seg = SEGS[state.cur];
+    if (seg) {
+      capText = seg.items
+        .filter((it) => !sel.has("w:" + it.g) && Math.abs(it.o0 - state.t) < 2.2)
+        .map((it) => {
+          const k = wordKey(seg, it);
+          return fixes.get(k) !== undefined ? fixes.get(k) : it.t;
+        })
+        .join("");
+    }
+  }
+  capEl.hidden = !state.cc || !capText;
+  capEl.textContent = capText;
+
+  const activeWord = state.cur >= 0 && SEGS[state.cur]
+    ? SEGS[state.cur].items.find((it) => state.t >= it.o0 && state.t <= it.o1)
+    : null;
+  document.getElementById("stage-cut-badge").hidden = !(activeWord && sel.has("w:" + activeWord.g));
+
+  syncTranscriptClasses();
+}
+
+function seekTo(t, autoplay, useCut) {
+  if (TOTAL <= 0) {
+    state.t = 0;
+    state.cur = -1;
+    syncPlaybackUI();
+    return;
+  }
+  t = Math.max(0, Math.min(TOTAL - 0.01, t));
+  state.t = t;
+  const i = segAt(t);
+  if (i >= 0) {
+    const seg = SEGS[i];
+    const rawSt = outToSrc(seg, t);
+    let st = useCut ? applyCut(seg, t) : rawSt;
+    if (st !== rawSt) {
+      state.t = Math.min(seg.o1, seg.o0 + (st - seg.start) / (seg.speed || 1));
+    }
+    if (state.cur !== i) {
+      state.cur = i;
+      const u = SRC[seg.src];
+      if (assetsResolved && u && curSrc !== u) {
+        curSrc = u;
+        mainVideo.src = u;
+      }
+    }
+    mainVideo.playbackRate = (seg.speed || 1) * state.speed;
+    mainVideo.muted = (seg.speed || 1) > 1;
+    try { mainVideo.currentTime = st; } catch (_) {}
+    if (autoplay) mainVideo.play().catch(() => {});
+  } else {
+    state.cur = -1;
+  }
+  syncPlaybackUI();
+}
+
+function advance() {
+  if (state.cur + 1 >= SEGS.length) {
+    pause();
+    state.t = TOTAL;
+    syncPlaybackUI();
+    return;
+  }
+  state.cur++;
+  const seg = SEGS[state.cur];
+  const u = SRC[seg.src];
+  if (assetsResolved && u && curSrc !== u) {
+    curSrc = u;
+    mainVideo.src = u;
+  }
+  mainVideo.playbackRate = (seg.speed || 1) * state.speed;
+  mainVideo.muted = (seg.speed || 1) > 1;
+  try { mainVideo.currentTime = applyCut(seg, seg.o0); } catch (_) {}
+  mainVideo.play().catch(() => {});
+  const nxt = SEGS[state.cur + 1];
+  if (nxt && vids[nxt.src] && vids[nxt.src].readyState < 2) {
+    try { vids[nxt.src].load(); } catch (_) {}
+  }
+}
+
+function startLoop() {
+  if (rafId !== null) return;
+  let lastTs = performance.now();
+  const loop = () => {
+    const now = performance.now();
+    const dt = (now - lastTs) / 1000;
+    lastTs = now;
+    if (state.playing && state.cur >= 0) {
+      const seg = SEGS[state.cur];
+      const rate = (seg.speed || 1) * state.speed;
+      let t = state.t + Math.max(0.001, dt) * rate;
+      let jumped = false;
+      if (state.cutPreview) {
+        const ivs = deletedIntervalsBySrc()[seg.src] || [];
+        let changed = true;
+        while (changed) {
+          changed = false;
+          for (const [a, b] of ivs) {
+            if (t >= a && t < b) {
+              t = b;
+              changed = true;
+              jumped = true;
+            }
+          }
+        }
+      }
+      if (t >= seg.o1 - 0.001) {
+        advance();
+      } else {
+        state.t = t;
+        if (jumped) {
+          try { mainVideo.currentTime = outToSrc(seg, t); } catch (_) {}
+        }
+        syncPlaybackUI();
+      }
+    }
+    rafId = requestAnimationFrame(loop);
+  };
+  rafId = requestAnimationFrame(loop);
+}
+
+function stopLoop() {
+  if (rafId !== null) {
+    cancelAnimationFrame(rafId);
+    rafId = null;
+  }
+}
+
+function play() {
+  if (state.cur < 0) seekTo(state.t, false, true);
+  mainVideo.play().catch(() => {});
+  state.playing = true;
+  setPlayIcon(true);
+  startLoop();
+}
+
+function pause() {
+  state.playing = false;
+  try { mainVideo.pause(); } catch (_) {}
+  Object.values(vids).forEach((v) => { try { v.pause(); } catch (_) {} });
+  setPlayIcon(false);
+  stopLoop();
+  syncPlaybackUI();
+}
+
+function jumpSeg(dir) {
+  if (!SEGS.length) return;
+  let idx = SEGS.findIndex((s) => state.t >= s.o0 && state.t < s.o1);
+  if (idx < 0) idx = 0;
+  const targetIdx = Math.max(0, Math.min(SEGS.length - 1, idx + dir));
+  seekTo(SEGS[targetIdx].o0 + 0.02, state.playing, true);
+}
+
+mainVideo.addEventListener("click", () => { state.playing ? pause() : play(); });
+
+/* === Pointer Capture Drag-Select (Words & Pre-Deleted Restore) + Edge Auto-Scroll === */
+let anchor = null;
+let downKey = null;
+let downPos = null;
+let dragKeys = new Set();
+let dragMode = "add";
+let cutAnchor = null;
+let cutDown = null;
+let cutDragKeys = new Set();
+let cutDragMode = "restore";
+let lastX = 0;
+let lastY = 0;
+let activePointerId = null;
+let autoScrollRaf = null;
+const EDGE_PX = 48;
+
+rootEl.addEventListener("dragstart", (e) => e.preventDefault());
+
+function rangeKeys(a, b) {
+  const lo = Math.min(a, b);
+  const hi = Math.max(a, b);
+  const out = new Set();
+  for (let g = lo; g <= hi; g++) out.add(g);
+  return out;
+}
+
+function cutRange(a, b) {
+  const lo = Math.min(a, b);
+  const hi = Math.max(a, b);
+  const out = new Set();
+  for (let i = lo; i <= hi; i++) out.add(i);
+  return out;
+}
+
+function paintDrag() {
+  for (const el of tokEls.values()) el.classList.remove("preview-sel");
+  dragKeys.forEach((g) => {
+    tokEls.get(g)?.classList.add("preview-sel");
+  });
+}
+
+function paintCutDrag() {
+  cutWords.forEach((c, i) => c.el.classList.toggle("preview-sel", cutDragKeys.has(i)));
+}
+
+function isDragMoved(clientX, clientY) {
+  if (cutAnchor !== null) {
+    return !!(cutDown && Math.hypot(clientX - cutDown[0], clientY - cutDown[1]) >= 6);
+  }
+  return !!(anchor !== null && downPos && Math.hypot(clientX - downPos[0], clientY - downPos[1]) >= 6);
+}
+
+function nearestWordAt(clientX, clientY, selector) {
+  const hit = document.elementFromPoint(clientX, clientY);
+  const direct = hit && hit.closest ? hit.closest(selector) : null;
+  if (direct && rootEl.contains(direct)) return direct;
+  let best = null;
+  let bestScore = Infinity;
+  const els = rootEl.querySelectorAll(selector);
+  for (let i = 0; i < els.length; i++) {
+    const el = els[i];
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) continue;
+    const dx = clientX < r.left ? r.left - clientX : (clientX > r.right ? clientX - r.right : 0);
+    const dy = clientY < r.top ? r.top - clientY : (clientY > r.bottom ? clientY - r.bottom : 0);
+    const score = dy * 1000 + dx;
+    if (score < bestScore) {
+      bestScore = score;
+      best = el;
+    }
+  }
+  return best;
+}
+
+function computeScrollDelta(clientY) {
+  if (!isDragMoved(lastX, lastY)) return 0;
+  const wr = scrollEl.getBoundingClientRect();
+  if (wr.height <= 0) return 0;
+  if (clientY <= wr.top + EDGE_PX && clientY >= wr.top - 120 && scrollEl.scrollTop > 0) {
+    const intensity = Math.min(1, Math.max(0.25, (wr.top + EDGE_PX - clientY) / EDGE_PX));
+    return -Math.round(4 + 10 * intensity);
+  }
+  const maxScroll = scrollEl.scrollHeight - scrollEl.clientHeight;
+  if (maxScroll > 0 && clientY >= wr.bottom - EDGE_PX && clientY <= wr.bottom + 120 && scrollEl.scrollTop < maxScroll) {
+    const intensity = Math.min(1, Math.max(0.25, (clientY - (wr.bottom - EDGE_PX)) / EDGE_PX));
+    return Math.round(4 + 10 * intensity);
+  }
+  return 0;
+}
+
+function updateDragAt(clientX, clientY) {
+  if (cutAnchor !== null) {
+    if (!isDragMoved(clientX, clientY)) return false;
+    const cut = nearestWordAt(clientX, clientY, ".tok.cut");
+    if (cut) {
+      const idx = cutWords.findIndex((c) => c.el === cut);
+      if (idx >= 0) {
+        cutDragKeys = cutRange(cutAnchor, idx);
+        paintCutDrag();
+      }
+    }
+    return true;
+  }
+  if (anchor === null || !isDragMoved(clientX, clientY)) return false;
+  const w = nearestWordAt(clientX, clientY, ".tok.word:not(.hidden-by-filter)");
+  if (w && w.dataset.g !== undefined) {
+    dragKeys = rangeKeys(anchor, Number(w.dataset.g));
+    paintDrag();
+  }
+  return true;
+}
+
+function stepAutoScroll() {
+  autoScrollRaf = null;
+  if (anchor === null && cutAnchor === null) return;
+  const delta = computeScrollDelta(lastY);
+  if (!delta) return;
+  const prev = scrollEl.scrollTop;
+  scrollEl.scrollTop = prev + delta;
+  if (scrollEl.scrollTop !== prev) updateDragAt(lastX, lastY);
+  if (computeScrollDelta(lastY)) autoScrollRaf = requestAnimationFrame(stepAutoScroll);
+}
+
+function ensureAutoScroll() {
+  if (autoScrollRaf === null && computeScrollDelta(lastY)) {
+    autoScrollRaf = requestAnimationFrame(stepAutoScroll);
+  }
+}
+
+function stopAutoScroll() {
+  if (autoScrollRaf !== null) {
+    cancelAnimationFrame(autoScrollRaf);
+    autoScrollRaf = null;
+  }
+}
+
+function releaseCapture() {
+  if (activePointerId !== null) {
+    try {
+      if (rootEl.hasPointerCapture && rootEl.hasPointerCapture(activePointerId)) {
+        rootEl.releasePointerCapture(activePointerId);
+      }
+    } catch (_) {}
+    activePointerId = null;
+  }
+}
+
+function clearDrag() {
+  stopAutoScroll();
+  releaseCapture();
+  dragKeys = new Set();
+  paintDrag();
+  anchor = null;
+  downKey = null;
+  downPos = null;
+}
+
+function clearCutDrag() {
+  stopAutoScroll();
+  releaseCapture();
+  cutAnchor = null;
+  cutDragKeys = new Set();
+  cutDown = null;
+  paintCutDrag();
+}
+
+function applyDragSelection() {
+  if (!dragKeys.size) return;
+  pushUndoSnapshot();
+  dragKeys.forEach((g) => {
+    if (dragMode === "add") sel.add("w:" + g);
+    else sel.delete("w:" + g);
+  });
+  syncTranscriptClasses();
+  if (state.cutPreview && state.cur >= 0) seekTo(state.t, false, true);
+  scheduleAutoSave((dragMode === "add" ? "已标删 " : "已恢复 ") + dragKeys.size + " 词", true);
+}
+
+rootEl.addEventListener("pointerdown", (e) => {
+  if (e.pointerType === "mouse" && e.button !== 0) return;
+  const cut = e.target.closest?.(".tok.cut");
+  if (cut) {
+    cutAnchor = cutWords.findIndex((c) => c.el === cut);
+    cutDown = [e.clientX, e.clientY];
+    lastX = e.clientX;
+    lastY = e.clientY;
+    cutDragMode = restoreSet.has(cut.dataset.rk) ? "unrestore" : "restore";
+    cutDragKeys = new Set([cutAnchor]);
+    paintCutDrag();
+    activePointerId = e.pointerId;
+    try { rootEl.setPointerCapture(e.pointerId); } catch (_) {}
+    e.preventDefault();
+    return;
+  }
+  const w = e.target.closest?.(".tok.word");
+  if (!w || w.dataset.g === undefined) return;
+  const g = Number(w.dataset.g);
+  if (e.shiftKey && state.lastClickG !== null) {
+    dragMode = (sel.has("w:" + state.lastClickG) && sel.has("w:" + g)) ? "remove" : "add";
+    dragKeys = rangeKeys(state.lastClickG, g);
+    applyDragSelection();
+    dragKeys = new Set();
+    state.lastClickG = g;
+    e.preventDefault();
+    return;
+  }
+  anchor = g;
+  downKey = g;
+  downPos = [e.clientX, e.clientY];
+  lastX = e.clientX;
+  lastY = e.clientY;
+  dragMode = sel.has("w:" + anchor) ? "remove" : "add";
+  activePointerId = e.pointerId;
+  try { rootEl.setPointerCapture(e.pointerId); } catch (_) {}
+  e.preventDefault();
+});
+
+window.addEventListener("pointermove", (e) => {
+  if (cutAnchor === null && anchor === null) return;
+  lastX = e.clientX;
+  lastY = e.clientY;
+  if (updateDragAt(lastX, lastY)) ensureAutoScroll();
+});
+
+function finishPointer(e, canceled) {
+  if (cutAnchor !== null) {
+    if (!canceled) {
+      const moved = isDragMoved(e.clientX, e.clientY);
+      if (moved) updateDragAt(e.clientX, e.clientY);
+      else cutDragKeys = new Set([cutAnchor]);
+      pushUndoSnapshot();
+      cutDragKeys.forEach((idx) => {
+        const c = cutWords[idx];
+        if (!c) return;
+        if (cutDragMode === "restore") restoreSet.add(c.key);
+        else restoreSet.delete(c.key);
+      });
+      syncTranscriptClasses();
+      scheduleAutoSave((cutDragMode === "restore" ? "已恢复 " : "已取消恢复 ") + cutDragKeys.size + " 词", true);
+    }
+    clearCutDrag();
+    return;
+  }
+  if (anchor === null) return;
+  try {
+    if (!canceled) {
+      const moved = isDragMoved(e.clientX, e.clientY);
+      if (moved) {
+        updateDragAt(e.clientX, e.clientY);
+        const w = nearestWordAt(e.clientX, e.clientY, ".tok.word:not(.hidden-by-filter)");
+        const endG = (w && w.dataset.g !== undefined) ? Number(w.dataset.g) : anchor;
+        dragKeys = dragKeys.size ? dragKeys : rangeKeys(anchor, endG);
+        if (dragKeys.size) {
+          applyDragSelection();
+          state.lastClickG = endG;
+        }
+      } else {
+        const hit = document.elementFromPoint(e.clientX, e.clientY);
+        const w = hit && hit.closest ? hit.closest(".tok.word") : null;
+        const g = (w && w.dataset.g !== undefined) ? Number(w.dataset.g) : downKey;
+        if (g === downKey) {
+          state.lastClickG = g;
+          if (state.fixMode) {
+            openFixPop(g, tokEls.get(g));
+          } else {
+            const rec = byG.get(g);
+            if (rec) {
+              seekTo(rec.item.o0, true, false);
+              play();
+            }
+          }
+        }
+      }
+    }
+  } finally {
+    clearDrag();
+  }
+}
+
+window.addEventListener("pointerup", (e) => finishPointer(e, false));
+window.addEventListener("pointercancel", (e) => finishPointer(e, true));
+window.addEventListener("blur", () => {
+  clearDrag();
+  clearCutDrag();
+});
+
+/* === Filter Pills === */
+document.querySelectorAll(".seg-pill[data-filter]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    state.filter = btn.dataset.filter;
+    document.querySelectorAll(".seg-pill[data-filter]").forEach((b) => b.classList.toggle("active", b === btn));
+    syncTranscriptClasses();
+  });
+});
+
+/* === Batch Pause & Individual Pause Popovers === */
+const batchPauseBtn = document.getElementById("btn-batch-pause");
+const batchPausePop = document.getElementById("batch-pause-pop");
+const pausePop = document.getElementById("pause-pop");
+
+batchPauseBtn.addEventListener("click", (e) => {
+  e.stopPropagation();
+  const wasHidden = batchPausePop.hidden;
+  closeAllPopovers();
+  if (wasHidden) {
+    const r = batchPauseBtn.getBoundingClientRect();
+    clampPopover(batchPausePop, r.left - 80, r.bottom + 6);
+  }
+});
+
+document.getElementById("batch-pause-chips").addEventListener("click", (e) => {
+  const chip = e.target.closest("[data-batch-pause]");
+  if (!chip) return;
+  const val = chip.dataset.batchPause;
+  state.batchPauseVal = val;
+  document.querySelectorAll("#batch-pause-chips .pop-chip").forEach((b) => b.classList.toggle("active", b === chip));
+  pushUndoSnapshot();
+  SEGS.forEach((seg, si) => {
+    seg.gaps.forEach((gap, gi) => {
+      const pKey = "g:" + si + ":" + gi;
+      if (val === "keep") {
+        pauseTargets.delete(pKey);
+      } else {
+        const limit = Number(val);
+        if (gap.ge - gap.gs > limit) pauseTargets.set(pKey, limit);
+        else pauseTargets.delete(pKey);
+      }
+    });
+  });
+  batchPausePop.hidden = true;
+  syncTranscriptClasses();
+  scheduleAutoSave(val === "keep" ? "全部停顿已恢复原样" : "全部停顿已收紧至 " + val + "s", true);
+});
+
+function openPausePop(si, gi, anchorEl) {
+  closeAllPopovers();
+  const seg = SEGS[si];
+  const gap = seg && seg.gaps[gi];
+  if (!gap) return;
+  const pKey = "g:" + si + ":" + gi;
+  state.activePause = { si, gi, pKey, gap };
+  document.getElementById("pause-raw-dur").textContent = (gap.ge - gap.gs).toFixed(1) + "s";
+  const curTarget = pauseTargets.has(pKey) ? pauseTargets.get(pKey) : null;
+  pausePop.querySelectorAll(".pop-chip").forEach((c) => {
+    const v = c.dataset.val;
+    c.classList.toggle("active", (v === "keep" && curTarget === null) || (curTarget !== null && String(curTarget) === v));
+  });
+  const r = anchorEl.getBoundingClientRect();
+  clampPopover(pausePop, r.left, r.bottom + 6);
+}
+
+document.getElementById("pause-chips").addEventListener("click", (e) => {
+  const chip = e.target.closest(".pop-chip");
+  if (!chip || !state.activePause) return;
+  const { pKey } = state.activePause;
+  const val = chip.dataset.val;
+  pushUndoSnapshot();
+  if (val === "keep") pauseTargets.delete(pKey);
+  else pauseTargets.set(pKey, Number(val));
+  pausePop.hidden = true;
+  syncTranscriptClasses();
+  scheduleAutoSave(val === "keep" ? "已恢复原停顿" : "停顿收至 " + Number(val).toFixed(1) + "s", true);
+});
+
+/* === Inline Word Typo Fix Popover (IME Guarded) === */
+const fixPop = document.getElementById("fix-pop");
+const fixInput = document.getElementById("fix-input");
+
+function openFixPop(g, anchorEl) {
+  closeAllPopovers();
+  const rec = byG.get(g);
+  if (!rec || !anchorEl) return;
+  pause();
+  state.activeFixG = g;
+  const key = wordKey(rec.seg, rec.item);
+  fixInput.value = fixes.has(key) ? fixes.get(key) : rec.item.t;
+  const r = anchorEl.getBoundingClientRect();
+  clampPopover(fixPop, r.left, r.bottom + 6);
+  fixInput.focus();
+  fixInput.select();
+}
+
+function commitFix() {
+  if (state.activeFixG === null) return;
+  const rec = byG.get(state.activeFixG);
+  const val = fixInput.value.trim();
+  if (rec && val) {
+    const key = wordKey(rec.seg, rec.item);
+    const curVal = fixes.has(key) ? fixes.get(key) : rec.item.t;
+    if (val !== curVal) {
+      pushUndoSnapshot();
+      if (val === rec.item.t) fixes.delete(key);
+      else fixes.set(key, val);
+      syncTranscriptClasses();
+      scheduleAutoSave("已改字为「" + val + "」", true);
+    }
+  }
+  fixPop.hidden = true;
+  state.activeFixG = null;
+}
+
+document.getElementById("fix-ok").addEventListener("click", commitFix);
+document.getElementById("fix-cancel").addEventListener("click", () => {
+  fixPop.hidden = true;
+  state.activeFixG = null;
+});
+fixInput.addEventListener("keydown", (e) => {
+  if (e.isComposing || e.keyCode === 229) return;
+  if (e.key === "Enter") {
+    e.preventDefault();
+    commitFix();
+  } else if (e.key === "Escape") {
+    e.preventDefault();
+    fixPop.hidden = true;
+    state.activeFixG = null;
+  }
+});
+
+/* === D2: Non-Blocking Apply + Lightweight Overall Comment === */
+const applyBtn = document.getElementById("btn-apply-cut");
+applyBtn.addEventListener("click", async () => {
+  if (!review) {
+    showSaveState("尚未连接，暂时无法提交", "err");
+    showToast("尚未连接，暂时无法提交", false);
+    return;
+  }
+  clearTimeout(autoSaveTimer);
+  const payload = buildSelectionsPayload();
+  try {
+    await review.write(payload);
+  } catch (_) {
+    showSaveState("保存失败，请重试", "err");
+    showToast("保存失败，请重试", false);
+    return;
+  }
+  const extraNote = document.getElementById("ov-text").value.trim();
+  const wakeMsg = "剪接选择已保存（整份覆盖 selections.json）——跑 helpers/_internal/apply_selection.py 应用剪点，再重出这一页。" +
+    (extraNote ? (" 附整体备注：" + extraNote) : "");
+  let standaloneSaved = false;
+  try {
+    const wakeRes = await review.wake({ unit: "剪接", text: wakeMsg });
+    standaloneSaved = !wakeRes || wakeRes.woke === false;
+    if (extraNote) {
+      document.getElementById("ov-text").value = "";
+      document.getElementById("ov-state").textContent =
+        standaloneSaved ? "已发送（已保存修改，请回对话告知继续处理）" : "已发送";
+    }
+  } catch (_) {
+    standaloneSaved = true;
+  }
+  statusDot.classList.remove("busy");
+  statusDot.classList.add("ok");
+  statusTitle.textContent = "已提交剪辑";
+  const msg = standaloneSaved ? "已保存修改，请回对话告知继续处理" : "已保存并通知继续处理";
+  showSaveState(msg, "ok");
+  showToast(msg, false);
+});
+
+const overallBtn = document.getElementById("btn-overall-comment");
+const overallPop = document.getElementById("overall-pop");
+const ovText = document.getElementById("ov-text");
+const ovState = document.getElementById("ov-state");
+
+overallBtn.addEventListener("click", (e) => {
+  e.stopPropagation();
+  const wasHidden = overallPop.hidden;
+  closeAllPopovers();
+  if (wasHidden) {
+    ovState.textContent = "";
+    const r = overallBtn.getBoundingClientRect();
+    clampPopover(overallPop, r.right - 300, r.bottom + 6);
+    ovText.focus();
+  }
+});
+
+document.getElementById("ov-cancel").addEventListener("click", () => {
+  overallPop.hidden = true;
+});
+
+ovText.addEventListener("keydown", (e) => {
+  if (e.isComposing || e.keyCode === 229) return;
+  if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+    e.preventDefault();
+    document.getElementById("ov-send").click();
+  } else if (e.key === "Escape") {
+    e.preventDefault();
+    overallPop.hidden = true;
+  }
+});
+
+document.getElementById("ov-send").addEventListener("click", async () => {
+  const text = ovText.value.trim();
+  if (!text) {
+    ovText.focus();
+    return;
+  }
+  if (!review) {
+    ovState.textContent = "未连接";
+    return;
+  }
+  try {
+    const wakeRes = await review.wake({ unit: "整段", text: "整段剪辑有一条整体意见：" + text });
+    ovText.value = "";
+    const standaloneSaved = !wakeRes || wakeRes.woke === false;
+    const msg = standaloneSaved ? "已发送（已保存修改，请回对话告知继续处理）" : "已发送";
+    ovState.textContent = msg;
+    showToast("整段意见已发送", false);
+  } catch (_) {
+    ovState.textContent = "发送失败";
+  }
+});
+
+/* === Resizable Monitor Splitter & Orientation === */
+const monitorEl = document.getElementById("bento-monitor");
+const splitterEl = document.getElementById("cut-splitter");
+const bentoRow = document.getElementById("bento-row");
+let splitting = false;
+
+splitterEl.addEventListener("pointerdown", (e) => {
+  splitting = true;
+  splitterEl.classList.add("dragging");
+  monitorEl.classList.add("resizing");
+  splitterEl.setPointerCapture?.(e.pointerId);
+});
+window.addEventListener("pointermove", (e) => {
+  if (!splitting) return;
+  const r = bentoRow.getBoundingClientRect();
+  const minW = state.portrait ? 220 : 280;
+  const maxW = Math.min(r.width * 0.58, r.width - 340);
+  monitorEl.style.setProperty("--monitor-w", Math.max(minW, Math.min(maxW, e.clientX - r.left)) + "px");
+});
+window.addEventListener("pointerup", () => {
+  if (!splitting) return;
+  splitting = false;
+  splitterEl.classList.remove("dragging");
+  monitorEl.classList.remove("resizing");
+});
+
+document.getElementById("btn-orientation").addEventListener("click", () => {
+  setOrientation(!state.portrait, true);
+});
+
+/* === Speed Popover & Transport Controls === */
+const speedBtn = document.getElementById("btn-speed");
+const speedMenu = document.getElementById("speed-menu");
+SPEEDS.forEach((sp) => {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "wb-speed-opt" + (sp === state.speed ? " active" : "");
+  b.textContent = sp + "x";
+  b.addEventListener("click", () => {
+    setSpeed(sp);
+    speedMenu.hidden = true;
+  });
+  speedMenu.appendChild(b);
+});
+
+function setSpeed(sp) {
+  state.speed = sp;
+  speedBtn.textContent = sp + "x";
+  speedMenu.querySelectorAll(".wb-speed-opt").forEach((b) => b.classList.toggle("active", b.textContent === sp + "x"));
+  Object.values(vids).forEach((v) => { v.playbackRate = sp; });
+  if (state.cur >= 0 && SEGS[state.cur]) {
+    mainVideo.playbackRate = (SEGS[state.cur].speed || 1) * sp;
+    mainVideo.muted = (SEGS[state.cur].speed || 1) > 1;
+  }
+}
+
+speedBtn.addEventListener("click", (e) => {
+  e.stopPropagation();
+  const wasHidden = speedMenu.hidden;
+  closeAllPopovers();
+  if (wasHidden) {
+    const r = speedBtn.getBoundingClientRect();
+    clampPopover(speedMenu, r.right - 240, r.top - 48);
+  }
+});
+
+document.getElementById("btn-play").addEventListener("click", () => { state.playing ? pause() : play(); });
+document.getElementById("btn-prev").addEventListener("click", () => jumpSeg(-1));
+document.getElementById("btn-next").addEventListener("click", () => jumpSeg(1));
+document.getElementById("btn-cc").addEventListener("click", (e) => {
+  state.cc = !state.cc;
+  e.currentTarget.classList.toggle("active", state.cc);
+  syncPlaybackUI();
+});
+document.getElementById("btn-cut-preview").addEventListener("click", (e) => {
+  state.cutPreview = !state.cutPreview;
+  e.currentTarget.classList.toggle("active", state.cutPreview);
+  if (state.cur >= 0) seekTo(state.t, state.playing, true);
+});
+document.getElementById("btn-fix-mode").addEventListener("click", (e) => {
+  state.fixMode = !state.fixMode;
+  e.currentTarget.classList.toggle("active", state.fixMode);
+});
+document.getElementById("btn-undo").addEventListener("click", undoLast);
+document.getElementById("btn-clear-cuts").addEventListener("click", () => {
+  if (!sel.size && !pauseTargets.size && !restoreSet.size && !fixes.size) return;
+  pushUndoSnapshot();
+  sel.clear();
+  pauseTargets.clear();
+  restoreSet.clear();
+  fixes.clear();
+  syncTranscriptClasses();
+  scheduleAutoSave("已恢复全部删改", true);
+});
+
+const deletedBento = document.getElementById("bento-deleted");
+const toggleDelBtn = document.getElementById("btn-toggle-deleted");
+toggleDelBtn.addEventListener("click", () => {
+  state.showDeletedRail = !state.showDeletedRail;
+  deletedBento.hidden = !state.showDeletedRail;
+  toggleDelBtn.classList.toggle("active", state.showDeletedRail);
+  toggleDelBtn.setAttribute("aria-expanded", String(state.showDeletedRail));
+});
+
+/* === Dismiss Popovers on Outside Pointerdown === */
+document.addEventListener("pointerdown", (e) => {
+  if (!pausePop.hidden && !pausePop.contains(e.target) && !e.target.closest?.(".pause-pill")) pausePop.hidden = true;
+  if (!fixPop.hidden && !fixPop.contains(e.target) && !e.target.closest?.(".tok")) fixPop.hidden = true;
+  if (!batchPausePop.hidden && !batchPausePop.contains(e.target) && !e.target.closest?.("#btn-batch-pause")) batchPausePop.hidden = true;
+  if (!overallPop.hidden && !overallPop.contains(e.target) && !e.target.closest?.("#btn-overall-comment")) overallPop.hidden = true;
+  if (!speedMenu.hidden && !speedMenu.contains(e.target) && !e.target.closest?.("#btn-speed")) speedMenu.hidden = true;
+});
+
+/* === Theme Toggle & Shortcuts Modal === */
+const themeModes = ["auto", "light", "dark"];
+let themeIdx = 0;
+document.getElementById("btn-theme").addEventListener("click", () => {
+  themeIdx = (themeIdx + 1) % themeModes.length;
+  const m = themeModes[themeIdx];
+  document.body.removeAttribute("data-ds-dark-theme");
+  document.body.removeAttribute("data-ds-light-theme");
+  if (m === "dark") {
+    document.body.setAttribute("data-ds-dark-theme", "");
+  } else if (m === "light") {
+    document.body.setAttribute("data-ds-light-theme", "");
+  } else if (matchMedia("(prefers-color-scheme: dark)").matches) {
+    document.body.setAttribute("data-ds-dark-theme", "");
+  }
+  showToast("主题：" + (m === "auto" ? "跟随系统" : m === "dark" ? "暗色" : "浅色"), false);
+});
+
+const modal = document.getElementById("shortcut-modal");
+document.getElementById("btn-help").addEventListener("click", () => { modal.hidden = false; });
+document.getElementById("btn-close-modal").addEventListener("click", () => { modal.hidden = true; });
+modal.addEventListener("click", (e) => { if (e.target === modal) modal.hidden = true; });
+
+window.addEventListener("keydown", (e) => {
+  if (e.isComposing || e.keyCode === 229) return;
+  const tag = (document.activeElement?.tagName || "").toLowerCase();
+  if (e.key === "Escape") {
+    modal.hidden = true;
+    closeAllPopovers();
+    document.activeElement?.blur?.();
+    return;
+  }
+  if (tag === "input" || tag === "textarea" || tag === "select") return;
+  if (e.code === "Space") {
+    e.preventDefault();
+    state.playing ? pause() : play();
+  } else if (e.key === "ArrowLeft") {
+    e.preventDefault();
+    jumpSeg(-1);
+  } else if (e.key === "ArrowRight") {
+    e.preventDefault();
+    jumpSeg(1);
+  } else if (e.key === "[") {
+    setSpeed(SPEEDS[Math.max(0, SPEEDS.indexOf(state.speed) - 1)]);
+  } else if (e.key === "]") {
+    setSpeed(SPEEDS[Math.min(SPEEDS.length - 1, SPEEDS.indexOf(state.speed) + 1)]);
+  } else if (e.key.toLowerCase() === "c") {
+    document.getElementById("btn-cc").click();
+  } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
+    e.preventDefault();
+    undoLast();
+  } else if (e.key === "?") {
+    modal.hidden = !modal.hidden;
+  }
+});
+
+/* === Synchronous Initial Render BEFORE Any Bridge Await === */
+document.getElementById("project-title").textContent = PROJECT_TITLE;
+buildTranscriptDOM();
+seekTo(0, false, false);
+syncPlaybackUI();
+
+/* === Bridge Boot (After Synchronous Render) === */
+function setNet(text, stateKind) {
+  document.getElementById("net").textContent = text;
+  statusDot.classList.remove("ok", "busy");
+  if (stateKind === "ok") statusDot.classList.add("ok");
+  else if (stateKind === "busy") statusDot.classList.add("busy");
+  statusTitle.textContent = text;
+}
+
+function noteStale() {
+  const box = document.getElementById("staleness");
+  box.textContent = "内容已更新，点击刷新";
+  box.hidden = false;
+}
+
+async function connectBridge() {
+  if (!window.ReviewBridge) {
+    setNet("离线", "off");
+    return;
+  }
+  try {
+    review = await ReviewBridge.connect();
+  } catch (_) {
+    setNet("离线", "off");
+    return;
+  }
+  setNet("已连接", "ok");
+  if (review.theme === "dark" || review.theme === "light") {
+    document.body.toggleAttribute("data-ds-dark-theme", review.theme === "dark");
+    document.body.toggleAttribute("data-ds-light-theme", review.theme !== "dark");
+  }
+  if (typeof review.on === "function") {
+    review.on("theme", ({ theme }) => {
+      document.body.toggleAttribute("data-ds-dark-theme", theme === "dark");
+      document.body.toggleAttribute("data-ds-light-theme", theme !== "dark");
+    });
+    review.on("changed", noteStale);
+  }
+  try {
+    for (const key of Object.keys(SRC)) {
+      SRC[key] = await review.asset(SRC[key]);
+      if (vids[key]) vids[key].src = SRC[key];
+    }
+    assetsResolved = true;
+    const activeSeg = state.cur >= 0 ? SEGS[state.cur] : SEGS[0];
+    if (activeSeg && SRC[activeSeg.src]) {
+      curSrc = SRC[activeSeg.src];
+      mainVideo.src = curSrc;
+      stageEmpty.hidden = true;
+    }
+  } catch (_) {
+    setNet("媒体加载失败", "off");
+  }
+}
+
+connectBridge();
+</script>
+</body>
+</html>

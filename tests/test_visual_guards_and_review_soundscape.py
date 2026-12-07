@@ -73,83 +73,6 @@ def _recompose_doc() -> dict:
     }
 
 
-def _make_live_stage_project(root: Path, *, style_css: str, body_html: str, main_js: str) -> Path:
-    comp = root / "composition"
-    (comp / "src").mkdir(parents=True, exist_ok=True)
-    (comp / "assets").mkdir(parents=True, exist_ok=True)
-    (comp / "assets" / "composition-embed-bridge.js").write_text("/* bridge */\n", encoding="utf-8")
-    (comp / "assets" / "clip.mp4").write_bytes(b"mp4")
-    (comp / "src" / "main.js").write_text(
-        main_js + '\nwindow.__timelines = window.__timelines || {};\nwindow.__timelines["main"] = tl;\n',
-        encoding="utf-8",
-    )
-    (comp / "index.html").write_text(
-        f"""<!doctype html>
-<html>
-<head>
-<style>
-{style_css}
-</style>
-</head>
-<body>
-  <div id="root" data-composition-id="main" data-start="0" data-width="1080" data-height="1920" data-duration="8.0">
-    {body_html}
-  </div>
-  <script src="src/main.js"></script>
-  <script src="assets/composition-embed-bridge.js"></script>
-  <script>window.__timelines = window.__timelines || {{}};</script>
-</body>
-</html>""",
-        encoding="utf-8",
-    )
-    return root
-
-
-def _make_quality_project(
-    root: Path,
-    *,
-    svg_body: str,
-    main_js: str = 'const tl = HF.tl;\ntl.to("#ch01", { opacity: 1, duration: 0.5 }, 0.5);\ntl.to("#ch01", { y: 12, duration: 0.5 }, 4.5);\n',
-    canvas_w: int = 1080,
-    canvas_h: int = 1920,
-) -> Path:
-    comp = root / "composition"
-    (comp / "src").mkdir(parents=True, exist_ok=True)
-    (comp / "assets").mkdir(parents=True, exist_ok=True)
-    (comp / "index.html").write_text(
-        f"""<!doctype html>
-<html>
-<head>
-<style>
-  .label {{ font-size: 64px; font-family: "PingFang SC", sans-serif; }}
-</style>
-</head>
-<body>
-  <div id="root" data-composition-id="main" data-start="0" data-width="{canvas_w}" data-height="{canvas_h}" data-duration="8.0">
-    <svg viewBox="0 0 {canvas_w} {canvas_h}" width="{canvas_w}" height="{canvas_h}">
-      <rect x="0" y="0" width="{canvas_w}" height="{canvas_h}" fill="#11131a"/>
-      {svg_body}
-    </svg>
-  </div>
-  <script src="src/main.js"></script>
-</body>
-</html>""",
-        encoding="utf-8",
-    )
-    (comp / "src" / "main.js").write_text(main_js, encoding="utf-8")
-    (root / "frame.json").write_text(
-        json.dumps(
-            {
-                "canvas": {"w": canvas_w, "h": canvas_h, "fps": 30},
-                "personSlot": {"x": 0, "y": 1400, "w": 400, "h": 520},
-                "captionSafe": {"x": 0, "y": 1520, "w": canvas_w, "h": 400},
-            }
-        ),
-        encoding="utf-8",
-    )
-    return root
-
-
 class ReviewSoundscapeAuditionTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
@@ -399,198 +322,6 @@ class ReviewSoundscapeAuditionTests(unittest.TestCase):
         self.assertEqual(payload["soundscape"]["bedOff"], "edit/_engineering/soundscape_sfx_only.wav")
 
 
-class LiveStageVideoBlackFrameGuardTests(unittest.TestCase):
-    def test_catches_visibility_hidden_combined_with_autoalpha_on_video_slot(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            proj = _make_live_stage_project(
-                Path(td),
-                style_css=".vplate { position: absolute; inset: 0; visibility: hidden; }",
-                body_html='<div class="vplate"><video class="clip" data-start="0" data-duration="4" src="assets/clip.mp4"></video></div>',
-                main_js='const tl = gsap.timeline();\ntl.to(".vplate", { autoAlpha: 1, duration: 0.3 }, 0.5);',
-            )
-            proc = subprocess.run(
-                [sys.executable, str(CHECK_LIVE_STAGE), str(proj), "--json"],
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
-            report = json.loads(proc.stdout)
-            self.assertFalse(report["ok"])
-            self.assertTrue(
-                any("visibility" in err.lower() and "autoalpha" in err.lower() for err in report["errors"]),
-                report["errors"],
-            )
-
-    def test_catches_visibility_hidden_container_when_autoalpha_targets_video_clip(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            proj = _make_live_stage_project(
-                Path(td),
-                style_css=".vplate { visibility: hidden; }",
-                body_html='<div class="vplate"><video class="clip" data-start="0" data-duration="4" src="assets/clip.mp4"></video></div>',
-                main_js='const tl = gsap.timeline();\ntl.to("video.clip", { autoAlpha: 1, duration: 0.3 }, 0.5);',
-            )
-            proc = subprocess.run(
-                [sys.executable, str(CHECK_LIVE_STAGE), str(proj), "--json"],
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
-            report = json.loads(proc.stdout)
-            self.assertFalse(report["ok"])
-
-    def test_passes_clean_display_toggle_and_unrelated_autoalpha(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            proj = _make_live_stage_project(
-                Path(td),
-                style_css=".vplate { display: none; }\n#card { visibility: hidden; }",
-                body_html=(
-                    '<div class="vplate"><video class="clip" data-start="0" data-duration="4" src="assets/clip.mp4"></video></div>'
-                    '<div id="card">非视频卡片</div>'
-                ),
-                main_js=(
-                    'const tl = gsap.timeline();\n'
-                    'tl.set(".vplate", { display: "block" }, 0.5);\n'
-                    'tl.to("#card", { autoAlpha: 1, duration: 0.3 }, 1.0);'
-                ),
-            )
-            proc = subprocess.run(
-                [sys.executable, str(CHECK_LIVE_STAGE), str(proj), "--json"],
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-            report = json.loads(proc.stdout)
-            self.assertTrue(report["ok"], report)
-
-
-class VisualQualityAnchorAndBackgroundGuardTests(unittest.TestCase):
-    def test_catches_svg_anchor_label_overflowing_canvas_bounds(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            # Right-edge overflow on 1080px wide canvas with start-aligned text
-            proj = _make_quality_project(
-                Path(td),
-                svg_body='<g id="ch01"><text x="980" y="320" font-size="64" font-family="PingFang SC">右侧超长锚点标题</text></g>',
-            )
-            proc = subprocess.run(
-                [sys.executable, str(CHECK_VISUAL_QUALITY), str(proj), "--json"],
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
-            report = json.loads(proc.stdout)
-            self.assertFalse(report["ok"])
-
-        with tempfile.TemporaryDirectory() as td:
-            # Negative X coordinate
-            proj_neg = _make_quality_project(
-                Path(td),
-                svg_body='<g id="ch01"><text x="-20" y="320" font-size="64" font-family="PingFang SC">越界</text></g>',
-            )
-            proc_neg = subprocess.run(
-                [sys.executable, str(CHECK_VISUAL_QUALITY), str(proj_neg), "--json"],
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(proc_neg.returncode, 1, proc_neg.stdout + proc_neg.stderr)
-
-        with tempfile.TemporaryDirectory() as td:
-            # Properly right-aligned (`text-anchor="end"`) at x=1040 fits inside [0, 1080]
-            proj_ok = _make_quality_project(
-                Path(td),
-                svg_body='<g id="ch01"><text x="1040" y="320" text-anchor="end" font-size="64" font-family="PingFang SC">右对齐标签</text></g>',
-            )
-            proc_ok = subprocess.run(
-                [sys.executable, str(CHECK_VISUAL_QUALITY), str(proj_ok), "--json"],
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(proc_ok.returncode, 0, proc_ok.stdout + proc_ok.stderr)
-
-    def test_catches_canvas_filltext_and_drawleader_out_of_bounds(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            proj_ft = _make_quality_project(
-                Path(td),
-                svg_body='<g id="ch01"><rect x="100" y="200" width="200" height="120" fill="#38bdf8"/></g>',
-                main_js=(
-                    'const tl = HF.tl;\n'
-                    'tl.to("#ch01", { opacity: 1, duration: 0.5 }, 0.5);\n'
-                    'tl.to("#ch01", { y: 12, duration: 0.5 }, 4.5);\n'
-                    'ctx.font = "36px PingFang SC";\n'
-                    'ctx.fillText("右边界溢出的画布文字", 980, 420);\n'
-                ),
-            )
-            proc_ft = subprocess.run(
-                [sys.executable, str(CHECK_VISUAL_QUALITY), str(proj_ft), "--json"],
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(proc_ft.returncode, 1, proc_ft.stdout + proc_ft.stderr)
-
-        with tempfile.TemporaryDirectory() as td:
-            proj_dl = _make_quality_project(
-                Path(td),
-                svg_body='<g id="ch01"><rect x="100" y="200" width="200" height="120" fill="#38bdf8"/></g>',
-                main_js=(
-                    'const tl = HF.tl;\n'
-                    'tl.to("#ch01", { opacity: 1, duration: 0.5 }, 0.5);\n'
-                    'tl.to("#ch01", { y: 12, duration: 0.5 }, 4.5);\n'
-                    'drawLeader(ctx, 640, 420, 1120, 420, "越界标注");\n'
-                ),
-            )
-            proc_dl = subprocess.run(
-                [sys.executable, str(CHECK_VISUAL_QUALITY), str(proj_dl), "--json"],
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(proc_dl.returncode, 1, proc_dl.stdout + proc_dl.stderr)
-
-        with tempfile.TemporaryDirectory() as td:
-            # Clean right-aligned fillText + in-bounds drawLeader pass
-            proj_ok = _make_quality_project(
-                Path(td),
-                svg_body='<g id="ch01"><rect x="100" y="200" width="200" height="120" fill="#38bdf8"/></g>',
-                main_js=(
-                    'const tl = HF.tl;\n'
-                    'tl.to("#ch01", { opacity: 1, duration: 0.5 }, 0.5);\n'
-                    'tl.to("#ch01", { y: 12, duration: 0.5 }, 4.5);\n'
-                    'ctx.font = "32px PingFang SC";\n'
-                    'ctx.textAlign = "right";\n'
-                    'ctx.fillText("右对齐安全", 1040, 420);\n'
-                    'drawLeader(ctx, 400, 420, 680, 420, "居中锚点");\n'
-                ),
-            )
-            proc_ok = subprocess.run(
-                [sys.executable, str(CHECK_VISUAL_QUALITY), str(proj_ok), "--json"],
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(proc_ok.returncode, 0, proc_ok.stdout + proc_ok.stderr)
-
-    def test_honors_data_role_background_decorative_elements_with_zero_false_positives(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            proj = _make_quality_project(
-                Path(td),
-                svg_body=(
-                    '<g data-role="background">\n'
-                    '  <circle cx="120" cy="1550" r="180" fill="#1e293b"/>\n'
-                    '  <rect x="0" y="1600" width="500" height="320" fill="#0f172a"/>\n'
-                    '  <text x="1020" y="1880" font-size="14" font-family="PingFang SC">DECOR-BG</text>\n'
-                    '</g>\n'
-                    '<rect data-role="background" x="10" y="1450" width="300" height="200" fill="#1e293b"/>\n'
-                    '<g id="ch01"><rect x="120" y="220" width="400" height="180" fill="#38bdf8"/></g>'
-                ),
-            )
-            proc = subprocess.run(
-                [sys.executable, str(CHECK_VISUAL_QUALITY), str(proj), "--json"],
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-            report = json.loads(proc.stdout)
-            self.assertTrue(report["ok"], report)
-            self.assertEqual(report["errors"], [], report)
-
-
 class StoryboardReviewWiringTests(unittest.TestCase):
     def test_resolve_review_and_build_mode_for_storyboard_v3_and_demo_proxies(self) -> None:
         import build_review
@@ -626,13 +357,13 @@ class StoryboardReviewWiringTests(unittest.TestCase):
                 ],
             }), encoding="utf-8")
 
-            # Without composition/index.html -> final-cut
+            # Without remotion/src/Root.tsx -> final-cut
             self.assertEqual(review.resolve_review_mode(proj), "final-cut")
             self.assertEqual(build_review.resolve_build_mode(proj), "final-cut")
 
-            # With composition/index.html -> recompose (live stage)
-            (proj / "composition").mkdir(parents=True)
-            (proj / "composition" / "index.html").write_text("<html></html>", encoding="utf-8")
+            # With remotion/src/Root.tsx -> recompose (live stage)
+            (proj / "remotion" / "src").mkdir(parents=True)
+            (proj / "remotion" / "src" / "Root.tsx").write_text("export const RemotionRoot = () => null;", encoding="utf-8")
             self.assertEqual(review.resolve_review_mode(proj), "recompose")
             self.assertEqual(build_review.resolve_build_mode(proj), "recompose")
 
@@ -663,6 +394,290 @@ class StoryboardReviewWiringTests(unittest.TestCase):
         prove = subprocess.run([sys.executable, str(CHECK_TEMPLATE), "--prove"], capture_output=True, text=True)
         self.assertEqual(prove.returncode, 0, prove.stdout + prove.stderr)
         self.assertIn("S11", prove.stdout)
+
+    def test_build_review_discovers_engineering_voice_polish_dry_and_shot_stills(self) -> None:
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as td:
+            proj = Path(td) / "v3_proj"
+            (proj / "edit" / "_engineering" / "stills").mkdir(parents=True)
+            (proj / "timeline").mkdir(parents=True)
+            (proj / "remotion" / "src").mkdir(parents=True)
+            (proj / "remotion" / "src" / "Root.tsx").write_text("export const RemotionRoot = () => null;", encoding="utf-8")
+            (proj / "timeline" / "timeline.json").write_text(
+                json.dumps(_timeline_doc(), ensure_ascii=False), encoding="utf-8"
+            )
+            _write_silent_wav(proj / "edit" / "_engineering" / "voice_polish.wav", duration_s=1.5, sr=48000, channels=1)
+            _write_silent_wav(proj / "edit" / "_engineering" / "voice_dry.wav", duration_s=1.5, sr=48000, channels=1)
+            _write_silent_wav(proj / "edit" / "_engineering" / "soundscape.wav", duration_s=1.5, sr=48000, channels=2)
+            still_png = proj / "edit" / "_engineering" / "stills" / "ch01-01_f12.png"
+            Image.new("RGB", (120, 214), (24, 32, 48)).save(still_png)
+            (proj / "edit" / "_engineering" / "stills" / "manifest.json").write_text(
+                json.dumps({
+                    "schema": "video-craft/remotion-stills/1",
+                    "stills": [{"shotId": "ch01-01", "frame": 12, "path": "edit/_engineering/stills/ch01-01_f12.png", "ok": True}],
+                }),
+                encoding="utf-8",
+            )
+            proc = subprocess.run(
+                [sys.executable, str(BUILD_REVIEW), str(proj), "--mode", "auto", "--slices", "off", "--allow-static"],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            data = json.loads((proj / "review" / "review_data.json").read_text(encoding="utf-8"))
+            self.assertEqual(data["media"]["audioTracks"]["mix"], "edit/_engineering/voice_polish.wav")
+            self.assertEqual(data["media"]["audioTracks"]["dry"], "edit/_engineering/voice_dry.wav")
+            self.assertEqual(
+                data["media"]["shotStills"],
+                {"ch01-01": "edit/_engineering/stills/ch01-01_f12.png"},
+            )
+            manifest_paths = {item["path"] for item in data["sourceManifest"]}
+            self.assertNotIn("edit/_engineering/stills/ch01-01_f12.png", manifest_paths)
+
+    @unittest.skipUnless(shutil.which("ffmpeg") is not None, "ffmpeg required")
+    def test_live_stage_plays_voice_alongside_soundscape_and_hides_missing_thumbs(self) -> None:
+        import http.server
+        import threading
+        from PIL import Image
+        from playwright.sync_api import sync_playwright
+        from lib.planners_modules import resolve_module
+        import review_surface
+
+        sys.path.insert(0, str(resolve_module("planners-review-core") / "scripts" / "lib"))
+        import review_host
+
+        def start_mock_stage(log_list: list):
+            stage_html = """<!doctype html><html><body><script>
+let t = 0, paused = true, muted = true, timer = null;
+const post = (m) => window.parent.postMessage(Object.assign({kw: 1}, m), "*");
+window.addEventListener("message", (ev) => {
+  const d = ev.data || {};
+  if (d.kw !== 1) return;
+  log.push(d);
+  if (d.type === "play") {
+    paused = false;
+    if (!timer) timer = setInterval(() => { if (!paused) { t += 0.1; post({type:"time", t, paused:false}); } }, 100);
+    post({type:"state", paused:false, t});
+  } else if (d.type === "pause") { paused = true; post({type:"state", paused:true, t}); }
+  else if (d.type === "seek") { t = Number(d.t)||0; post({type:"time", t, paused}); }
+  else if (d.type === "mute") { muted = !!d.muted; }
+});
+const log = [];
+window.__stageLog = log;
+post({type:"ready", t:0, paused:true});
+</script></body></html>"""
+
+            class Handler(http.server.BaseHTTPRequestHandler):
+                def log_message(self, *args):
+                    pass
+
+                def do_GET(self):
+                    if self.path.startswith("/stage.html"):
+                        body = stage_html.encode("utf-8")
+                        self.send_response(200)
+                        self.send_header("Content-Type", "text/html; charset=utf-8")
+                        self.send_header("Content-Length", str(len(body)))
+                        self.end_headers()
+                        self.wfile.write(body)
+                        return
+                    if self.path == "/api/stage-meta":
+                        body = json.dumps({"ok": True, "duration": 2.0}).encode("utf-8")
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("Content-Length", str(len(body)))
+                        self.end_headers()
+                        self.wfile.write(body)
+                        return
+                    self.send_response(404)
+                    self.end_headers()
+
+            srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+            thread = threading.Thread(target=srv.serve_forever, daemon=True)
+            thread.start()
+            return srv
+
+        # Case 1: voice_polish + soundscape + real still -> plays BOTH unmuted voice + soundscape, mutes live stage, renders .beat-thumb img
+        with tempfile.TemporaryDirectory() as td1:
+            srv1 = start_mock_stage([])
+            host1 = None
+            try:
+                proj1 = Path(td1) / "live_voice_and_thumb"
+                (proj1 / "edit" / "_engineering" / "stills").mkdir(parents=True)
+                (proj1 / "timeline").mkdir(parents=True)
+                (proj1 / "remotion" / "src").mkdir(parents=True)
+                (proj1 / "remotion" / "src" / "Root.tsx").write_text("export const RemotionRoot = () => null;", encoding="utf-8")
+                (proj1 / "timeline" / "timeline.json").write_text(
+                    json.dumps(_timeline_doc(), ensure_ascii=False), encoding="utf-8"
+                )
+                _write_silent_wav(proj1 / "edit" / "_engineering" / "voice_polish.wav", duration_s=2.0, sr=16000)
+                _write_silent_wav(proj1 / "edit" / "_engineering" / "soundscape.wav", duration_s=2.0, sr=16000)
+                Image.new("RGB", (120, 214), (24, 100, 180)).save(proj1 / "edit" / "_engineering" / "stills" / "ch01-01_f10.png")
+                stage_port = srv1.server_address[1]
+                (proj1 / "edit" / "_engineering" / "live-stage.json").write_text(
+                    json.dumps({
+                        "ok": True,
+                        "engine": "remotion",
+                        "serverUrl": f"http://127.0.0.1:{stage_port}",
+                        "stageUrl": f"http://127.0.0.1:{stage_port}/stage.html",
+                        "url": f"http://127.0.0.1:{stage_port}/stage.html",
+                        "duration": 2.0,
+                    }),
+                    encoding="utf-8",
+                )
+                proc1 = subprocess.run(
+                    [sys.executable, str(BUILD_REVIEW), str(proj1), "--mode", "auto", "--slices", "off"],
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(proc1.returncode, 0, proc1.stdout + proc1.stderr)
+                host1 = review_surface.open_review(proj1, open_browser=False)
+                with sync_playwright() as pw:
+                    browser = pw.chromium.launch()
+                    try:
+                        page = browser.new_page(viewport={"width": 1280, "height": 800})
+                        page.route("**/cdn.jsdelivr.net/**", lambda route: route.abort())
+                        page.goto(host1["url"], wait_until="domcontentloaded")
+                        page.wait_for_function(
+                            "() => document.querySelectorAll('.beat-thumb img').length === 1"
+                            " && document.querySelector('.beat-thumb img').complete"
+                            " && document.querySelector('.beat-thumb img').naturalWidth > 0"
+                            " && !!document.getElementById('review-audio-alt')?.getAttribute('src')"
+                            " && !!document.getElementById('review-soundscape-audio')?.getAttribute('src')",
+                            timeout=15000,
+                        )
+                        page.click("#btn-global-play")
+                        page.wait_for_function(
+                            "() => !document.getElementById('review-audio-alt').paused"
+                            " && !document.getElementById('review-audio-alt').muted"
+                            " && document.getElementById('review-audio-alt').currentTime > 0.05"
+                            " && !document.getElementById('review-soundscape-audio').paused"
+                            " && !document.getElementById('review-soundscape-audio').muted",
+                            timeout=10000,
+                        )
+                        alt_src = page.evaluate("() => document.getElementById('review-audio-alt').getAttribute('src')")
+                        self.assertIn("voice_polish.wav", alt_src)
+
+                        def thumb_metrics():
+                            return page.evaluate("""() => {
+                                const orient = document.body.getAttribute('data-orientation');
+                                const card = document.querySelector('.beat-nav-item.has-thumb');
+                                const box = document.querySelector('.beat-thumb');
+                                const img = document.querySelector('.beat-thumb img');
+                                const csCard = getComputedStyle(card);
+                                const csImg = getComputedStyle(img);
+                                const br = box.getBoundingClientRect();
+                                const ir = img.getBoundingClientRect();
+                                return {
+                                    orient,
+                                    flexDir: csCard.flexDirection,
+                                    boxW: br.width,
+                                    boxH: br.height,
+                                    imgW: ir.width,
+                                    imgH: ir.height,
+                                    objectFit: csImg.objectFit,
+                                    objectPos: csImg.objectPosition,
+                                };
+                            }""")
+
+                        l_m = thumb_metrics()
+                        self.assertEqual(l_m["orient"], "landscape", l_m)
+                        self.assertEqual(l_m["flexDir"], "column", l_m)
+                        self.assertGreater(l_m["boxW"], l_m["boxH"], l_m)
+                        self.assertLessEqual(abs(l_m["imgW"] - l_m["boxW"]), 2.5, l_m)
+                        self.assertLessEqual(abs(l_m["imgH"] - l_m["boxH"]), 2.5, l_m)
+                        self.assertEqual(l_m["objectFit"], "contain", l_m)
+                        self.assertEqual(l_m["objectPos"], "50% 50%", l_m)
+
+                        page.click("#btn-orientation")
+                        p_m = thumb_metrics()
+                        self.assertEqual(p_m["orient"], "portrait", p_m)
+                        self.assertEqual(p_m["flexDir"], "row", p_m)
+                        self.assertGreater(p_m["boxH"], p_m["boxW"], p_m)
+                        self.assertLessEqual(abs(p_m["imgW"] - p_m["boxW"]), 2.5, p_m)
+                        self.assertLessEqual(abs(p_m["imgH"] - p_m["boxH"]), 2.5, p_m)
+                        self.assertEqual(p_m["objectFit"], "contain", p_m)
+                        self.assertEqual(p_m["objectPos"], "50% 50%", p_m)
+                    finally:
+                        browser.close()
+            finally:
+                if host1 is not None:
+                    review_host.stop_host(host1)
+                srv1.shutdown()
+                srv1.server_close()
+
+        # Case 2: NO voice_polish/audio_mix and NO stills/svgs, only speakerVideo + soundscape -> speakerVideo fills #review-audio-alt & .beat-thumb omitted
+        with tempfile.TemporaryDirectory() as td2:
+            srv2 = start_mock_stage([])
+            host2 = None
+            try:
+                proj2 = Path(td2) / "live_fallback_no_thumb"
+                (proj2 / "edit" / "_engineering").mkdir(parents=True)
+                (proj2 / "timeline").mkdir(parents=True)
+                (proj2 / "review").mkdir(parents=True)
+                (proj2 / "remotion" / "src").mkdir(parents=True)
+                (proj2 / "remotion" / "src" / "Root.tsx").write_text("export const RemotionRoot = () => null;", encoding="utf-8")
+                (proj2 / "timeline" / "timeline.json").write_text(
+                    json.dumps(_timeline_doc(), ensure_ascii=False), encoding="utf-8"
+                )
+                subprocess.run(
+                    [
+                        "ffmpeg", "-v", "error", "-y",
+                        "-f", "lavfi", "-i", "color=c=#203040:s=320x180:d=2.0:r=30",
+                        "-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono:d=2.0",
+                        "-c:v", "libx264", "-preset", "ultrafast", "-crf", "30",
+                        "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest",
+                        str(proj2 / "edit" / "base_preview.mp4"),
+                    ],
+                    check=True,
+                )
+                _write_silent_wav(proj2 / "edit" / "_engineering" / "soundscape.wav", duration_s=2.0, sr=16000)
+                (proj2 / "review" / "media.json").write_text(
+                    json.dumps({"speakerVideo": "edit/base_preview.mp4"}), encoding="utf-8"
+                )
+                stage_port2 = srv2.server_address[1]
+                (proj2 / "edit" / "_engineering" / "live-stage.json").write_text(
+                    json.dumps({
+                        "ok": True,
+                        "engine": "remotion",
+                        "serverUrl": f"http://127.0.0.1:{stage_port2}",
+                        "stageUrl": f"http://127.0.0.1:{stage_port2}/stage.html",
+                        "url": f"http://127.0.0.1:{stage_port2}/stage.html",
+                        "duration": 2.0,
+                    }),
+                    encoding="utf-8",
+                )
+                proc2 = subprocess.run(
+                    [sys.executable, str(BUILD_REVIEW), str(proj2), "--mode", "auto", "--slices", "off"],
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(proc2.returncode, 0, proc2.stdout + proc2.stderr)
+                host2 = review_surface.open_review(proj2, open_browser=False)
+                with sync_playwright() as pw:
+                    browser = pw.chromium.launch()
+                    try:
+                        page = browser.new_page(viewport={"width": 1280, "height": 800})
+                        page.route("**/cdn.jsdelivr.net/**", lambda route: route.abort())
+                        page.goto(host2["url"], wait_until="domcontentloaded")
+                        page.wait_for_function(
+                            "() => document.querySelectorAll('.beat-nav-item').length === 1"
+                            " && !!document.getElementById('review-audio-alt')?.getAttribute('src')",
+                            timeout=15000,
+                        )
+                        self.assertEqual(page.locator(".beat-thumb").count(), 0)
+                        self.assertEqual(page.locator(".beat-id-badge").count(), 1)
+                        page.click("#btn-global-play")
+                        page.wait_for_function(
+                            "() => !document.getElementById('review-audio-alt').paused"
+                            " && !document.getElementById('review-audio-alt').muted",
+                            timeout=10000,
+                        )
+                    finally:
+                        browser.close()
+            finally:
+                if host2 is not None:
+                    review_host.stop_host(host2)
+                srv2.shutdown()
+                srv2.server_close()
 
 
 if __name__ == "__main__":

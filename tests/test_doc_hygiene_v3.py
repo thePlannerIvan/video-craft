@@ -27,9 +27,16 @@ class DocHygieneV3Tests(unittest.TestCase):
         docs = _active_docs()
         hits: list[str] = []
         for rel, text in docs.items():
-            for token in ("video-idea-system", "check-handoff-artifacts.mjs"):
+            for token in (
+                "video-idea-system",
+                "check-handoff-artifacts.mjs",
+                "planners-ppt-hell",
+                "video-manager",
+                "planners-method-wiki",
+                "PLANNERS_NO_AUTO_INSTALL",
+            ):
                 if token in text:
-                    hits.append(f"{rel}: contains retired `{token}`")
+                    hits.append(f"{rel}: contains retired or private `{token}`")
         self.assertEqual(hits, [], "\n".join(hits))
 
     def test_no_zombie_density_panel_instructions(self) -> None:

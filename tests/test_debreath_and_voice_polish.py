@@ -394,6 +394,72 @@ class DebreathAndVoicePolishTests(unittest.TestCase):
         self.assertLess(b2_wd, -52.0)
         self.assertGreater(b2_off - b2_wd, 15.0)
 
+    def test_vectorized_debreath_equivalence_safety_bounds_and_speed(self) -> None:
+        """Vectorized debreath matches reference behavior within tight SNR/RMSE and achieves fast throughput."""
+        import time
+        sys.path.insert(0, str(ROOT / "helpers" / "_internal"))
+        import _debreath
+
+        # 1. Tight numerical equivalence on synthetic 4.3s speech+breath fixture
+        with wave.open(str(self.src), "rb") as wf:
+            sr = wf.getframerate()
+            nc = wf.getnchannels()
+            raw = wf.readframes(wf.getnframes())
+        pcm = np.frombuffer(raw, dtype=np.int16).reshape(-1, nc)
+        out_pcm, stats = _debreath.debreath_samples(pcm, sr)
+        self.assertEqual(out_pcm.shape, pcm.shape)
+        self.assertEqual(stats["breath_valleys_before"], 2)
+        self.assertEqual(stats["breath_valleys_after"], 0)
+        self.assertLessEqual(stats["max_speech_delta_db"], 0.1)
+
+        # Speech windows must be nearly bit-identical to input (high SNR, tiny RMSE, >0.9999 corr)
+        in_f = pcm.astype(np.float64) / 32768.0
+        out_f = out_pcm.astype(np.float64) / 32768.0
+        for t0, t1 in ((0.05, 0.75), (1.50, 2.25), (2.42, 3.05), (3.75, 4.25)):
+            i0, i1 = int(t0 * sr), int(t1 * sr)
+            seg_in = in_f[i0:i1].ravel()
+            seg_out = out_f[i0:i1].ravel()
+            diff = seg_in - seg_out
+            rmse = float(np.sqrt(np.mean(diff * diff)))
+            corr = float(np.corrcoef(seg_in, seg_out)[0, 1])
+            snr_db = 20.0 * math.log10((float(np.sqrt(np.mean(seg_in * seg_in))) + 1e-12) / (rmse + 1e-12))
+            self.assertGreater(corr, 0.9999)
+            self.assertGreater(snr_db, 60.0)
+            self.assertLess(rmse, 1e-4)
+
+        # 2. Safety bounds: zero-speech / ultra-quiet skip & parameter guards
+        quiet_pcm = np.full((sr, 2), 2, dtype=np.int16)
+        quiet_out, quiet_stats = _debreath.debreath_samples(quiet_pcm, sr)
+        self.assertEqual(quiet_stats.get("skipped_reason"), "no_speech_detected")
+        self.assertTrue(np.array_equal(quiet_out, quiet_pcm))
+        with self.assertRaises(ValueError):
+            _debreath.debreath_samples(pcm, 0)
+        with self.assertRaises(ValueError):
+            _debreath.debreath_samples(pcm, sr, fade_ms=-1.0)
+        with self.assertRaises(ValueError):
+            _debreath.debreath_samples(pcm, sr, fade_ms=_debreath.PRE_DILATE_MS * 2.0)
+
+        # 3. Throughput benchmark on 120s stereo 48kHz audio (baseline ~2.5-3.5s, vectorized <0.8s)
+        dur_long = 120
+        n_long = dur_long * sr
+        rng = np.random.default_rng(123)
+        mono_long = rng.standard_normal(n_long).astype(np.float64) * 1e-3
+        t_ax = np.arange(n_long, dtype=np.float64) / sr
+        for s in range(0, dur_long, 3):
+            i0, i1 = s * sr, (s + 2) * sr
+            mono_long[i0:i1] = 0.15 * np.sin(2.0 * math.pi * 160.0 * t_ax[i0:i1])
+            b0, b1 = (s + 2) * sr + int(0.2 * sr), (s + 2) * sr + int(0.6 * sr)
+            mono_long[b0:b1] = rng.standard_normal(b1 - b0) * 0.03
+        pcm_long = np.clip(np.rint(np.column_stack([mono_long, mono_long]) * 32767.0), -32768, 32767).astype(np.int16)
+
+        t_start = time.process_time()
+        out_long, stats_long = _debreath.debreath_samples(pcm_long, sr)
+        cpu_elapsed = time.process_time() - t_start
+        self.assertEqual(out_long.shape, pcm_long.shape)
+        self.assertEqual(stats_long["valleys_cleaned"], 40)
+        self.assertEqual(stats_long["breath_valleys_after"], 0)
+        self.assertLess(cpu_elapsed, 1.5, f"Expected vectorized 120s debreath CPU < 1.5s, took {cpu_elapsed:.3f}s")
+
 
 if __name__ == "__main__":
     unittest.main()

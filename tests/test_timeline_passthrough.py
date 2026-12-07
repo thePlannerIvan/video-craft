@@ -21,17 +21,13 @@ shipping an empty track.
 from __future__ import annotations
 
 import importlib.util
-import re
 import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).parents[1]
 HELPERS = ROOT / "helpers"
-# page 十步路线已存档：真正的生成器在 _legacy_page/，原路径只剩 CLI 转发 shim
-GENERATOR = ROOT / "visual" / "scripts" / "_legacy_page" / "generate-composition.py"
 sys.path.insert(0, str(HELPERS))
-sys.path.insert(0, str(HELPERS / "_internal"))
 sys.path.insert(0, str(HELPERS / "_internal"))
 
 
@@ -43,23 +39,6 @@ def _load(name: str):
 
 
 timeline_derive = _load("timeline_derive")
-
-# The generator's own local names for a step. Kept here because the scrape has to
-# know what to look for; if the generator renames these the count guard below
-# fails loudly rather than passing vacuously.
-STEP_VARS = ("step", "st", "s")
-
-
-def generator_step_keys() -> set[str]:
-    """Every key `generate-composition.py` reads off a step, scraped from source.
-
-    Covers both `st.get("k")` and the direct `st["k"]` that `verify()` uses; the
-    latter matters because `verify` indexes `mc["startMs"]` rather than defaulting
-    it, so a missing key is a crash there and a silent omission before it.
-    """
-    source = GENERATOR.read_text(encoding="utf-8")
-    pattern = r'\b(?:' + "|".join(STEP_VARS) + r')(?:\.get\(|\[)\s*"([A-Za-z_][A-Za-z0-9_]*)"'
-    return set(re.findall(pattern, source))
 
 
 def _entries(n: int = 2) -> list[dict]:
@@ -80,30 +59,6 @@ def _derive(step_extra: dict) -> dict:
 
 
 class GeneratorKeyPassthroughTests(unittest.TestCase):
-
-    def test_the_scrape_finds_the_generators_reads(self):
-        """A vacuous guard is worse than none: prove the scrape still bites."""
-        keys = generator_step_keys()
-        self.assertGreaterEqual(
-            len(keys), 6,
-            f"只在 {GENERATOR.name} 里刮到 {sorted(keys)}；生成器换了写法，"
-            f"守卫已失效，请更新 STEP_VARS")
-        # The two that actually went missing, named so the regression is pinned
-        # even if the scrape later widens.
-        self.assertIn("mediaClips", keys)
-        self.assertIn("mediaBox", keys)
-
-    def test_no_key_the_generator_reads_is_dropped_by_the_derive(self):
-        keys = generator_step_keys()
-        declared = {k: f"<{k}>" for k in sorted(keys)}
-        step = _derive(declared)
-        dropped = sorted(k for k in keys if k not in step)
-        self.assertEqual(
-            dropped, [],
-            f"这些键生成器会读，但 derive 把它们丢了：{dropped}。"
-            f"要么让它们透传（不要放进 OWNED_STEP_KEYS），"
-            f"要么在 build_timeline 的 dict 里显式算出来。当前 OWNED_STEP_KEYS="
-            f"{sorted(timeline_derive.OWNED_STEP_KEYS)}")
 
     def test_an_unknown_future_key_passes_through(self):
         """The whole point of an exclusion set: a new key needs no edit here."""

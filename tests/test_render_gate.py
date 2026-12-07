@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import hashlib
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -40,11 +41,11 @@ class RenderGateTests(unittest.TestCase):
         self.project = Path(self._tmp.name).resolve()
         self.edit = self.project / "edit"
         self.edit.mkdir()
-        self.source = self.project / "composition" / "index.html"
-        self.source.parent.mkdir()
-        self.source.write_text("<html><body>draft</body></html>", encoding="utf-8")
+        self.source = self.project / "remotion" / "src" / "Root.tsx"
+        self.source.parent.mkdir(parents=True)
+        self.source.write_text("export const RemotionRoot = () => null; /* draft */", encoding="utf-8")
         stat = self.source.stat()
-        self.manifest = [{"path": "composition/index.html", "size": stat.st_size,
+        self.manifest = [{"path": "remotion/src/Root.tsx", "size": stat.st_size,
                           "mtime_ns": stat.st_mtime_ns, "sha256": hashlib.sha256(self.source.read_bytes()).hexdigest()}]
 
     def tearDown(self) -> None:
@@ -54,6 +55,16 @@ class RenderGateTests(unittest.TestCase):
         _write_json(self.project / "review" / "review_data.json", {
             "snapshot": SNAPSHOT,
             "sourceManifest": self.manifest,
+        })
+
+    def _approvals(self, *snapshots: str) -> None:
+        _write_json(self.project / "review" / "approvals.json", {
+            "contract_version": "video-craft-review-approvals/1.0.0",
+            "records": [
+                {"phase": "approval", "kind": "browser-approval", "source": "browser",
+                 "note": "确认可导出", "snapshot": snap}
+                for snap in snapshots
+            ],
         })
 
     def _submissions(self, *snapshots: str) -> None:
@@ -71,32 +82,32 @@ class RenderGateTests(unittest.TestCase):
                         report)
         self.assertEqual(render_gate.main([str(self.project)]), 2)
 
-    def test_a_review_without_a_submission_blocks(self):
+    def test_a_review_without_an_approval_blocks(self):
         self._review()
         report = render_gate.evaluate(self.project, None, False)
         self.assertFalse(report["ok"])
-        self.assertTrue(any("没有任何人工提交" in r for r in report["reasons"]), report)
+        self.assertTrue(any("出片授权" in r for r in report["reasons"]), report)
         self.assertEqual(render_gate.main([str(self.project)]), 1)
 
-    def test_a_submission_for_the_current_snapshot_passes(self):
+    def test_an_approval_for_the_current_snapshot_passes(self):
         self._review()
-        self._submissions(SNAPSHOT)
+        self._approvals(SNAPSHOT)
         report = render_gate.evaluate(self.project, self.project / "final.mp4", False)
         self.assertTrue(report["ok"], report)
         self.assertEqual(report["covering"], 1)
         self.assertEqual(render_gate.main([str(self.project)]), 0)
 
-    def test_a_submission_for_an_older_snapshot_blocks(self):
+    def test_an_approval_for_an_older_snapshot_blocks(self):
         self._review()
-        self._submissions("old000")
+        self._approvals("old000")
         report = render_gate.evaluate(self.project, None, False)
         self.assertFalse(report["ok"])
         self.assertEqual(report["covering"], 0)
         self.assertTrue(any("old000" in r for r in report["reasons"]), report)
 
-    def test_source_drift_since_the_review_blocks_even_with_a_submission(self):
+    def test_source_drift_since_the_review_blocks_even_with_a_browser_approval(self):
         self._review()
-        self._submissions(SNAPSHOT)
+        self._approvals(SNAPSHOT)
         self.source.write_text("<html><body>changed after review</body></html>",
                                encoding="utf-8")
         report = render_gate.evaluate(self.project, None, False)
@@ -104,7 +115,7 @@ class RenderGateTests(unittest.TestCase):
         self.assertTrue(any("源又改过" in r for r in report["reasons"]), report)
 
     def test_same_size_and_mtime_changed_content_blocks(self):
-        self._review(); self._submissions(SNAPSHOT)
+        self._review(); self._approvals(SNAPSHOT)
         stat = self.source.stat()
         self.source.write_bytes(self.source.read_bytes().replace(b'draft', b'other'))
         os.utime(self.source, ns=(stat.st_atime_ns, stat.st_mtime_ns))
@@ -114,28 +125,26 @@ class RenderGateTests(unittest.TestCase):
         for manifest in (None, [], [{}], [{k:v for k,v in self.manifest[0].items() if k != 'sha256'}]):
             with self.subTest(manifest=manifest):
                 self.manifest = manifest
-                self._review(); self._submissions(SNAPSHOT)
+                self._review(); self._approvals(SNAPSHOT)
                 self.assertFalse(render_gate.evaluate(self.project, None, False)['ok'])
 
-    def test_surface_declared_feedback_file_is_read(self):
+    def test_feedback_only_in_submissions_or_jsonl_does_not_unlock_gate(self):
         self._review()
-        _write_json(self.project / "review" / "review-surface.json", {
-            "feedback": "subs.json",
-        })
-        _write_json(self.project / "review" / "subs.json", {
-            "records": [{"snapshot": SNAPSHOT, "text": "这里"}],
-        })
-        report = render_gate.evaluate(self.project, None, False)
-        self.assertTrue(report["ok"], report)
-
-    def test_feedback_jsonl_records_count(self):
-        self._review()
+        self._submissions(SNAPSHOT)
         path = self.project / "feedback" / "ch01.jsonl"
         path.parent.mkdir()
         path.write_text(json.dumps({"snapshot": SNAPSHOT, "text": "改这里"},
                                    ensure_ascii=False) + "\n", encoding="utf-8")
         report = render_gate.evaluate(self.project, None, False)
-        self.assertTrue(report["ok"], report)
+        self.assertFalse(report["ok"], report)
+        self.assertEqual(report["covering"], 0)
+
+    def test_browser_approval_helper_passes_and_leaves_feedback_untouched(self):
+        self._review()
+        self._submissions(SNAPSHOT)
+        rep = render_gate.record_browser_approval(self.project, "画面和字幕 OK，可以导出")
+        self.assertTrue(rep["ok"], rep)
+        self.assertTrue((self.project / "review" / "approvals.json").is_file())
 
     def test_engineering_preview_is_allowed_only_under_engineering(self):
         out = self.edit / "_engineering" / "cut.mp4"
@@ -154,12 +163,12 @@ class RenderGateTests(unittest.TestCase):
         edl = self.edit / "edl.json"
         edl.write_text(json.dumps({"ranges": [{"start": 0.0, "end": 2.0}]}), encoding="utf-8")
         self.source.unlink()                       # 没有合成页，这条路线也不该有
-        (self.project / "composition").rmdir()
+        shutil.rmtree(self.project / "remotion")
         stat = edl.stat()
         self.manifest = [{"path": "edit/edl.json", "size": stat.st_size,
                           "sha256": hashlib.sha256(edl.read_bytes()).hexdigest()}]
         self._review()
-        self._submissions(SNAPSHOT)
+        self._approvals(SNAPSHOT)
         report = render_gate.evaluate(self.project, self.project / "成品" / "final.mp4", False)
         self.assertTrue(report["ok"], report)
         self.assertEqual(report["covering"], 1)
@@ -178,13 +187,13 @@ class RenderGateTests(unittest.TestCase):
         report = render_gate.record_chat_approval(self.project, quote)
         self.assertFalse(report["ok"])
         self.assertFalse(report["evaluable"])
-        self.assertFalse((self.project / "review" / "review-submissions.json").exists())
+        self.assertFalse((self.project / "review" / "approvals.json").exists())
         proc = self._run_cli(str(self.project), "--approve-in-chat", "--approval-note", quote, "--json")
         self.assertEqual(proc.returncode, 2, proc.stderr)
         payload = json.loads(proc.stdout)
         self.assertFalse(payload["ok"])
         self.assertFalse(payload["evaluable"])
-        self.assertFalse((self.project / "review" / "review-submissions.json").exists())
+        self.assertFalse((self.project / "review" / "approvals.json").exists())
 
     def test_approve_in_chat_without_snapshot_field_refuses_and_writes_nothing(self):
         _write_json(self.project / "review" / "review_data.json", {
@@ -199,7 +208,7 @@ class RenderGateTests(unittest.TestCase):
         payload = json.loads(proc.stdout)
         self.assertFalse(payload["ok"])
         self.assertFalse(payload["evaluable"])
-        self.assertFalse((self.project / "review" / "review-submissions.json").exists())
+        self.assertFalse((self.project / "review" / "approvals.json").exists())
 
     def test_approve_in_chat_with_drifted_source_records_live_hash_and_passes(self):
         from state_fingerprint import source_digest
@@ -214,9 +223,10 @@ class RenderGateTests(unittest.TestCase):
         self.assertEqual(report["covering"], 1)
         self.assertEqual(report["liveSourceHash"], expected_hash)
 
-        submissions_file = self.project / "review" / "review-submissions.json"
-        self.assertTrue(submissions_file.is_file())
-        doc = json.loads(submissions_file.read_text(encoding="utf-8"))
+        approvals_file = self.project / "review" / "approvals.json"
+        self.assertTrue(approvals_file.is_file())
+        self.assertFalse((self.project / "review" / "review-submissions.json").exists())
+        doc = json.loads(approvals_file.read_text(encoding="utf-8"))
         entry = doc["records"][-1]
         self.assertEqual(entry["kind"], "chat-approval")
         self.assertEqual(entry["liveSourceHash"], expected_hash)
@@ -252,7 +262,7 @@ class RenderGateTests(unittest.TestCase):
         self.assertTrue(payload["ok"], payload)
         self.assertEqual(payload["liveSourceHash"], expected_hash)
 
-        doc = json.loads((self.project / "review" / "review-submissions.json").read_text(encoding="utf-8"))
+        doc = json.loads((self.project / "review" / "approvals.json").read_text(encoding="utf-8"))
         entry = doc["records"][-1]
         self.assertEqual(entry["liveSourceHash"], expected_hash)
         self.assertTrue(entry["driftedFromReview"])
@@ -276,10 +286,10 @@ class RenderGateTests(unittest.TestCase):
         self.assertTrue(payload["ok"], payload)
         self.assertEqual(payload["covering"], 1)
 
-        submissions_file = self.project / "review" / "review-submissions.json"
-        self.assertTrue(submissions_file.is_file())
-        doc = json.loads(submissions_file.read_text(encoding="utf-8"))
-        self.assertEqual(doc["contract_version"], "video-craft-review-submissions/1.0.0")
+        approvals_file = self.project / "review" / "approvals.json"
+        self.assertTrue(approvals_file.is_file())
+        doc = json.loads(approvals_file.read_text(encoding="utf-8"))
+        self.assertEqual(doc["contract_version"], "video-craft-review-approvals/1.0.0")
         self.assertEqual(doc["surface"], "video-craft/visual")
         self.assertEqual(len(doc["records"]), 1)
 
@@ -304,7 +314,7 @@ class RenderGateTests(unittest.TestCase):
         self.source.write_text("<html><body>edited after chat approval</body></html>", encoding="utf-8")
         self.assertEqual(self._run_cli(str(self.project)).returncode, 1)
 
-    def test_approve_in_chat_respects_surface_feedback_file_and_custom_note(self):
+    def test_approve_in_chat_keeps_surface_feedback_file_untouched_and_records_custom_note(self):
         self._review()
         _write_json(self.project / "review" / "review-surface.json", {
             "feedback": "custom-subs.json",
@@ -327,23 +337,23 @@ class RenderGateTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         payload = json.loads(proc.stdout)
         self.assertTrue(payload["ok"], payload)
-        self.assertEqual(payload["submissions"], 2)
+        self.assertEqual(payload["submissions"], 1)
         self.assertEqual(payload["covering"], 1)
         self.assertEqual(Path(payload["out"]).name, "final.mp4")
 
         self.assertFalse((self.project / "review" / "review-submissions.json").exists())
-        doc = json.loads(custom_subs.read_text(encoding="utf-8"))
-        self.assertEqual(doc["contract_version"], "video-craft-review-submissions/1.0.0")
-        self.assertEqual(doc["surface"], "video-craft/visual")
-        self.assertEqual(doc["choreography_overrides"], {"s1": {"density": "low"}})
-        self.assertEqual(len(doc["records"]), 2)
-        self.assertEqual(doc["records"][0]["snapshot"], "old000")
-        self.assertEqual(doc["records"][1]["kind"], "chat-approval")
-        self.assertEqual(doc["records"][1]["note"], "作者在对话确认导出分轨成片")
+        subs_doc = json.loads(custom_subs.read_text(encoding="utf-8"))
+        self.assertEqual(subs_doc["choreography_overrides"], {"s1": {"density": "low"}})
+        self.assertEqual(len(subs_doc["records"]), 1)
+
+        approvals_doc = json.loads((self.project / "review" / "approvals.json").read_text(encoding="utf-8"))
+        self.assertEqual(approvals_doc["contract_version"], "video-craft-review-approvals/1.0.0")
+        self.assertEqual(approvals_doc["records"][0]["kind"], "chat-approval")
+        self.assertEqual(approvals_doc["records"][0]["note"], "作者在对话确认导出分轨成片")
 
     def test_approve_in_chat_rejects_missing_blank_or_placeholder_approval_note(self):
         self._review()
-        submissions_file = self.project / "review" / "review-submissions.json"
+        approvals_file = self.project / "review" / "approvals.json"
 
         # Omitted --approval-note on CLI (both JSON and human output) must fail with exit 1.
         missing_json = self._run_cli(str(self.project), "--approve-in-chat", "--json")
@@ -351,12 +361,12 @@ class RenderGateTests(unittest.TestCase):
         payload = json.loads(missing_json.stdout)
         self.assertFalse(payload["ok"])
         self.assertTrue(any("--approval-note" in r and "原话" in r for r in payload["reasons"]), payload)
-        self.assertFalse(submissions_file.exists())
+        self.assertFalse(approvals_file.exists())
 
         missing_human = self._run_cli(str(self.project), "--approve-in-chat")
         self.assertEqual(missing_human.returncode, 1)
         self.assertIn("--approval-note", missing_human.stdout)
-        self.assertFalse(submissions_file.exists())
+        self.assertFalse(approvals_file.exists())
 
         # Direct API call without valid quote also refuses and writes nothing.
         for bad_direct in (None, "", "   ", render_gate.DEFAULT_APPROVAL_NOTE, "ok"):
@@ -364,7 +374,7 @@ class RenderGateTests(unittest.TestCase):
                 rep = render_gate.record_chat_approval(self.project, bad_direct)
                 self.assertFalse(rep["ok"], rep)
                 self.assertTrue(any("--approval-note" in r for r in rep["reasons"]), rep)
-                self.assertFalse(submissions_file.exists())
+                self.assertFalse(approvals_file.exists())
 
         # Blank, too-short (<4 chars), and generic placeholders must all exit 1 and write nothing.
         bad_notes = (
@@ -393,7 +403,7 @@ class RenderGateTests(unittest.TestCase):
                     any("--approval-note" in r and "原话" in r for r in bad_payload["reasons"]),
                     bad_payload,
                 )
-                self.assertFalse(submissions_file.exists())
+                self.assertFalse(approvals_file.exists())
 
     def test_approve_in_chat_help_warning_and_flag_guards(self):
         help_proc = self._run_cli("--help")
@@ -406,7 +416,7 @@ class RenderGateTests(unittest.TestCase):
         self._review()
         note_only = self._run_cli(str(self.project), "--approval-note", "未授权参数")
         self.assertNotEqual(note_only.returncode, 0)
-        self.assertFalse((self.project / "review" / "review-submissions.json").exists())
+        self.assertFalse((self.project / "review" / "approvals.json").exists())
 
         conflict = self._run_cli(
             str(self.project),
@@ -416,7 +426,7 @@ class RenderGateTests(unittest.TestCase):
             "edit/_engineering/cut.mp4",
         )
         self.assertNotEqual(conflict.returncode, 0)
-        self.assertFalse((self.project / "review" / "review-submissions.json").exists())
+        self.assertFalse((self.project / "review" / "approvals.json").exists())
 
     def test_deliver_skip_gate_still_requires_dsh_test_env(self):
         env = dict(os.environ)
@@ -430,6 +440,75 @@ class RenderGateTests(unittest.TestCase):
         )
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("DSH_TEST=1", proc.stderr)
+
+    def test_browser_approval_envelope_in_submissions_unlocks_gate_and_tracks_live_hash(self):
+        from state_fingerprint import source_digest
+        self._review()
+        live_hash = source_digest(self.project)
+        _write_json(self.project / "review" / "review-surface.json", {
+            "feedback": "review-submissions.json",
+        })
+        _write_json(self.project / "review" / "review-submissions.json", {
+            "contract_version": "video-craft-review-submissions/1.0.0",
+            "surface": "video-craft/visual",
+            "updated_at": "2026-12-06T12:00:00Z",
+            "approval": {
+                "kind": "browser-approval",
+                "approved": True,
+                "snapshotHash": SNAPSHOT,
+                "liveSourceHash": live_hash,
+                "note": "网页快捷确认可导出",
+            },
+            "records": [],
+        })
+        rep = render_gate.evaluate(self.project, None, False)
+        self.assertTrue(rep["ok"], rep)
+        self.assertEqual(self._run_cli(str(self.project)).returncode, 0)
+
+        # Any source edit invalidates liveSourceHash / sourceManifest and blocks again.
+        self.source.write_text("<html><body>modified after envelope approval</body></html>", encoding="utf-8")
+        blocked = render_gate.evaluate(self.project, None, False)
+        self.assertFalse(blocked["ok"])
+
+    def test_stale_browser_envelope_or_records_approval_never_unlocks_and_never_blocks_chat_approval(self):
+        from state_fingerprint import source_digest
+        self._review()
+        live_hash = source_digest(self.project)
+        _write_json(self.project / "review" / "review-surface.json", {
+            "feedback": "review-submissions.json",
+        })
+
+        # An approval-shaped record inside records[] (without top-level approval) must NEVER unlock.
+        _write_json(self.project / "review" / "review-submissions.json", {
+            "contract_version": "video-craft-review-submissions/1.0.0",
+            "surface": "video-craft/visual",
+            "updated_at": "2026-12-06T12:00:00Z",
+            "records": [
+                {"phase": "approval", "kind": "browser-approval", "snapshot": SNAPSHOT, "text": "ok"},
+            ],
+        })
+        self.assertFalse(render_gate.evaluate(self.project, None, False)["ok"])
+
+        # Top-level approval with mismatched snapshotHash or mismatched liveSourceHash must NOT unlock.
+        _write_json(self.project / "review" / "review-submissions.json", {
+            "contract_version": "video-craft-review-submissions/1.0.0",
+            "surface": "video-craft/visual",
+            "updated_at": "2026-12-06T12:00:00Z",
+            "approval": {
+                "kind": "browser-approval",
+                "approved": True,
+                "snapshotHash": "old-snapshot-hash",
+                "liveSourceHash": live_hash,
+                "note": "旧快照网页确认",
+            },
+            "records": [],
+        })
+        self.assertFalse(render_gate.evaluate(self.project, None, False)["ok"])
+
+        # Stale browser approval must NEVER block --approve-in-chat (dual channels are non-blocking).
+        chat_rep = render_gate.record_chat_approval(self.project, "作者在对话中明确指示直接导出")
+        self.assertTrue(chat_rep["ok"], chat_rep)
+        self.assertEqual(self._run_cli(str(self.project)).returncode, 0)
 
 
 if __name__ == "__main__":

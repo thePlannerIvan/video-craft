@@ -35,12 +35,10 @@
 **module**：helpers/_internal/transcribe_seedasr.py + helpers/_internal/transcribe.py（转写后端与听辨防误剪）　｜　**状态**：已复现
 - **enforcement**：judgment:references/captions-and-audio.md — 看什么：「1. 转写与听辨铁律」：`transcripts/<source>.json` 的 token 是不是词级（一句一个 token 就是走错了后端）；长块边缘约 3s / 5–7s 处的词界是否被拉松；删词或采信专名前是否经过第二后端交叉比对与音频听辨；对称位置怪词是不是 ASR 脏话打码。
 
-The Ark `doubao-seed-2.0-lite` path is a generic multimodal LLM, not a reliable
-ASR: it drifts 0.5–2 s, garbles fast Chinese, and hallucinates words in silence.
-Long chunked requests degrade additionally near chunk edges (roughly the first
-3 s and the last 5–7 s of each chunk), and no chunk-size tuning removes that.
-Use `transcribe_seedasr.py`. Local `mlx_transcribe.py` is the last resort — it
-keeps fillers verbatim but drifts ±0.3 s and drops punctuation.
+The legacy Ark `doubao-seed-2.0-lite` path was a generic multimodal LLM, not a reliable
+ASR (drifts 0.5–2 s, garbles fast Chinese, and hallucinates in silence), and `--backend ark`
+has been physically removed from `transcribe.py`. Always use `transcribe_seedasr.py`. Local
+`mlx_transcribe.py` is the last resort — it keeps fillers verbatim but drifts ±0.3 s and drops punctuation.
 
 **同根并入**（#2 / #3 / #42 对称打码防误剪）：
 
@@ -72,8 +70,8 @@ stand in for a different property. The gates do not imply one another:
 - `verify_av.py` — the rendered file's tracks and its tail;
 - `verify_delivery.py` — the DELIVERED artefacts, byte-identical to the working
   files;
-- `helpers/film.py verify <project>` — `storyboard.json` (or legacy `visual-plan.json` / `pages/`) schema is valid.
-  It says **nothing** about whether the motion scene compiles or passes visual quality: Remotion typecheck, frame sync, mid-segment stills, and layout safety belong to `helpers/check_visual.py` / `helpers/_internal/remotion_gates.py` (or `hyperframes check` on frozen legacy projects).
+- `helpers/film.py verify <project>` — `storyboard.json` schema is valid.
+  It says **nothing** about whether the motion scene compiles or passes visual quality: Remotion typecheck, frame sync, mid-segment stills, and layout safety belong to `helpers/check_visual.py` / `helpers/_internal/remotion_gates.py`.
 
 An exception is not evidence of a diagnosis: "it worked last time" proves
 nothing about an intermittent failure.
@@ -81,7 +79,7 @@ nothing about an intermittent failure.
 ## 11. Multi-round loops must be flattened into one step sequence
 
 **module**：references/visual-grammar.md（组成品写作顺序）　｜　**状态**：已复现
-- **enforcement**：judgment:references/visual-grammar.md — 看什么：「4. Remotion 4 场景写作硬规（含历史 HyperFrames 只读兼容边界）」与 `check_motion`：多轮动效要核第二轮与最后一轮，不只看首中尾三张图。
+- **enforcement**：judgment:references/visual-grammar.md — 看什么：「4. Remotion 4 场景写作硬规」与 `remotion_gates.py`：多轮动效要核第二轮与最后一轮，不只看首中尾三张图。
 
 A two-round page flip written as nested loops left round 1's last card on top —
 the animation looked stuck on one page (2026-09-21, found by the author). Compute
@@ -91,7 +89,7 @@ let a second round rely on the previous round having cleaned up.
 ## 12. Composition assets must be enumerated from the real files
 
 **module**：references/visual-grammar.md（资产清点）　｜　**状态**：已复现
-- **enforcement**：judgment:references/visual-grammar.md — 看什么：「4. Remotion 4 场景写作硬规（含历史 HyperFrames 只读兼容边界）」与出片前 `stills` / `snapshot`：资产清单是不是从真实目录枚举生成，并逐格看有没有内容。
+- **enforcement**：judgment:references/visual-grammar.md — 看什么：「4. Remotion 4 场景写作硬规」与出片前 `stills`：资产清单是不是从真实目录枚举生成，并逐格看有没有内容。
 
 Thumbnail paths were generated as `%02d_cover.png` when only the first page was
 named `cover`; 20 of 21 tiles rendered empty and the encode still succeeded. Build
@@ -101,7 +99,7 @@ a green render is not a picture with content in it.
 ## 18. A review copy needs sound, a visible save state, and per-round archiving
 
 **module**：references/review-and-delivery.md（审阅页的硬约定）　｜　**状态**：已复现
-- **enforcement**：judgment:references/review-and-delivery.md — 看什么：「1. 两种审阅面与横竖屏自适应构建模式」及「媒体解析与公共宿主接口」：审阅副本有声（含声景与底噪开关）、保存时间常驻且能手存、`feedback/*.round-N.json` 里躺着上一轮。
+- **enforcement**：judgment:references/review-and-delivery.md — 看什么：「1. 两种审阅面与横竖屏自适应构建模式」及「媒体解析、公共宿主接口与顶层 `approval` 独立分账」：审阅副本有声（含声景与底噪开关）、保存时间常驻且能手存、`feedback/*.round-N.json` 里躺着上一轮。
 
 Three separate complaints in one session, all about the review artefact rather
 than the film: the visual slices were `<video muted>` so the author could not judge
@@ -143,14 +141,14 @@ Three traps compound so that "the source was fine" still ships clipped:
 
 ## 52. 编码产物不要直接写进云同步目录
 
-- **module**：`visual/scripts/encode_transparent.py`、`helpers/_internal/preview_layers.py`、`helpers/montage.py` ｜ **状态**：已复现
-- **enforcement**：env:helpers/montage.py
+- **module**：`helpers/deliver.py`、`helpers/_internal/remotion_gates.py` ｜ **状态**：已复现
+- **enforcement**：env:helpers/deliver.py
 - **现象**：把视频/合成成片或长编码直接写入 OneDrive 等云同步目录，长任务跑到一半会报 `Error writing trailer: Operation timed out` / `Error closing file`，留下 0 字节文件而命令表面只像「慢」；云同步目录里刚新建的目录也可能在下一个进程静默不可见。
 - **修正原则**：**凡是耗时写盘、关键帧抽取、转码或成片渲染，一律先写到本地 `/tmp`（系统临时目录），校验非空有效后再原子移入目标云同步目录**；在云同步盘新建目录后立即二次验证可见性，不可见则显式报错，绝不静默产出 0 个切片。
 
 ## 71. 合成给「每一步」发一个媒体 clip，而各步不首尾相接 → 成片里成段黑帧
 
-- **module**：`remotion/src/`（及历史兼容 `composition/src/`）+ `helpers/_internal/verify_delivery.py` ｜ **状态**：已复现
+- **module**：`remotion/src/` + `helpers/_internal/verify_delivery.py` ｜ **状态**：已复现
 - **enforcement**：check:helpers/_internal/verify_delivery.py
 - **现象**：成片在每次「切换」的位置出现黑帧。实测一份 311s 的片子里 37 处步间空隙、合计 12.51s（占 4.0%），`blackdetect` 扫出 39 段；而字幕门、静音门、时长门**全部通过**——是作者肉眼看片发现的。
 - **原因**：生成器给每一步发一个时长正好等于该步时长的媒体 clip，而步与步之间并不相接（`timeline_derive.py` 的 step 边界取自首/末 cue，cue 之间存在 0.2–0.7s 的真空隙）。空隙里画面区没有内容，渲染出来就是黑。对**连续**素材（录屏、长镜头）尤其致命：源本来一直在，是排版把它切出了洞。

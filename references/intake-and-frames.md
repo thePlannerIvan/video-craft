@@ -12,41 +12,23 @@
 python3 "<craft>/helpers/_internal/resolve_vault.py" --style "<style_id>" [--frame "<frame_id>"]
 ```
 
-按 [SKILL.md](../SKILL.md) 的能力组合矩阵确认本项目的 **`capabilities`**（底座 `剪口播` + 可自由叠加 `footage` / `motion` / `screen-demo`）与 **`frame`**（由 `helpers/frame.py resolve` 解析），写入 `edit/project.md` 与 `production-plan.md`；历史项目 `production_mode` 与 `visual-plan.json` 仅作只读兼容。
+按 [SKILL.md](../SKILL.md) 的能力组合矩阵确认本项目的 **`capabilities`**（底座 `剪口播` + 可自由叠加 `footage` / `motion` / `screen-demo`）与 **`frame`**（由 `helpers/frame.py resolve` 解析），写入 `edit/project.md` 与 `production-plan.md`。
 
-### 按需登记静态参考页（`pages/` 或 `snapshot.json`，可选）
+### 按需导入静态参考页（SVG 目录，可选）
 
-仅当上游提供静态参考页或存在历史 `pages/` 时，在 `edit/project.md` 记录四件：类型（PPT Hell 视频路线快照 `snapshot.json` 或裸 SVG 目录）、**绝对路径**、版本证据（snapshot revision / 目录 SVG 的 sha256）、页数与 `page_key` 与章节对应关系。PNG 预览只作对照，不是源；空 `pages/` 占位目录（内部无页面文件）直接跳过，不触发拆解门禁。
-
-工作区找静态参考页按此顺序停在首条命中（无静态参考时开启 `motion` 直接走 [visual-grammar.md](visual-grammar.md) 的 Look-Dev Gate 与思维模型动效）：
-1. 项目内 `visual_screens/_internal/02_svg_source/`（兼容视图）
-2. 项目内 `composition/pages/`（已有内联副本与 `manifest.json`）
-3. 项目内 `scenes/`、`deliverable/scenes/`、`input/scenes/`
-4. 项目根 `.pages` 或 `.snapshot` 指针（指向 `snapshot.json` 或 `_internal/02_svg_source`）
-5. 作者提供的 PPT 目录 `<ppt>/_internal/02_svg_source/`
-
-承接工作台快照时以 `visual/scripts/snapshot_input.py` 为严格校验入口（校验 `snapshot.sha256`、SVG/嵌套 SVG 字节与页面 `order`）。原 `script_hash` 不证明编辑后 SVG 与录音语义一致，保留 `content_binding` / `content_delta` 与 `script_semantics_verified: false`；静态页仅作风格、比例与构图参考，不调用旧 `page` 导入器。
-
-### 核对 `script_hash`
-
-`visual-plan.json` 记录了绑定的 `script.md` sha256。PPT Hell 在**录制前**核对（改屏不用重录）；`video-craft` 在**录制后**承接时再核：
-
-```bash
-python3 "<craft>/helpers/_internal/check_script_hash.py" "<project>" --script "<script.md>" --plan "<visual-plan.json>"
-```
-
-- 相符 → 继续；
-- 不符 → **停下来问作者**：口播改动会让对应 Beat 画面作废，不能静默继续；
-- 缺 `script.md` 或缺 `script_hash` → 按脚本退出码 2 实报无法核对，不报成功。
+当上游提供静态关键帧 SVG 参考页时，使用 `python3 "<craft>/helpers/film.py" import-svg "<project>" --source "<svg或目录>"` 包装为带平滑运镜的 Remotion 场景（`remotion/src/scenes/StaticSvgReference.tsx`）；静态页仅作风格、比例与构图参考。工作区找静态参考页按此顺序停在首条命中（无静态参考时开启 `motion` 直接走 [visual-grammar.md](visual-grammar.md) 的 Look-Dev Gate 与思维模型动效）：
+1. 项目内 `scenes/`、`deliverable/scenes/`、`input/scenes/`
+2. 项目根 `.pages` 或 `.snapshot` 指针（指向 `snapshot.json` 或 `_internal/02_svg_source`）
+3. 作者提供的 PPT 目录 `<ppt>/_internal/02_svg_source/`
 
 ## 2. 上游交接、未录音预演与对齐边界
 
 **没有音频也要完成接入**：产出 `edit/project.md`、`production-plan.md`（逐 Beat 列声音来源、画面过程、必要动作、素材与缺口、预计时长及估计依据、转场关系）、代表切片 `previs/`（标 `planned`）及录制分工空间；暂缓依赖真音频的转写/EDL/逐字审阅，不造假转写。录音到位后保留视觉设计，回第 3 步按 [visual-timeline.md](visual-timeline.md) 重绑时间。
 
 已有剪定录音后：
-- EDL 路径运行 `visual/scripts/align-visual-plan.py --plan <visual-plan.json> --script <script.md> --edit-dir <edit> --output <project>/timeline/content-alignment.json`，人工核听 `needsReview`；
-- 外部音频 + SRT 用 `align-visual-plan.py --srt <SRT>`，输出候选绑定标 `srt-import`，严禁冒充 `measured`；
-- 每个视觉 Step 只引用一个 `sourceBlueprintId`/`screenId`；无口播演示窗口以独立 EDL 窗口与视觉槽承载，写在 `production-plan.md` 与 `creative-check.md`，不伪造字幕 cue；
+- EDL 路径使用 `helpers/timeline_derive.py <edit> --grouping <project>/timeline/grouping.json` 派生唯一时间脊柱；
+- 外部音频 + SRT 使用 `helpers/_internal/import_srt_timeline.py` 标 `srt-import`，严禁冒充 `measured`；
+- 每个视觉 Step 只引用一个 `sourceBlueprintId`/`screenId`；无口播演示窗口以独立 `speechless: true` 视觉槽承载，写在 `production-plan.md` 与 `storyboard.json`，不伪造字幕 cue；
 - 口播删改或漏句回内容讨论，时长冲突可通过留白、演示长度、取舍或局部重录解决，不为迁就估时强行加速原声。
 
 ## 3. 素材真实与表现能力导航
@@ -80,18 +62,14 @@ python3 "<craft>/helpers/_internal/check_script_hash.py" "<project>" --script "<
 ### 从参考页到唯一几何真源
 
 1. **读秩序不抄排版**：提取线宽、留白比例、字体族、字重与用色比例（如纯黑 1px 线 + `#0B0B0C`/`#121214`/`#F3F3F3` + 无序号/页码）。
-2. **token 进 `production-plan.md`**：不散落在脚本里。
-3. **`helpers/frame.py` 出三件套、预览与真源解析**：
+2. **token 进 `frame.json` 与 `production-plan.md`**：不散落在脚本里。
+3. **`helpers/frame.py resolve` 出唯一几何真源解析**（含精确最大不相交子矩形 `stageArea` 计算；落位比例适配复用 `helpers/_internal/_geometry.py::fit_in_band()`）：
 
 ```bash
-python3 "<craft>/helpers/frame.py" build   "<project>" --tokens "<tokens.json>" [--out-dir "<dir>"]
-python3 "<craft>/helpers/frame.py" preview "<project>" --tokens "<tokens.json>" --wide "<16:9帧>" --tall "<4:3帧>" [--out "<jpg>"]
-python3 "<craft>/helpers/frame.py" resolve "<project>" [--tokens "<tokens.json>"] [--json]
+python3 "<craft>/helpers/frame.py" resolve "<project>" [--tokens "<frame.json>"] [--json]
 ```
 
-- `build` 生成 `<project>/material/frame/` 下的 `base.png`（静态底）、`overlay.png`（素材之上的分隔线/渐隐/裁切角标，透明区约 97% alpha=0）与 `spec.md`（算出的像素坐标）。
-- `preview` 调用 **`helpers/_internal/_geometry.py::fit_in_band()`**（与 `montage.py` 渲染共用同一落位实现），按 **contain** 1:1 像素左右并排合成两张真实素材帧给作者挑方向；`preview` 不套调色档。
-- `resolve` 返回当前项目唯一画框几何（`canvas`、`personSlot`、`captionSafe`、`stageArea`），供 `composition`、录屏裁切、`check_visual.py`、`deliver.py` 与审阅页同源读取（兼容 16:9 横屏、9:16 竖屏及自定义预设）。
+- `resolve` 返回当前项目唯一画框几何（`canvas`、`personSlot`、`captionSafe`、`stageArea`），供 Remotion 场景、录屏裁切、`check_visual.py`、`deliver.py` 与审阅页同源读取（兼容 16:9 横屏、9:16 竖屏及自定义预设）。
 - 字体固定回退顺序：`Hiragino Sans GB` → `STHeiti Medium` → `Songti`（全无则报错退出）；注意 `✓ ✗ ☑ ✕` 在 `Hiragino Sans GB` 会变成 notdef 带叉方框，必须抽帧核对符号（[GOTCHAS.md](../GOTCHAS.md) #4）。
 
 ### 竖屏 `1080×1920` 实测参考示例

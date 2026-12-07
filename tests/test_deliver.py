@@ -34,15 +34,15 @@ class DeliverChatApprovalAndCliTests(unittest.TestCase):
     def _seed_review_project(self, root: Path, *, drift: bool = False, with_index: bool = True) -> Path:
         import hashlib
         project = root / "chat_proj"
-        (project / "edit").mkdir(parents=True, exist_ok=True)
-        (project / "composition/_render").mkdir(parents=True, exist_ok=True)
-        (project / "composition/assets").mkdir(parents=True, exist_ok=True)
+        (project / "edit" / "_engineering").mkdir(parents=True, exist_ok=True)
+        (project / "remotion/_render").mkdir(parents=True, exist_ok=True)
         if with_index:
-            src = project / "composition/index.html"
-            src.write_text("<html><body>v1</body></html>", encoding="utf-8")
+            src = project / "remotion/src/Root.tsx"
+            src.parent.mkdir(parents=True, exist_ok=True)
+            src.write_text("export const RemotionRoot = () => null;", encoding="utf-8")
             stat = src.stat()
             manifest = [{
-                "path": "composition/index.html",
+                "path": "remotion/src/Root.tsx",
                 "size": stat.st_size,
                 "mtime_ns": stat.st_mtime_ns,
                 "sha256": hashlib.sha256(src.read_bytes()).hexdigest(),
@@ -55,7 +55,7 @@ class DeliverChatApprovalAndCliTests(unittest.TestCase):
             encoding="utf-8",
         )
         if drift and with_index:
-            src.write_text("<html><body>drifted-after-review</body></html>", encoding="utf-8")
+            src.write_text("export const RemotionRoot = () => 'drifted';", encoding="utf-8")
         return project
 
     def test_cli_rejects_stray_approval_note_and_conflicting_skip_gate(self):
@@ -97,7 +97,7 @@ class DeliverChatApprovalAndCliTests(unittest.TestCase):
             gate1 = next(c for c in rep1["checks"] if c["name"] == "渲染闸门")
             self.assertFalse(gate1["ok"])
             self.assertIn("review_data.json", gate1["detail"])
-            self.assertFalse((no_rev / "review/review-submissions.json").exists())
+            self.assertFalse((no_rev / "review/approvals.json").exists())
 
             drifted = self._seed_review_project(root, drift=True)
             expected_hash = source_digest(drifted)
@@ -110,7 +110,8 @@ class DeliverChatApprovalAndCliTests(unittest.TestCase):
             rep2 = json.loads((drifted / "成品" / f"{drifted.name}_核验报告.json").read_text(encoding="utf-8"))
             gate2 = next(c for c in rep2["checks"] if c["name"] == "渲染闸门")
             self.assertTrue(gate2["ok"], gate2)
-            subs = json.loads((drifted / "review/review-submissions.json").read_text(encoding="utf-8"))
+            subs = json.loads((drifted / "review/approvals.json").read_text(encoding="utf-8"))
+            self.assertFalse((drifted / "review/review-submissions.json").exists())
             entry = subs["records"][-1]
             self.assertEqual(entry["kind"], "chat-approval")
             self.assertTrue(entry["driftedFromReview"])
@@ -127,18 +128,18 @@ class DeliverChatApprovalAndCliTests(unittest.TestCase):
                 "-i", "color=c=0x050607:s=1920x1080:r=30:d=1",
                 "-vf", "drawbox=x=700:y=200:w=1000:h=500:color=0xF2EBDD@1:t=fill",
                 "-c:v", "libx264", "-pix_fmt", "yuv420p",
-                str(project / "composition/_render/visuals.mp4"),
+                str(project / "remotion/_render/visuals.mp4"),
             ], check=True)
             subprocess.run([
                 "ffmpeg", "-y", "-v", "error", "-f", "lavfi",
                 "-i", "testsrc2=s=720x1280:r=30:d=1",
                 "-c:v", "libx264", "-pix_fmt", "yuv420p",
-                str(project / "composition/assets/person.mp4"),
+                str(project / "edit/cut.mp4"),
             ], check=True)
             subprocess.run([
                 "ffmpeg", "-y", "-v", "error", "-f", "lavfi",
                 "-i", "sine=frequency=440:duration=1", "-c:a", "aac", "-ar", "48000", "-ac", "2",
-                str(project / "composition/assets/audio.m4a"),
+                str(project / "edit/_engineering/review_audio.m4a"),
             ], check=True)
             (project / "recompose.json").write_text(json.dumps({
                 "canvas": {"w": 1920, "h": 1080, "fps": 30},
@@ -151,7 +152,7 @@ class DeliverChatApprovalAndCliTests(unittest.TestCase):
             (project / "edit/segment_durations.json").write_text(json.dumps({
                 "final": {"durations": [1.0], "total_s": 1.0, "edl_sha256": edl_digest(edl)},
             }), encoding="utf-8")
-            # Refresh review manifest after adding composition/assets and recompose/edl
+            # Refresh review manifest after adding media/recompose/edl
             from state_fingerprint import source_entries
             manifest = [
                 {"path": k, "size": v["bytes"], "sha256": v["sha256"]}
@@ -162,7 +163,7 @@ class DeliverChatApprovalAndCliTests(unittest.TestCase):
                 json.dumps({"snapshot": "snap-v21-01", "sourceManifest": manifest}),
                 encoding="utf-8",
             )
-            deliver._record_visual_source(project, project / "composition/_render/visuals.mp4", "manual-confirmation")
+            deliver._record_visual_source(project, project / "remotion/_render/visuals.mp4", "manual-confirmation")
             # Without --approve-in-chat, gate blocks
             blocked = subprocess.run(
                 [sys.executable, str(DELIVER_SCRIPT), str(project), "--json"],
@@ -178,17 +179,126 @@ class DeliverChatApprovalAndCliTests(unittest.TestCase):
                 capture_output=True, text=True, check=False,
             )
             self.assertEqual(ok_proc.returncode, 0, ok_proc.stdout + ok_proc.stderr)
-            subs = json.loads((project / "review/review-submissions.json").read_text(encoding="utf-8"))
+            subs = json.loads((project / "review/approvals.json").read_text(encoding="utf-8"))
             self.assertEqual(len(subs["records"]), 1)
             self.assertEqual(subs["records"][0]["kind"], "chat-approval")
             self.assertEqual(subs["records"][0]["snapshot"], "snap-v21-01")
             self.assertEqual(subs["records"][0]["note"], note)
 
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "需要 ffmpeg/ffprobe")
+    def test_cli_browser_approval_envelope_and_three_piece_default_with_soundscape_opt_in(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            project = self._seed_review_project(root, drift=False, with_index=False)
+            (project / "edit/_engineering").mkdir(parents=True, exist_ok=True)
+            subprocess.run([
+                "ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+                "-i", "color=c=0x050607:s=1920x1080:r=30:d=1",
+                "-vf", "drawbox=x=700:y=200:w=1000:h=500:color=0xF2EBDD@1:t=fill",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                str(project / "remotion/_render/visuals.mp4"),
+            ], check=True)
+            subprocess.run([
+                "ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+                "-i", "testsrc2=s=720x1280:r=30:d=1",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                str(project / "edit/cut.mp4"),
+            ], check=True)
+            subprocess.run([
+                "ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+                "-i", "sine=frequency=440:duration=1", "-c:a", "aac", "-ar", "48000", "-ac", "2",
+                str(project / "edit/_engineering/review_audio.m4a"),
+            ], check=True)
+            subprocess.run([
+                "ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+                "-i", "sine=frequency=660:duration=1", "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2",
+                str(project / "edit/_engineering/soundscape.wav"),
+            ], check=True)
+            (project / "recompose.json").write_text(json.dumps({
+                "canvas": {"w": 1920, "h": 1080, "fps": 30},
+                "personSlot": {"x": 0, "y": 0, "w": 500, "h": 1080},
+                "captionSafe": {"x": 0, "y": 880, "w": 1920, "h": 200},
+            }), encoding="utf-8")
+            from _edl import edl_digest
+            edl = project / "edit/edl.json"
+            edl.write_text(json.dumps({"ranges": [{"start": 0, "end": 1}]}), encoding="utf-8")
+            (project / "edit/segment_durations.json").write_text(json.dumps({
+                "final": {"durations": [1.0], "total_s": 1.0, "edl_sha256": edl_digest(edl)},
+            }), encoding="utf-8")
+            (project / "edit/subtitles.srt").write_text("1\n00:00:00,000 --> 00:00:00,900\n测试字幕\n\n", encoding="utf-8")
+
+            from state_fingerprint import source_digest, source_entries
+            manifest = [
+                {"path": k, "size": v["bytes"], "sha256": v["sha256"]}
+                for k, v in source_entries(project).items()
+                if not k.startswith("review/")
+            ]
+            (project / "review/review_data.json").write_text(
+                json.dumps({"snapshot": "snap-v32-01", "sourceManifest": manifest}),
+                encoding="utf-8",
+            )
+            (project / "review/review-surface.json").write_text(
+                json.dumps({"feedback": "review-submissions.json"}),
+                encoding="utf-8",
+            )
+            deliver._record_visual_source(project, project / "remotion/_render/visuals.mp4", "manual-confirmation")
+
+            # Feedback-only records must NOT unlock delivery.
+            subs_path = project / "review/review-submissions.json"
+            subs_path.write_text(json.dumps({
+                "contract_version": "video-craft-review-submissions/1.0.0",
+                "surface": "video-craft/visual",
+                "updated_at": "2026-12-06T12:00:00Z",
+                "records": [{"chapterId": "intro", "stepId": "intro-001", "text": "仅意见"}],
+            }, ensure_ascii=False), encoding="utf-8")
+            blocked = subprocess.run(
+                [sys.executable, str(DELIVER_SCRIPT), str(project), "--json"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(blocked.returncode, 0)
+
+            # Adding top-level browser approval envelope unlocks delivery with pure 3-piece default.
+            live_hash = source_digest(project)
+            subs_path.write_text(json.dumps({
+                "contract_version": "video-craft-review-submissions/1.0.0",
+                "surface": "video-craft/visual",
+                "updated_at": "2026-12-06T12:01:00Z",
+                "approval": {
+                    "kind": "browser-approval",
+                    "approved": True,
+                    "snapshotHash": "snap-v32-01",
+                    "liveSourceHash": live_hash,
+                    "note": "网页快捷确认可导出",
+                },
+                "records": [],
+            }, ensure_ascii=False), encoding="utf-8")
+
+            ok_proc = subprocess.run(
+                [sys.executable, str(DELIVER_SCRIPT), str(project), "--json"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(ok_proc.returncode, 0, ok_proc.stdout + ok_proc.stderr)
+            out_dir = project / "成品"
+            self.assertTrue((out_dir / f"{project.name}_人物成片.mp4").is_file())
+            self.assertTrue((out_dir / f"{project.name}_画面成片.mp4").is_file())
+            self.assertTrue((out_dir / f"{project.name}_字幕.srt").is_file())
+            self.assertFalse((out_dir / f"{project.name}_画面音效轨.wav").exists())
+            rep = json.loads((out_dir / f"{project.name}_核验报告.json").read_text(encoding="utf-8"))
+            self.assertEqual(set(rep["deliverables"].keys()), {"person", "visuals", "subtitles"})
+
+            # Opting in via --export-soundscape-wav emits standalone 画面音效轨.wav.
+            wav_proc = subprocess.run(
+                [sys.executable, str(DELIVER_SCRIPT), str(project), "--export-soundscape-wav", "--json"],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(wav_proc.returncode, 0, wav_proc.stdout + wav_proc.stderr)
+            self.assertTrue((out_dir / f"{project.name}_画面音效轨.wav").is_file())
+
     def test_cli_approve_in_chat_rejects_missing_blank_or_placeholder_note(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td).resolve()
             project = self._seed_review_project(root, drift=False)
-            submissions_file = project / "review" / "review-submissions.json"
+            submissions_file = project / "review" / "approvals.json"
 
             # Direct deliver() without approval_note must fail with exit 1 and write nothing.
             with patch.object(deliver, "_preflight", return_value=(True, 1)), \
@@ -253,24 +363,37 @@ class DeliveryVerdict(unittest.TestCase):
             self.assertNotEqual(code, 0); encoder.assert_not_called()
 
     def test_failed_preflight_environment_selector_or_film_never_encodes(self):
-        for failure in ('environment', 'film', 'hyperframes', 'selector'):
+        import probe_env
+        import remotion_runtime
+        for failure in ('ffmpeg', 'film', 'quality', 'remotion_gate'):
             with self.subTest(failure=failure), tempfile.TemporaryDirectory() as td:
-                project = Path(td); (project/'edit').mkdir(); (project/'composition').mkdir(); (project/'pages').mkdir()
-                (project/'composition/index.html').write_text('<script src="anim.js"></script>')
-                (project/'composition/anim.js').write_text('gsap.to(".missing", {x:1})')
-                calls=[]
+                project = Path(td); (project/'edit').mkdir()
+                (project/'storyboard.json').write_text(json.dumps({
+                    "version": "storyboard/3",
+                    "canvas": {"width": 1920, "height": 1080, "fps": 30},
+                    "shots": [{"id": "T1", "kind": "talk-only", "engine": "ffmpeg-cut", "startSec": 0.0, "endSec": 1.0}],
+                }), encoding="utf-8")
+                if failure == 'remotion_gate':
+                    (project/'remotion/src').mkdir(parents=True)
+                    (project/'remotion/src/Root.tsx').write_text("export const RemotionRoot = () => null;", encoding="utf-8")
+                calls = []
                 def run(cmd):
                     calls.append(cmd)
-                    failed = ((failure == 'film' and 'film.py' in ' '.join(cmd))
-                              or (failure == 'hyperframes' and cmd[:2] == ['hyperframes','check'])
-                              or (failure == 'selector' and 'check_motion_targets.py' in ' '.join(cmd)))
+                    joined = ' '.join(cmd)
+                    failed = ((failure == 'film' and 'film.py' in joined)
+                              or (failure == 'quality' and 'check_visual_quality.py' in joined)
+                              or (failure == 'remotion_gate' and 'remotion_gates.py' in joined))
                     return subprocess.CompletedProcess(cmd, 1 if failed else 0, 'invalid source' if failed else '{}', '')
+                fake_env = {"ffmpeg": {"present": failure != 'ffmpeg'}}
+                fake_rt = {"ok": True, "runtimeHome": "/tmp/rt", "checks": []}
                 with patch.object(deliver, '_run', side_effect=run), \
-                     patch.object(deliver, '_render_env', return_value=(failure!='environment',1,'fixture')), \
+                     patch.object(probe_env, 'build', return_value=fake_env), \
+                     patch.object(remotion_runtime, 'inspect_runtime', return_value=fake_rt), \
+                     patch.object(remotion_runtime, 'resolve_browser_executable', return_value=("/usr/bin/chrome", "env")), \
                      redirect_stdout(io.StringIO()):
-                    code=deliver.deliver(project,None,None,None,None,None,False,True,True,no_person=True,render=True)
-                self.assertNotEqual(code,0)
-                self.assertFalse(any(c[0]=='ffmpeg' or c[:2]==['hyperframes','render'] for c in calls),calls)
+                    code = deliver.deliver(project, None, None, None, None, None, False, True, True, no_person=True, render=True)
+                self.assertNotEqual(code, 0)
+                self.assertFalse(any(c[0] == 'ffmpeg' for c in calls), calls)
 
     def test_explicit_unproven_visuals_are_blocked_before_encoding(self):
         with tempfile.TemporaryDirectory() as td:
@@ -284,8 +407,8 @@ class DeliveryVerdict(unittest.TestCase):
 
     def test_visual_proof_detects_same_metadata_change_and_source_deletion(self):
         with tempfile.TemporaryDirectory() as td:
-            project = Path(td); (project / 'composition').mkdir()
-            css = project / 'composition/style.css'; css.write_bytes(b'old')
+            project = Path(td); (project / 'remotion/src').mkdir(parents=True)
+            css = project / 'remotion/src/style.css'; css.write_bytes(b'old')
             visual = project / 'external.mp4'; visual.write_bytes(b'visual')
             self.assertTrue(deliver._render_is_stale(project, visual))
             deliver._record_visual_source(project, visual, 'manual-confirmation')
@@ -350,18 +473,20 @@ class DeliveryVerdict(unittest.TestCase):
 
     def test_explicit_visuals_do_not_bypass_failed_film_preflight(self):
         with tempfile.TemporaryDirectory() as td:
-            project = Path(td); (project / "edit").mkdir(); (project / "composition").mkdir()
-            (project / "composition/index.html").write_text('<div data-duration="1"></div>')
-            (project / "pages").mkdir(parents=True)
+            project = Path(td); (project / "edit").mkdir()
+            (project / "storyboard.json").write_text(json.dumps({
+                "version": "storyboard/3",
+                "canvas": {"width": 1920, "height": 1080, "fps": 30},
+                "shots": [{"id": "T1", "kind": "talk-only", "engine": "ffmpeg-cut", "startSec": 0.0, "endSec": 1.0}],
+            }), encoding="utf-8")
             visual, audio = project / "visual.mp4", project / "audio.m4a"
             visual.touch(); audio.touch()
             encoded = []
             def run(cmd):
-                if cmd[0] in ("ffmpeg", "hyperframes") and "render" in cmd or cmd[0] == "ffmpeg":
+                if cmd[0] == "ffmpeg":
                     encoded.append(cmd)
                 return subprocess.CompletedProcess(cmd, 1, "missing film mapping", "")
             with patch.object(deliver, "_run", side_effect=run), \
-                 patch.object(deliver, "_render_env", return_value=(True, 1, "ok")), \
                  patch.object(deliver, "_streams", return_value=({"width": 1920,"height":1080,"r_frame_rate":"30/1"}, {"codec_name":"aac"})), redirect_stdout(io.StringIO()):
                 code = deliver.deliver(project, visual, None, audio, None, None,
                                        False, True, True, no_person=True)
@@ -376,22 +501,21 @@ def _have(tool: str) -> bool:
 @unittest.skipUnless(_have("ffmpeg") and _have("ffprobe"), "需要 ffmpeg/ffprobe")
 class DeliverIntegration(unittest.TestCase):
     def _fixture(self, tmp: Path, band_content: bool) -> Path:
-        assets = tmp / "composition/assets"
-        (tmp / "composition/_render").mkdir(parents=True, exist_ok=True)
-        assets.mkdir(parents=True, exist_ok=True)
+        (tmp / "edit/_engineering").mkdir(parents=True, exist_ok=True)
+        (tmp / "remotion/_render").mkdir(parents=True, exist_ok=True)
         box = "drawbox=x=700:y=200:w=1000:h=500:color=0xF2EBDD@1:t=fill"
         if band_content:  # 故意画进 y>880 的字幕区
             box += ",drawbox=x=700:y=920:w=1000:h=100:color=0xE2F827@1:t=fill"
         subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
                         "-i", "color=c=0x050607:s=1920x1080:r=30:d=1", "-vf", box,
                         "-c:v", "libx264", "-pix_fmt", "yuv420p",
-                        str(tmp / "composition/_render/visuals.mp4")], check=True)
+                        str(tmp / "remotion/_render/visuals.mp4")], check=True)
         subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
                         "-i", "testsrc2=s=720x1280:r=30:d=1", "-c:v", "libx264",
-                        "-pix_fmt", "yuv420p", str(assets / "person.mp4")], check=True)
+                        "-pix_fmt", "yuv420p", str(tmp / "edit/cut.mp4")], check=True)
         subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
                         "-i", "sine=frequency=440:duration=1", "-c:a", "aac",
-                        str(assets / "audio.m4a")], check=True)
+                        str(tmp / "edit/_engineering/review_audio.m4a")], check=True)
         (tmp / "recompose.json").write_text(json.dumps({
             "canvas": {"w": 1920, "h": 1080, "fps": 30},
             "personSlot": {"x": 0, "y": 0, "w": 500, "h": 1080},
@@ -407,7 +531,7 @@ class DeliverIntegration(unittest.TestCase):
         edl = edit / "edl.json"
         edl.write_text(json.dumps({"ranges": [{"start": 0, "end": 1}]}))
         (edit / "segment_durations.json").write_text(json.dumps({"final": {"durations": [1.0], "total_s": 1.0, "edl_sha256": edl_digest(edl)}}))
-        visual = tmp / 'composition/_render/visuals.mp4'
+        visual = tmp / 'remotion/_render/visuals.mp4'
         if visual.is_file(): deliver._record_visual_source(tmp, visual, 'manual-confirmation')
 
     def _run(self, tmp: Path, *, composite: bool = False) -> dict:
@@ -430,20 +554,21 @@ class DeliverIntegration(unittest.TestCase):
             self.assertNotIn("字幕安全区无内容", names)
 
     def test_render_cache_older_than_composition_is_stale(self):
-        """改过 composition 之后，旧的 _render/visuals.mp4 必须被判为新旧不符并重渲，
+        """改过源码之后，旧的 _render/visuals.mp4 必须被判为新旧不符并重渲，
         否则审阅看的是新的、交付的是旧的。"""
         import os
         import time
         with tempfile.TemporaryDirectory() as td:
             tmp = self._fixture(Path(td) / "demo", band_content=False)
             tmp.mkdir(parents=True, exist_ok=True)
-            comp = tmp / "composition"
-            (comp / "index.html").write_text("<!doctype html><div></div>", encoding="utf-8")
-            visual = comp / "_render/visuals.mp4"
+            rem = tmp / "remotion"
+            (rem / "src").mkdir(parents=True, exist_ok=True)
+            (rem / "src" / "Root.tsx").write_text("export const RemotionRoot = () => null;", encoding="utf-8")
+            visual = rem / "_render/visuals.mp4"
             now = time.time()
             os.utime(visual, (now - 500, now - 500))
             self.assertTrue(deliver._render_is_stale(tmp, visual))
-            for path in comp.rglob("*"):
+            for path in rem.rglob("*"):
                 if path.is_file() and "_render" not in path.parts and path.suffix != ".mp4":
                     os.utime(path, (now - 900, now - 900))
             self.assertTrue(deliver._render_is_stale(tmp, visual))  # mtime cannot prove provenance
@@ -456,8 +581,8 @@ class DeliverIntegration(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             tmp = self._fixture(Path(td) / "demo", band_content=False)
             tmp.mkdir(parents=True, exist_ok=True)
-            (tmp / "composition/assets/person.mp4").unlink()
-            deliver._record_visual_source(tmp, tmp / 'composition/_render/visuals.mp4', 'manual-confirmation')
+            (tmp / "edit/cut.mp4").unlink()
+            deliver._record_visual_source(tmp, tmp / 'remotion/_render/visuals.mp4', 'manual-confirmation')
             code = deliver.deliver(tmp, None, None, None, None, tmp / "成品",
                                    False, True, True, no_person=True)
             report = tmp / "成品" / f"{tmp.name}_核验报告.json"
@@ -475,21 +600,20 @@ class DeliverIntegration(unittest.TestCase):
         """
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td) / "demo"
-            assets = tmp / "composition/assets"
-            (tmp / "composition/_render").mkdir(parents=True, exist_ok=True)
-            assets.mkdir(parents=True, exist_ok=True)
+            (tmp / "edit/_engineering").mkdir(parents=True, exist_ok=True)
+            (tmp / "remotion/_render").mkdir(parents=True, exist_ok=True)
             # 画面层 1s，人物与旁白各 2s
             subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
                             "-i", "color=c=0x050607:s=1920x1080:r=30:d=1",
                             "-vf", "drawbox=x=700:y=200:w=1000:h=500:color=0xF2EBDD@1:t=fill",
                             "-c:v", "libx264", "-pix_fmt", "yuv420p",
-                            str(tmp / "composition/_render/visuals.mp4")], check=True)
+                            str(tmp / "remotion/_render/visuals.mp4")], check=True)
             subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
                             "-i", "testsrc2=s=720x1280:r=30:d=2", "-c:v", "libx264",
-                            "-pix_fmt", "yuv420p", str(assets / "person.mp4")], check=True)
+                            "-pix_fmt", "yuv420p", str(tmp / "edit/cut.mp4")], check=True)
             subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
                             "-i", "sine=frequency=440:duration=2", "-c:a", "aac",
-                            str(assets / "audio.m4a")], check=True)
+                            str(tmp / "edit/_engineering/review_audio.m4a")], check=True)
             (tmp / "recompose.json").write_text(json.dumps({
                 "canvas": {"w": 1920, "h": 1080, "fps": 30},
                 "personSlot": {"x": 0, "y": 0, "w": 500, "h": 1080},
@@ -517,7 +641,7 @@ class DeliverIntegration(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             tmp = self._fixture(Path(td) / "demo", band_content=False)
             tmp.mkdir(parents=True, exist_ok=True)
-            (tmp / "composition/assets/person.mp4").unlink()
+            (tmp / "edit/cut.mp4").unlink()
             code = deliver.deliver(tmp, None, None, None, None, tmp / "成品",
                                    False, True, True)
             self.assertEqual(code, 1)
@@ -526,26 +650,36 @@ class DeliverIntegration(unittest.TestCase):
         """浅色 #EAEAEF 底图分轨交付一次绿灯并写出 delivery.json；字幕区侵入由 Q3_SAFEZONE 在构建期拦截。"""
         with tempfile.TemporaryDirectory() as td:
             proj = (Path(td) / "light_bento").resolve()
-            (proj / "composition" / "_render").mkdir(parents=True)
-            (proj / "composition" / "src").mkdir(parents=True)
+            (proj / "remotion" / "_render").mkdir(parents=True)
+            (proj / "remotion" / "src").mkdir(parents=True)
             (proj / "edit" / "_engineering").mkdir(parents=True)
-            (proj / "composition" / "index.html").write_text(
-                '<!doctype html><html><body>'
-                '<div id="root" data-composition-id="main" data-start="0" data-width="1920" data-height="1080" data-duration="1.5" data-fps="30">'
-                '<svg viewBox="0 0 1920 1080">'
-                '<rect x="0" y="0" width="1920" height="1080" fill="#EAEAEF"/>'
-                '<g id="ch01"><rect x="700" y="160" width="900" height="420" fill="#FFFFFF"/></g>'
-                '</svg></div>'
-                '<script>window.__timelines = window.__timelines || {}; window.__timelines["main"] = { seek: function(){} };</script>'
-                '</body></html>',
+            main_tsx = proj / "remotion" / "src" / "Main.tsx"
+            main_tsx.write_text(
+                'import React from "react";\n'
+                'import { AbsoluteFill, useCurrentFrame } from "remotion";\n'
+                'export const Main: React.FC = () => {\n'
+                '  const frame = useCurrentFrame();\n'
+                '  return (\n'
+                '    <AbsoluteFill data-role="background" style={{ backgroundColor: "#EAEAEF" }}>\n'
+                '      <div id="ch01" style={{ position: "absolute", left: 700, top: 160, width: 900, height: 420, fontSize: 44, opacity: frame >= 0 ? 1 : 0 }}>卡片</div>\n'
+                '    </AbsoluteFill>\n'
+                '  );\n'
+                '};\n',
                 encoding="utf-8",
             )
+            (proj / "storyboard.json").write_text(json.dumps({
+                "version": "storyboard/3",
+                "canvas": {"width": 1920, "height": 1080, "fps": 30},
+                "shots": [
+                    {"id": "S01", "kind": "talk-only", "engine": "ffmpeg-cut", "startSec": 0.0, "endSec": 1.5},
+                ],
+            }), encoding="utf-8")
             subprocess.run([
                 "ffmpeg", "-y", "-v", "error", "-f", "lavfi",
                 "-i", "color=c=0xEAEAEF:s=1920x1080:r=30:d=1.5",
                 "-vf", "drawbox=x=700:y=160:w=900:h=420:color=0x11131A@1:t=fill",
                 "-c:v", "libx264", "-pix_fmt", "yuv420p",
-                str(proj / "composition" / "_render" / "visuals.mp4"),
+                str(proj / "remotion" / "_render" / "visuals.mp4"),
             ], check=True)
             subprocess.run([
                 "ffmpeg", "-y", "-v", "error", "-f", "lavfi",
@@ -571,7 +705,7 @@ class DeliverIntegration(unittest.TestCase):
             (proj / "edit" / "segment_durations.json").write_text(json.dumps({
                 "final": {"durations": [1.5], "total_s": 1.5, "edl_sha256": edl_digest(edl)},
             }), encoding="utf-8")
-            deliver._record_visual_source(proj, proj / "composition" / "_render" / "visuals.mp4", "manual-confirmation")
+            deliver._record_visual_source(proj, proj / "remotion" / "_render" / "visuals.mp4", "manual-confirmation")
 
             env = dict(os.environ, DSH_TEST="1")
             proc = subprocess.run(
@@ -590,12 +724,11 @@ class DeliverIntegration(unittest.TestCase):
             self.assertEqual(compare(json.loads(delivery_fp.read_text(encoding="utf-8")), capture(proj)), [])
 
             # Intrusion into captionSafe on the same light #EAEAEF canvas is blocked by Q3_SAFEZONE
-            html = proj / "composition" / "index.html"
-            html.write_text(
-                html.read_text(encoding="utf-8").replace('y="160" width="900" height="420"', 'y="910" width="900" height="120"'),
+            main_tsx.write_text(
+                main_tsx.read_text(encoding="utf-8").replace("top: 160, width: 900, height: 420", "top: 910, width: 900, height: 120"),
                 encoding="utf-8",
             )
-            deliver._record_visual_source(proj, proj / "composition" / "_render" / "visuals.mp4", "manual-confirmation")
+            deliver._record_visual_source(proj, proj / "remotion" / "_render" / "visuals.mp4", "manual-confirmation")
             bad = subprocess.run(
                 [sys.executable, str(DELIVER_SCRIPT), str(proj), "--skip-gate", "--json"],
                 env=env, capture_output=True, text=True, check=False,
@@ -610,7 +743,7 @@ class DeliverIntegration(unittest.TestCase):
         """审阅停在工程态：没有画面层时 deliver 必须拒绝，不能自动渲染。"""
         with tempfile.TemporaryDirectory() as td:
             tmp = self._fixture(Path(td) / "demo", band_content=False)
-            (tmp / "composition/_render/visuals.mp4").unlink()
+            (tmp / "remotion/_render/visuals.mp4").unlink()
             code = deliver.deliver(tmp, None, None, None, None, tmp / "成品",
                                    False, True, False, True)
             report = tmp / "成品" / f"{tmp.name}_核验报告.json"
@@ -632,7 +765,7 @@ class DeliverIntegration(unittest.TestCase):
                     srt = project / "edit" / "字幕 '含冒号:.srt"
                     srt.write_text("1\n00:00:00,200 --> 00:00:00,750\nCAPTION\n")
                     (project / "edit/subtitles.srt").write_bytes(srt.read_bytes())
-                    deliver._record_visual_source(project, project / 'composition/_render/visuals.mp4', 'manual-confirmation')
+                    deliver._record_visual_source(project, project / 'remotion/_render/visuals.mp4', 'manual-confirmation')
                     values = []
                     for burn in (False, True):
                         out = project / ("burn" if burn else "sidecar")
@@ -651,10 +784,9 @@ class DeliverIntegration(unittest.TestCase):
     def test_mixed_motion_and_demo_footage_splices_hd_demo_and_keeps_person_separate(self):
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td) / "demo_splice"
-            assets = tmp / "composition/assets"
             rec_dir = tmp / "recordings"
-            (tmp / "composition/_render").mkdir(parents=True, exist_ok=True)
-            assets.mkdir(parents=True, exist_ok=True)
+            (tmp / "remotion/_render").mkdir(parents=True, exist_ok=True)
+            (tmp / "edit/_engineering").mkdir(parents=True, exist_ok=True)
             rec_dir.mkdir(parents=True, exist_ok=True)
 
             # 3s motion base: dark 0x050607 canvas with cream motion band in upper-right only (y=100..420)
@@ -663,9 +795,9 @@ class DeliverIntegration(unittest.TestCase):
                 "-i", "color=c=0x050607:s=1920x1080:r=30:d=3",
                 "-vf", "drawbox=x=700:y=100:w=900:h=320:color=0xF2EBDD@1:t=fill",
                 "-c:v", "libx264", "-pix_fmt", "yuv420p",
-                str(tmp / "composition/_render/visuals.mp4"),
+                str(tmp / "remotion/_render/visuals.mp4"),
             ], check=True)
-            # 2s HD demo recording stored outside composition/assets/ (bright sky blue)
+            # 2s HD demo recording stored outside assets (bright sky blue)
             subprocess.run([
                 "ffmpeg", "-y", "-v", "error", "-f", "lavfi",
                 "-i", "color=c=0x7DD3FC:s=1920x1080:r=30:d=2",
@@ -675,29 +807,31 @@ class DeliverIntegration(unittest.TestCase):
             subprocess.run([
                 "ffmpeg", "-y", "-v", "error", "-f", "lavfi",
                 "-i", "testsrc2=s=720x1280:r=30:d=3", "-c:v", "libx264",
-                "-pix_fmt", "yuv420p", str(assets / "person.mp4"),
+                "-pix_fmt", "yuv420p", str(tmp / "edit/cut.mp4"),
             ], check=True)
             subprocess.run([
                 "ffmpeg", "-y", "-v", "error", "-f", "lavfi",
                 "-i", "sine=frequency=440:duration=3", "-c:a", "aac",
-                str(assets / "audio.m4a"),
+                str(tmp / "edit/_engineering/review_audio.m4a"),
             ], check=True)
             (tmp / "recompose.json").write_text(json.dumps({
                 "canvas": {"w": 1920, "h": 1080, "fps": 30},
                 "personSlot": {"x": 0, "y": 0, "w": 500, "h": 1080},
                 "captionSafe": {"x": 0, "y": 880, "w": 1920, "h": 200},
             }), encoding="utf-8")
-            (tmp / "visual-plan.json").write_text(json.dumps({
-                "version": 2,
-                "segments": [
-                    {"id": "seg-01", "beatId": "b1", "tier": "talk-only", "startMs": 0, "endMs": 900},
-                    {"id": "seg-02", "beatId": "b2", "tier": "logic-diagram", "startMs": 900, "endMs": 1500,
-                     "hero": "逻辑圈", "anchors": ["洞察"]},
-                    {"id": "seg-03", "beatId": "b3", "tier": "demo-footage", "startMs": 1500, "endMs": 2700,
+            (tmp / "storyboard.json").write_text(json.dumps({
+                "version": "storyboard/3",
+                "canvas": {"width": 1920, "height": 1080, "fps": 30},
+                "capabilities": ["motion", "screen-demo"],
+                "shots": [
+                    {"id": "S01", "kind": "talk-only", "engine": "ffmpeg-cut", "startSec": 0.0, "endSec": 0.9},
+                    {"id": "S02", "kind": "motion", "engine": "remotion", "startSec": 0.9, "endSec": 1.5},
+                    {"id": "S03", "kind": "screen-demo", "engine": "ffmpeg-cut", "startSec": 1.5, "endSec": 2.7,
                      "demo": {"source": "recordings/hd_demo.mp4", "inSec": 0.2, "outSec": 1.4, "speed": 1.0}},
-                    {"id": "seg-04", "beatId": "b4", "tier": "talk-only", "startMs": 2700, "endMs": 3000},
+                    {"id": "S04", "kind": "talk-only", "engine": "ffmpeg-cut", "startSec": 2.7, "endSec": 3.0},
                 ],
             }), encoding="utf-8")
+            subprocess.run([sys.executable, str(DELIVER_SCRIPT.parent / "film.py"), "lookdev", str(tmp), "--approve"], check=True)
             from _edl import edl_digest
             edit = tmp / "edit"
             edit.mkdir(exist_ok=True)
@@ -706,15 +840,15 @@ class DeliverIntegration(unittest.TestCase):
             (edit / "segment_durations.json").write_text(json.dumps({
                 "final": {"durations": [3.0], "total_s": 3.0, "edl_sha256": edl_digest(edl)},
             }))
-            deliver._record_visual_source(tmp, tmp / "composition/_render/visuals.mp4", "manual-confirmation")
+            deliver._record_visual_source(tmp, tmp / "remotion/_render/visuals.mp4", "manual-confirmation")
 
             with redirect_stdout(io.StringIO()):
                 code = deliver.deliver(tmp, None, None, None, None, tmp / "成品", False, True, True)
             report = json.loads((tmp / "成品" / f"{tmp.name}_核验报告.json").read_text(encoding="utf-8"))
             self.assertEqual(code, 0, report)
             self.assertTrue(report["ok"], report)
-            self.assertEqual(report["demo_splice"]["count"], 1)
-            self.assertTrue(report["demo_splice"]["screen_text_protection"])
+            self.assertEqual(report["segment_splice"]["count"], 4)
+            self.assertTrue(report["segment_splice"]["screen_text_protection"])
 
             visual_track = tmp / "成品" / f"{tmp.name}_画面成片.mp4"
             person_track = tmp / "成品" / f"{tmp.name}_人物成片.mp4"
@@ -761,22 +895,21 @@ class SplitDeliveryContractTests(unittest.TestCase):
     def test_default_split_delivery_outputs_three_piece_tracks_with_gap_fixed_srt(self):
         with tempfile.TemporaryDirectory() as td:
             project = (Path(td) / "split_demo").resolve()
-            (project / "composition/_render").mkdir(parents=True)
-            (project / "composition/assets").mkdir(parents=True)
-            (project / "edit").mkdir(parents=True)
+            (project / "remotion/_render").mkdir(parents=True)
+            (project / "edit/_engineering").mkdir(parents=True)
 
             # Dark talk-only opening for first 0.6s, bright stage thereafter (empty captionSafe y>=880)
             self._make_video(
-                project / "composition/_render/visuals.mp4",
+                project / "remotion/_render/visuals.mp4",
                 size="1920x1080",
                 dur=1.5,
                 color="0x030405",
                 vf="drawbox=x=700:y=200:w=1000:h=500:color=0xF2EBDD@1:t=fill:enable='gte(t,0.6)'",
             )
-            # High-res edit/cut.mp4 (2.5s, 720x1280) vs decoy low-res composition/assets/person.mp4 (360x640)
+            # High-res edit/cut.mp4 (2.5s, 720x1280) vs decoy low-res edit/_engineering/person_master.mp4 (360x640)
             self._make_video(project / "edit/cut.mp4", size="720x1280", dur=2.5)
-            self._make_video(project / "composition/assets/person.mp4", size="360x640", dur=2.5)
-            self._make_audio(project / "composition/assets/audio.m4a", dur=2.5)
+            self._make_video(project / "edit/_engineering/person_master.mp4", size="360x640", dur=2.5)
+            self._make_audio(project / "edit/_engineering/review_audio.m4a", dur=2.5)
 
             (project / "recompose.json").write_text(json.dumps({
                 "canvas": {"w": 1920, "h": 1080, "fps": 30},
@@ -798,7 +931,7 @@ class SplitDeliveryContractTests(unittest.TestCase):
             (project / "edit/segment_durations.json").write_text(json.dumps({
                 "final": {"durations": [1.5], "total_s": 1.5, "edl_sha256": edl_digest(edl)},
             }), encoding="utf-8")
-            deliver._record_visual_source(project, project / "composition/_render/visuals.mp4", "manual-confirmation")
+            deliver._record_visual_source(project, project / "remotion/_render/visuals.mp4", "manual-confirmation")
 
             env = dict(os.environ, DSH_TEST="1")
             proc = subprocess.run(
@@ -851,24 +984,22 @@ class SplitDeliveryContractTests(unittest.TestCase):
     def test_person_source_priority_picks_highest_bitrate_candidate_in_order(self):
         candidates = [
             ("edit/cut.mp4", (640, 360)),
-            ("composition/assets/person.mp4", (480, 270)),
             ("edit/_engineering/person_master.mp4", (320, 180)),
             ("edit/_engineering/cut.mp4", (160, 90)),
         ]
         for idx in range(len(candidates)):
             with self.subTest(expected=candidates[idx][0]), tempfile.TemporaryDirectory() as td:
                 project = (Path(td) / f"prio_{idx}").resolve()
-                (project / "composition/_render").mkdir(parents=True)
-                (project / "composition/assets").mkdir(parents=True)
+                (project / "remotion/_render").mkdir(parents=True)
                 (project / "edit/_engineering").mkdir(parents=True)
 
                 self._make_video(
-                    project / "composition/_render/visuals.mp4",
+                    project / "remotion/_render/visuals.mp4",
                     size="1920x1080", dur=1.0,
                     color="0x050607",
                     vf="drawbox=x=700:y=200:w=1000:h=500:color=0xF2EBDD@1:t=fill",
                 )
-                self._make_audio(project / "composition/assets/audio.m4a", dur=1.0)
+                self._make_audio(project / "edit/_engineering/review_audio.m4a", dur=1.0)
                 for rel, (w, h) in candidates[idx:]:
                     self._make_video(project / rel, size=f"{w}x{h}", dur=1.0)
 
@@ -883,7 +1014,7 @@ class SplitDeliveryContractTests(unittest.TestCase):
                 (project / "edit/segment_durations.json").write_text(json.dumps({
                     "final": {"durations": [1.0], "total_s": 1.0, "edl_sha256": edl_digest(edl)},
                 }), encoding="utf-8")
-                deliver._record_visual_source(project, project / "composition/_render/visuals.mp4", "manual-confirmation")
+                deliver._record_visual_source(project, project / "remotion/_render/visuals.mp4", "manual-confirmation")
 
                 with redirect_stdout(io.StringIO()):
                     code = deliver.deliver(project, None, None, None, None, project / "成品", False, True, True)
@@ -893,16 +1024,15 @@ class SplitDeliveryContractTests(unittest.TestCase):
                 self.assertEqual((pv.get("width"), pv.get("height")), candidates[idx][1])
 
     def _seed_composite_ready_project(self, project: Path, *, tight_srt: bool = True) -> Path:
-        (project / "composition/_render").mkdir(parents=True)
-        (project / "composition/assets").mkdir(parents=True)
-        (project / "edit").mkdir(parents=True)
+        (project / "remotion/_render").mkdir(parents=True)
+        (project / "edit/_engineering").mkdir(parents=True)
         self._make_video(
-            project / "composition/_render/visuals.mp4",
+            project / "remotion/_render/visuals.mp4",
             size="1920x1080", dur=1.5, color="0x050607",
             vf="drawbox=x=700:y=200:w=1000:h=500:color=0xF2EBDD@1:t=fill",
         )
         self._make_video(project / "edit/cut.mp4", size="720x1280", dur=1.5)
-        self._make_audio(project / "composition/assets/audio.m4a", dur=1.5)
+        self._make_audio(project / "edit/_engineering/review_audio.m4a", dur=1.5)
         (project / "recompose.json").write_text(json.dumps({
             "canvas": {"w": 1920, "h": 1080, "fps": 30},
             "personSlot": {"x": 0, "y": 0, "w": 500, "h": 1080},
@@ -921,7 +1051,7 @@ class SplitDeliveryContractTests(unittest.TestCase):
         (project / "edit/segment_durations.json").write_text(json.dumps({
             "final": {"durations": [1.5], "total_s": 1.5, "edl_sha256": edl_digest(edl)},
         }), encoding="utf-8")
-        deliver._record_visual_source(project, project / "composition/_render/visuals.mp4", "manual-confirmation")
+        deliver._record_visual_source(project, project / "remotion/_render/visuals.mp4", "manual-confirmation")
         return project
 
     def test_explicit_composite_cli_and_mode_flag_produce_single_video_and_gap_fixed_srt(self):
@@ -1066,7 +1196,7 @@ class SplitDeliveryContractTests(unittest.TestCase):
                 json.dumps({"snapshot": "snap-fp-01", "sourceManifest": manifest}),
                 encoding="utf-8",
             )
-            deliver._record_visual_source(project, project / "composition/_render/visuals.mp4", "manual-confirmation")
+            deliver._record_visual_source(project, project / "remotion/_render/visuals.mp4", "manual-confirmation")
 
             proc = subprocess.run(
                 [
@@ -1113,8 +1243,8 @@ class SplitDeliveryContractTests(unittest.TestCase):
             self.assertNotIn("声道数 None", vd.stdout + vd.stderr)
 
             # Corrupt visual track to pure black -> split delivery must fail 画面中帧/尾帧非全黑
-            self._make_video(project / "composition/_render/visuals.mp4", size="1920x1080", dur=1.5, color="0x020202")
-            deliver._record_visual_source(project, project / "composition/_render/visuals.mp4", "manual-confirmation")
+            self._make_video(project / "remotion/_render/visuals.mp4", size="1920x1080", dur=1.5, color="0x020202")
+            deliver._record_visual_source(project, project / "remotion/_render/visuals.mp4", "manual-confirmation")
             bad_proc = subprocess.run(
                 [sys.executable, str(DELIVER_SCRIPT), str(project), "--skip-gate", "--json"],
                 env=env, capture_output=True, text=True, check=False,
@@ -1128,18 +1258,16 @@ class SplitDeliveryContractTests(unittest.TestCase):
         candidates = [
             "edit/_engineering/voice_polish.wav",
             "edit/voice_polish.wav",
-            "composition/assets/audio.m4a",
             "edit/_engineering/review_audio.m4a",
         ]
         for idx in range(len(candidates)):
             with self.subTest(expected=candidates[idx]), tempfile.TemporaryDirectory() as td:
                 project = (Path(td) / f"aud_prio_{idx}").resolve()
-                (project / "composition/_render").mkdir(parents=True)
-                (project / "composition/assets").mkdir(parents=True)
+                (project / "remotion/_render").mkdir(parents=True)
                 (project / "edit/_engineering").mkdir(parents=True)
 
                 self._make_video(
-                    project / "composition/_render/visuals.mp4",
+                    project / "remotion/_render/visuals.mp4",
                     size="1920x1080", dur=1.0,
                     color="0x050607",
                     vf="drawbox=x=700:y=200:w=1000:h=500:color=0xF2EBDD@1:t=fill",
@@ -1167,7 +1295,7 @@ class SplitDeliveryContractTests(unittest.TestCase):
                 (project / "edit/segment_durations.json").write_text(json.dumps({
                     "final": {"durations": [1.0], "total_s": 1.0, "edl_sha256": edl_digest(edl)},
                 }), encoding="utf-8")
-                deliver._record_visual_source(project, project / "composition/_render/visuals.mp4", "manual-confirmation")
+                deliver._record_visual_source(project, project / "remotion/_render/visuals.mp4", "manual-confirmation")
 
                 env = dict(os.environ, DSH_TEST="1")
                 proc = subprocess.run(
@@ -1193,7 +1321,7 @@ class SplitDeliveryContractTests(unittest.TestCase):
         (project / "edit" / "transcripts").mkdir(parents=True)
         (project / "edit" / "_engineering").mkdir(parents=True)
         (project / "timeline").mkdir(parents=True)
-        (project / "composition" / "_render").mkdir(parents=True)
+        (project / "remotion" / "_render").mkdir(parents=True)
 
         src_media = project / "raw_A.mp4"
         src_media.write_bytes(b"source-placeholder")
@@ -1279,7 +1407,7 @@ class SplitDeliveryContractTests(unittest.TestCase):
             "captionSafe": {"x": 0, "y": 880, "w": 1920, "h": 200},
         }), encoding="utf-8")
         if with_visuals:
-            vis = project / "composition" / "_render" / "visuals.mp4"
+            vis = project / "remotion" / "_render" / "visuals.mp4"
             self._make_video(
                 vis, size="1920x1080", dur=total_m, color="0xEAEAEF",
                 vf="drawbox=x=700:y=160:w=900:h=420:color=0x11131A@1:t=fill",

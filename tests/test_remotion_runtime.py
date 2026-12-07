@@ -96,7 +96,8 @@ class RemotionRuntimeTests(unittest.TestCase):
         self.assertNotRegex(src, re.compile(r"/Users/[A-Za-z0-9._-]+"))
         for doc_name in ("install.md", "README.md"):
             doc = (SKILL_ROOT / doc_name).read_text(encoding="utf-8")
-            self.assertNotIn("dev-cache/CodexProject", doc)
+            self.assertNotIn("dev-cache/", doc)
+            self.assertNotRegex(doc, re.compile(r"Codex" + r"Project"))
             self.assertNotRegex(doc, re.compile(r"/Users/[A-Za-z0-9._-]+"))
 
     def test_resolve_browser_executable_env_precedence_and_portable_fallback(self):

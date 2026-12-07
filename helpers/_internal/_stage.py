@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -94,3 +95,36 @@ def report_error(stage_name: str, action: str, exc: Exception, as_json: bool,
     else:
         print(f"✗ {stage_name} / {action}：{exc}", file=sys.stderr)
     return code
+
+
+_TOKENS_PLACEHOLDER = "/*__WORKBENCH_TOKENS__*/"
+_TOKENS_BEGIN = "/*===WORKBENCH_TOKENS_BEGIN===*/"
+_TOKENS_END = "/*===WORKBENCH_TOKENS_END===*/"
+
+
+def inline_workbench_tokens(template_html: str, tokens_css: str) -> str:
+    """Inline canonical workbench-tokens.css verbatim and validate <style> braces/parens."""
+    stripped_tokens = tokens_css.rstrip()
+    payload = f"{_TOKENS_BEGIN}\n{stripped_tokens}\n{_TOKENS_END}"
+    if _TOKENS_BEGIN in template_html and _TOKENS_END in template_html:
+        start = template_html.index(_TOKENS_BEGIN)
+        stop = template_html.index(_TOKENS_END) + len(_TOKENS_END)
+        out = template_html[:start] + payload + template_html[stop:]
+    elif _TOKENS_PLACEHOLDER in template_html:
+        out = template_html.replace(_TOKENS_PLACEHOLDER, payload, 1)
+    else:
+        raise ValueError("模板缺少 WORKBENCH_TOKENS 注入占位符")
+    styles = re.findall(r"<style[^>]*>(.*?)</style>", out, flags=re.S | re.I)
+    if not styles:
+        raise ValueError("页面里没有 <style> 块")
+    for css in styles:
+        if css.count("(") != css.count(")") or css.count("{") != css.count("}"):
+            raise ValueError(
+                f"内联 workbench-tokens.css 后 <style> 括号不配对：( {css.count('(')} / ) {css.count(')')}，"
+                f"{{ {css.count('{')} / }} {css.count('}')}"
+            )
+    if "--wb-canvas" not in out:
+        raise ValueError("内联后缺少 --wb-canvas 令牌")
+    if stripped_tokens and stripped_tokens[:40] not in out:
+        raise ValueError("工作台令牌表内联不完整")
+    return out

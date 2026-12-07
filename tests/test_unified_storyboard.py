@@ -73,7 +73,7 @@ def _mixed_storyboard(project: Path) -> dict:
             {
                 "id": "X01",
                 "kind": "card-deck",
-                "engine": "hyperframes",
+                "engine": "remotion",
                 "style": "fan",
                 "chapter": "02 · 矩阵",
                 "title": "封面展卷",
@@ -89,7 +89,7 @@ def _mixed_storyboard(project: Path) -> dict:
             {
                 "id": "M01",
                 "kind": "model",
-                "engine": "hyperframes",
+                "engine": "remotion",
                 "modelId": "M01",
                 "chapter": "02 · 矩阵",
                 "title": "因果收束模型",
@@ -153,7 +153,7 @@ class UnifiedStoryboardVerifyTests(unittest.TestCase):
                     {
                         "id": "X1",
                         "kind": "xhs",
-                        "engine": "hyperframes",
+                        "engine": "remotion",
                         "startSec": 6.0,
                         "endSec": 10.0,
                         "items": [{"file": "material/c1.jpg", "aspect": "3x4"}],
@@ -161,7 +161,7 @@ class UnifiedStoryboardVerifyTests(unittest.TestCase):
                     {
                         "id": "MO1",
                         "kind": "motion",
-                        "engine": "hyperframes",
+                        "engine": "remotion",
                         "startSec": 10.0,
                         "endSec": 18.0,
                         "soundCues": ["swell", "sub-drop"],
@@ -274,7 +274,7 @@ class UnifiedStoryboardVerifyTests(unittest.TestCase):
                     {
                         "id": "X01",
                         "kind": "card-deck",
-                        "engine": "hyperframes",
+                        "engine": "remotion",
                         "startSec": 0.0,
                         "endSec": 4.0,
                         "covers": ["material/shared.jpg"],
@@ -283,7 +283,7 @@ class UnifiedStoryboardVerifyTests(unittest.TestCase):
                     {
                         "id": "X02",
                         "kind": "xhs",
-                        "engine": "hyperframes",
+                        "engine": "remotion",
                         "startSec": 4.0,
                         "endSec": 8.0,
                         "items": [
@@ -370,25 +370,6 @@ class UnifiedStoryboardVerifyTests(unittest.TestCase):
             good = _run_film("verify", str(proj), "--json")
             self.assertEqual(good.returncode, 0, good.stdout + good.stderr)
 
-    def test_verify_preserves_legacy_visual_plan_compatibility(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            proj = Path(td)
-            (proj / "visual-plan.json").write_text(
-                json.dumps(
-                    {
-                        "version": 2,
-                        "segments": [
-                            {"id": "seg-01", "beatId": "b1", "tier": "talk-only", "startMs": 0, "endMs": 2000}
-                        ],
-                    }
-                ),
-                encoding="utf-8",
-            )
-            res = _run_film("verify", str(proj), "--json")
-            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-            self.assertEqual(json.loads(res.stdout)["mode"], "v2-visual-plan")
-
-
 class StoryboardSummaryTests(unittest.TestCase):
     def test_summary_derives_deterministic_markdown_with_ids_spans_engines_and_mix(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -412,7 +393,7 @@ class StoryboardSummaryTests(unittest.TestCase):
 
             # Verify shot IDs, time spans, engines, and capability mix ratios
             # Total = 50.0s: talk-only 5s (10.0%), footage 10s (20.0%), motion+card-deck 25s (50.0%), screen-demo 10s (20.0%)
-            for token in ("T01", "V01", "X01", "M01", "D01", "ffmpeg-cut", "hyperframes", "0.00–5.00s", "25.00–40.00s", "50.0%", "20.0%", "10.0%"):
+            for token in ("T01", "V01", "X01", "M01", "D01", "ffmpeg-cut", "remotion", "0.00–5.00s", "25.00–40.00s", "50.0%", "20.0%", "10.0%"):
                 self.assertIn(token, txt1)
 
 
@@ -563,21 +544,13 @@ class StoryboardInitAndProxyTests(unittest.TestCase):
             v_res = _run_film("verify", str(proj), "--json")
             self.assertEqual(v_res.returncode, 0, v_res.stdout + v_res.stderr)
 
-            # Legacy visual-plan mode via explicit flag
-            leg_proj = Path(td) / "legacy"
-            leg_proj.mkdir()
-            leg_res = _run_film("init", str(leg_proj), "--legacy-visual-plan", "--json")
-            self.assertEqual(leg_res.returncode, 0, leg_res.stdout + leg_res.stderr)
-            self.assertTrue((leg_proj / "visual-plan.json").is_file())
-            self.assertFalse((leg_proj / "storyboard.json").exists())
-
     @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "需要 ffmpeg/ffprobe")
     def test_proxy_generates_proxies_for_storyboard_screen_demo_and_demo_footage(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             proj = Path(td)
             (proj / "recordings").mkdir(parents=True)
-            comp_assets = proj / "composition" / "assets"
-            comp_assets.mkdir(parents=True)
+            rem_assets = proj / "remotion" / "public" / "assets"
+            rem_assets.mkdir(parents=True)
             hd_src = proj / "recordings" / "app.mp4"
             subprocess.run([
                 "ffmpeg", "-y", "-v", "error",
@@ -613,7 +586,7 @@ class StoryboardInitAndProxyTests(unittest.TestCase):
             self.assertEqual(sb["shots"][1]["demo"]["proxy"], "review/demo_proxies/D02.mp4")
             self.assertTrue((proj / "review/demo_proxies/D01.mp4").is_file())
             self.assertTrue((proj / "review/demo_proxies/D02.mp4").is_file())
-            self.assertEqual(list(comp_assets.iterdir()), [])
+            self.assertEqual(list(rem_assets.iterdir()), [])
 
 
 if __name__ == "__main__":

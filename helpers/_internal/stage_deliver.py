@@ -33,8 +33,8 @@ def _state(project: Path, edit: Path) -> dict:
         "review_submissions": (project / "review" / "review-submissions.json").is_file(),
         "feedback": sorted(p.name for p in (project / "feedback").glob("*.jsonl"))
         if (project / "feedback").is_dir() else [],
-        "composition": (project / "composition").is_dir(),
-        "visuals": (project / "composition" / "_render" / "visuals.mp4").is_file(),
+        "composition": (project / "remotion").is_dir(),
+        "visuals": (project / "remotion" / "_render" / "visuals.mp4").is_file(),
         "deliverables": sorted(p.name for p in out.glob("*")) if out.is_dir() else [],
         "fingerprint": (out / "delivery.json").is_file(),
         "subtitles": (edit / "subtitles.srt").is_file(),

@@ -50,9 +50,7 @@ PODCAST_WARM_FILTER = (
     "equalizer=f=245:t=q:w=1.8:g=-3.5,"
     "equalizer=f=3200:t=q:w=1.5:g=2.5,"
     "highshelf=f=9500:g=1.8,"
-    "asplit=2[a][b];"
-    "[b]highpass=f=5200,lowpass=f=8200[sc];"
-    "[a][sc]sidechaincompress=threshold=0.025:ratio=6:attack=2:release=120[dc];"
+    f"{DEESS};"
     "[dc]acompressor=threshold=-20dB:ratio=2.4:attack=12:release=140:makeup=1.5dB[out]"
 )
 
@@ -66,18 +64,22 @@ def run(cmd: list[str]) -> subprocess.CompletedProcess:
     return proc
 
 
-def measure_program_stats(path: Path) -> tuple[float, float]:
-    """Return (integrated_lufs, true_peak_dbtp) using loudnorm JSON summary."""
+def _loudnorm_json(path: Path, target_lufs: float = -14.0, tp: float = -1.5, lra: float = 9.0) -> dict[str, Any] | None:
     proc = run([
         "ffmpeg", "-hide_banner", "-i", str(path),
         "-ar", "48000", "-ac", "2",
-        "-af", "loudnorm=I=-14.0:TP=-1.5:LRA=9:print_format=json",
+        "-af", f"loudnorm=I={target_lufs}:TP={tp}:LRA={lra}:print_format=json",
         "-f", "null", "-",
     ])
     m = re.search(r'\{[^{}]*"input_i"[^{}]*\}', proc.stderr, re.S)
-    if not m:
+    return json.loads(m.group(0)) if m else None
+
+
+def measure_program_stats(path: Path) -> tuple[float, float]:
+    """Return (integrated_lufs, true_peak_dbtp) using loudnorm JSON summary."""
+    blob = _loudnorm_json(path)
+    if blob is None:
         raise RuntimeError(f"could not measure loudness JSON of {path}")
-    blob = json.loads(m.group(0))
     return float(blob["input_i"]), float(blob["input_tp"])
 
 
@@ -108,16 +110,9 @@ def measure_peak(path: Path) -> float:
 
 
 def _loudnorm_pass1(path: Path, target_lufs: float, tp: float = -1.5, lra: float = 9.0) -> dict[str, float] | None:
-    proc = run([
-        "ffmpeg", "-hide_banner", "-i", str(path),
-        "-ar", "48000", "-ac", "2",
-        "-af", f"loudnorm=I={target_lufs}:TP={tp}:LRA={lra}:print_format=json",
-        "-f", "null", "-",
-    ])
-    m = re.search(r'\{[^{}]*"input_i"[^{}]*\}', proc.stderr, re.S)
-    if not m:
+    blob = _loudnorm_json(path, target_lufs=target_lufs, tp=tp, lra=lra)
+    if blob is None:
         return None
-    blob = json.loads(m.group(0))
     keys = ("input_i", "input_tp", "input_lra", "input_thresh", "target_offset")
     parsed: dict[str, float] = {}
     for k in keys:
@@ -183,6 +178,29 @@ def normalize_static(inp: Path, out: Path, target_lufs: float, comment_tag: str 
     return round(gain, 2), round(final_peak, 1)
 
 
+def _extract_pcm_wav(inp: Path, out: Path, channels: int = 2) -> None:
+    cmd = ["ffmpeg", "-y", "-loglevel", "error", "-i", str(inp), "-vn", "-ac", str(channels)]
+    if channels == 2:
+        cmd += ["-ar", "48000", "-c:a", "pcm_s16le"]
+    cmd += ["-bitexact", str(out)]
+    run(cmd)
+
+
+def _tag_wav_copy(src: Path, out: Path, preset: str) -> None:
+    run([
+        "ffmpeg", "-y", "-loglevel", "error", "-i", str(src),
+        "-c:a", "copy", "-metadata", f"comment=video-craft:{preset}", "-bitexact", str(out),
+    ])
+
+
+def _shape_podcast_warm(inp: Path, out: Path) -> None:
+    run([
+        "ffmpeg", "-y", "-loglevel", "error", "-i", str(inp), "-vn",
+        "-filter_complex", PODCAST_WARM_FILTER, "-map", "[out]",
+        "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", "-bitexact", str(out),
+    ])
+
+
 def apply_voice_preset(
     inp: Path,
     out: Path,
@@ -199,70 +217,34 @@ def apply_voice_preset(
     use_debreath = (preset == "podcast-warm") if debreath is None else bool(debreath)
     debreath_stats: dict[str, Any] | None = None
 
-    if preset == "raw":
-        if use_debreath:
-            with tempfile.TemporaryDirectory() as td:
-                raw_wav = Path(td) / "raw.wav"
-                run([
-                    "ffmpeg", "-y", "-loglevel", "error", "-i", str(inp),
-                    "-vn", "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", "-bitexact", str(raw_wav),
-                ])
-                debreath_stats = _debreath.debreath_wav(raw_wav, out, words_path=words_path)
-        else:
-            run([
-                "ffmpeg", "-y", "-loglevel", "error", "-i", str(inp),
-                "-vn", "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", "-bitexact", str(out),
-            ])
-        out_lufs, out_tp = measure_program_stats(out)
-        res: dict[str, Any] = {
-            "preset": "raw",
-            "raw": True,
-            "debreath": use_debreath,
-            "input_lufs": round(in_lufs, 2),
-            "output_lufs": round(out_lufs, 2),
-            "true_peak_dbtp": round(out_tp, 2),
-            "output": str(out),
-        }
-        if debreath_stats is not None:
-            res["debreath_valleys"] = debreath_stats["valleys_cleaned"]
-            res["debreath_speech_delta_db"] = debreath_stats["max_speech_delta_db"]
-        return res
-
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
-        if preset == "podcast-warm":
+        if preset == "raw":
+            if use_debreath:
+                raw_wav = tmp / "raw.wav"
+                _extract_pcm_wav(inp, raw_wav)
+                debreath_stats = _debreath.debreath_wav(raw_wav, out, words_path=words_path)
+            else:
+                _extract_pcm_wav(inp, out)
+        elif preset == "podcast-warm":
             if use_debreath:
                 raw_48k = tmp / "raw_48k.wav"
-                run([
-                    "ffmpeg", "-y", "-loglevel", "error", "-i", str(inp), "-vn",
-                    "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", "-bitexact", str(raw_48k),
-                ])
+                _extract_pcm_wav(inp, raw_48k)
                 shaped = tmp / "shaped.wav"
-                run([
-                    "ffmpeg", "-y", "-loglevel", "error", "-i", str(raw_48k),
-                    "-filter_complex", PODCAST_WARM_FILTER, "-map", "[out]",
-                    "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", "-bitexact", str(shaped),
-                ])
+                _shape_podcast_warm(raw_48k, shaped)
                 normed = tmp / "normed.wav"
                 _two_pass_loudnorm(shaped, normed, target_lufs=target_lufs, tp=-1.5, lra=9.0)
                 debreathed = tmp / "debreathed.wav"
                 debreath_stats = _debreath.debreath_wav(normed, debreathed, mask_wav=raw_48k, words_path=words_path)
-                run([
-                    "ffmpeg", "-y", "-loglevel", "error", "-i", str(debreathed),
-                    "-c:a", "copy", "-metadata", "comment=video-craft:podcast-warm", "-bitexact", str(out),
-                ])
+                _tag_wav_copy(debreathed, out, preset)
             else:
                 shaped = tmp / "shaped.wav"
-                run([
-                    "ffmpeg", "-y", "-loglevel", "error", "-i", str(inp), "-vn",
-                    "-filter_complex", PODCAST_WARM_FILTER, "-map", "[out]",
-                    "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", "-bitexact", str(shaped),
-                ])
+                _shape_podcast_warm(inp, shaped)
                 _two_pass_loudnorm(shaped, out, target_lufs=target_lufs, tp=-1.5, lra=9.0,
                                    comment_tag="video-craft:podcast-warm")
         elif preset == "gentle":
             wav = tmp / "in.wav"
-            run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(inp), "-vn", "-ac", "1", "-bitexact", str(wav)])
+            _extract_pcm_wav(inp, wav, channels=1)
             proc = tmp / "proc.wav"
             apply_chain(wav, proc, deess)
             if use_debreath:
@@ -270,19 +252,16 @@ def apply_voice_preset(
                 normalize_static(proc, normed, target_lufs)
                 debreathed = tmp / "debreathed.wav"
                 debreath_stats = _debreath.debreath_wav(normed, debreathed, mask_wav=wav, words_path=words_path)
-                run([
-                    "ffmpeg", "-y", "-loglevel", "error", "-i", str(debreathed),
-                    "-c:a", "copy", "-metadata", "comment=video-craft:gentle", "-bitexact", str(out),
-                ])
+                _tag_wav_copy(debreathed, out, preset)
             else:
                 normalize_static(proc, out, target_lufs, comment_tag="video-craft:gentle")
         else:
             raise ValueError(f"unknown preset: {preset}")
 
     out_lufs, out_tp = measure_program_stats(out)
-    res = {
+    res: dict[str, Any] = {
         "preset": preset,
-        "raw": False,
+        "raw": preset == "raw",
         "debreath": use_debreath,
         "input_lufs": round(in_lufs, 2),
         "output_lufs": round(out_lufs, 2),
@@ -382,7 +361,13 @@ def main() -> int:
     preset = "raw" if args.raw else args.preset
 
     if args.ab:
-        start, dur = (float(v) for v in args.ab.split(","))
+        try:
+            parts = [float(v.strip()) for v in args.ab.split(",")]
+            if len(parts) != 2 or parts[1] <= 0:
+                raise ValueError
+            start, dur = parts
+        except ValueError:
+            sys.exit(f"--ab 格式无效（应为 'START,DUR'，如 '5,12'）：{args.ab}")
         ab_out = (args.ab_out or inp.parent).resolve()
         ab_info = make_ab(
             inp, ab_out, start, dur, args.target_lufs, args.deess,

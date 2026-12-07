@@ -39,8 +39,8 @@ ROUTE_MINIMUM = {
 # 新增路线（motion / footage / frame / capabilities / audio）的用例必须在 must_do 里落到真实入口上，否则 route 只是标签。
 ROUTE_ANCHORS = {
     "motion": ("remotion", "film.py", "check_visual.py", "storyboard.json"),
-    "footage": ("montage.py", "scan_materials", "素材清单", "镜头表"),
-    "frame": ("frame.py", "画框", "token"),
+    "footage": ("film.py", "scan_materials", "素材清单", "storyboard.json"),
+    "frame": ("frame.py", "画框", "frame.json"),
     "capabilities": ("storyboard.json", "film.py", "deliver.py", "frame.py"),
     "audio": ("audio_mix.py", "sound_design.py", "--debreath", "podcast-warm"),
     "shared": (),
@@ -51,12 +51,12 @@ RETIRED_MODE_TOKENS = ("pure-talking", "footage-montage", "keyframe-svg", "生�
 # 话题覆盖：这些是升级要防的"死文档"缺口，每条至少命中一条用例。
 TOPICS = (
     ("素材清单", ("scan_materials", "material-inventory", "素材清单")),
-    ("镜头表/plan", ("montage.py", "montage-plan", "镜头表")),
-    ("画框/预览落位", ("frame.py", "frame-spec", "画框", "preview", "contain")),
+    ("分镜校验与防重", ("storyboard.json", "film.py verify", "5s 防重")),
+    ("画框几何真源", ("frame.py", "frame.json", "画框", "contain")),
     ("能力组合与分镜", ("storyboard.json", "Look-Dev", "film.py")),
     ("人声润色除吸气声", ("podcast-warm", "--debreath", "audio_mix.py")),
-    ("画面声景与响度门禁", ("sound_design.py", "-14.2..-13.4 LUFS", "画面音效轨.wav")),
-    ("返修闭环", ("review_inbox", "收件", "返修", "重建审阅", "重建快照")),
+    ("画面声景与纯三件套交付", ("sound_design.py", "-14.2..-13.4 LUFS", "--export-soundscape-wav")),
+    ("返修闭环与授权分账", ("review_inbox", "approvals.json", "应用剪辑", "重建快照")),
     ("终态分级", ("_engineering", "成品/", "审阅素材", "交付件")),
     ("Remotion与运行壳", ("remotion_runtime.py", "Remotion", "import-svg")),
     ("活舞台与自适应审阅", ("{kw: 1}", "横竖屏", "自适应")),
@@ -181,7 +181,7 @@ def check_case(index, case, seen_ids):
 def guess_route(case):
     blob = text_of(case)
     hits = {
-        "footage": ("montage.py", "素材清单", "镜头表", "montage-route"),
+        "footage": ("scan_materials", "素材清单", "storyboard.json", "film.py"),
         "frame": ("frame.py", "画框", "frame-spec"),
         "motion": ("remotion", "film.py", "check_visual.py", "storyboard.json"),
     }

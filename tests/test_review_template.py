@@ -1,22 +1,5 @@
 #!/usr/bin/env python3
-"""The review-page template's static guardrail, wired into the default test run.
-
-Two jobs, and the second matters more than the first:
-
-1. `test_template_is_clean` — the regression pin. Six defects shipped at once in
-   this template and the author found every one by hand while two browser tests sat
-   dead. Green here means those seven shapes are gone; it does **not** mean the page
-   works (see `architecture.md`).
-
-2. `test_checks_are_not_vacuous` — GOTCHA #30 is "a criterion that can never fail".
-   A regex check nobody ever sees fail is indistinguishable from a broken one, so
-   every check must be provably triggered by the defect it guards. Adding a check
-   without a proof, or deleting a proof, fails here.
-
-The checks themselves live in `helpers/check_review_template.py` so they can also
-run standalone (`python3 helpers/check_review_template.py`) and over another copy
-(`--template PATH`).
-"""
+"""The review-page template's static guardrail, wired into the default test run."""
 import importlib.util
 import subprocess
 import sys
@@ -56,38 +39,40 @@ class ReviewTemplateGuardrailTest(unittest.TestCase):
                          f"没有自证的检查：{codes - proofs}；"
                          f"没有对应检查的自证：{proofs - codes}")
 
-    def test_s10_catches_removed_controls_and_engineering_jargon(self):
-        """S10 必须能抓住已下线控件和用户可见工程术语，但不误伤注释。"""
-        codes = {code for code, _t, _fn in check_review_template.CHECKS}
-        self.assertIn("S10", codes)
-        self.assertNotIn("verbatim-iframe-wrap", check_review_template.STAGE_WRAPS)
-
+    def test_s9_and_s10_catch_d1_leak_radii_and_jargon(self):
+        """S9/S10 必须拦住 D1 混账、违规圆角/字号、已下线控件和工程术语，但不误伤注释。"""
         clean = check_review_template.DEFAULT_TEMPLATE.read_text(encoding="utf-8")
-        s10 = dict((c, fn) for c, _t, fn in check_review_template.CHECKS)["S10"]
+        checks = dict((c, fn) for c, _t, fn in check_review_template.CHECKS)
 
-        # 注释里提到不误报
         with_comment = clean.replace(
             "</body>",
-            "<!-- #view-verbatim-btn live_stage.py composition -->\n</body>",
+            "<!-- #view-verbatim-btn live_stage.py composition Remotion -->\n</body>",
             1,
         )
-        self.assertEqual(s10(with_comment), [])
+        self.assertEqual(checks["S10"](with_comment), [])
 
-        bad_snippets = [
+        bad_s10 = [
             '<button type="button" id="view-verbatim-btn">逐字剪辑</button>',
-            '<div id="verbatim-iframe-wrap" hidden></div>',
+            '<div id="svg-stage-wrap" hidden></div>',
             '<div id="density-panel" hidden></div>',
-            '<div id="elem-edit-bar" hidden></div>',
-            '<select id="fb-type"><option value="visual">画面与版式</option></select>',
-            '<script>const msg1 = "请先跑 helpers/live_stage.py";</script>',
-            '<script>const msg2 = "运行 edl_review_surface.py";</script>',
-            '<script>const msg3 = "调用 review_open 打开";</script>',
-            '<script>const msg4 = "没有可播的活 composition";</script>',
+            '<select id="fb-type"><option value="visual">画面</option></select>',
+            '<script>const msg1 = "请先跑 live_stage.py";</script>',
+            '<script>const msg2 = "没有可播的活 composition";</script>',
+            '<script>const msg3 = "Remotion 引擎未启动";</script>',
+            '<style>.bad-pill { border-radius: 999px; }</style>',
+            '<style>.bad-font { font-size: 13.5px; }</style>',
         ]
-        for snippet in bad_snippets:
+        for snippet in bad_s10:
             with self.subTest(snippet=snippet):
                 mutated = clean.replace("</body>", f"{snippet}\n</body>", 1)
-                self.assertTrue(s10(mutated), f"S10 未拦住回归片段：{snippet}")
+                self.assertTrue(checks["S10"](mutated), f"S10 未拦住回归片段：{snippet}")
+
+        bad_d1 = clean.replace(
+            "</body>",
+            '<script>records.push({ kind: "browser-approval" });</script>\n</body>',
+            1,
+        )
+        self.assertTrue(checks["S9"](bad_d1), "S9 未拦住向 records[] 写入 browser-approval")
 
 
 if __name__ == "__main__":

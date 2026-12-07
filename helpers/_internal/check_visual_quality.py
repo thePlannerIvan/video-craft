@@ -1,18 +1,15 @@
 #!/usr/bin/env python3
-"""Unified build-time visual quality gate (Q1-Q6 + demo-footage specialized checks).
+"""Unified build-time visual quality gate (Q1/Q3/Q5 + screen-demo checks) for Remotion 4.
 
-Routes checks by tier declared in `<project>/visual-plan.json`:
-  - `demo-footage`: exempt from >=32px text size and >6-8s static checks;
-    strictly checks source exists outside composition/assets/, valid in/out bounds,
+Routes checks by `storyboard.json` (`storyboard/3`):
+  - `screen-demo` / `demo-footage`: exempt from >=32px text size checks;
+    strictly checks source exists outside `remotion/public/assets/`, valid in/out bounds,
     non-black sampled frames, and no intrusion into personSlot / captionSafe.
-  - `talk-only`: exempt from Q1 font size & Q2 static-duration warnings/errors.
-  - `logic-diagram` / `theory-board` (or default composition): checks:
+  - `talk-only`: exempt from Q1 font size errors.
+  - `motion` / `model` / `card-deck` (or default Remotion project): checks:
       Q1  Minimum font size >= 32px at 1080p (captions exempt)
-      Q2  Max continuous static duration (error > 8.0s, warn > 6.0s)
-      Q3  Bounding-box intrusion into unified personSlot or captionSafe
-      Q4  Horizontal/vertical SVG <line>/<path> with filter missing filterUnits="userSpaceOnUse"
+      Q3  Bounding-box intrusion into unified personSlot or captionSafe + anchor bounds
       Q5  Unregistered local/custom font-family references
-      Q6  Multi-chapter root elements lacking exit/hide transition
 
 Exit codes: 0 = pass, 1 = error findings, 2 = missing project/usage error.
 """
@@ -33,9 +30,7 @@ if str(INTERNAL) not in sys.path:
 
 from _geometry import box_intersects, resolve_project_frame  # noqa: E402
 
-SKIP_DIRS = {"node_modules", ".hyperframes", "_render", "renders", ".git", ".cache"}
-TEXT_SUFFIXES = {".html", ".htm", ".css", ".svg"}
-CODE_SUFFIXES = {".html", ".htm", ".js", ".mjs"}
+SKIP_DIRS = {"node_modules", "_render", "renders", ".git", ".cache"}
 REMOTION_SUFFIXES = {".tsx", ".ts", ".jsx", ".js", ".css", ".svg"}
 FONT_FILE_SUFFIXES = {".woff", ".woff2", ".ttf", ".otf"}
 
@@ -66,7 +61,7 @@ def _strip_comments(text: str, suffix: str) -> str:
 def _collect_files(comp_dir: Path, suffixes: set[str] | None = None) -> list[Path]:
     if not comp_dir.is_dir():
         return []
-    want = suffixes or (TEXT_SUFFIXES | CODE_SUFFIXES)
+    want = suffixes or REMOTION_SUFFIXES
     out: list[Path] = []
     for p in sorted(comp_dir.rglob("*")):
         if not p.is_file():
@@ -87,19 +82,15 @@ def _resolve_remotion_dir(project: Path, comp_name: str | None) -> Path | None:
     if comp_name is not None:
         raw = Path(comp_name).expanduser()
         cand = (raw if raw.is_absolute() else (project / raw)).resolve()
-        if remotion_stage.find_root_file(cand) is not None or (
-            (cand / "src").is_dir() and not (cand / "index.html").is_file()
-        ):
+        if remotion_stage.find_root_file(cand) is not None or (cand / "src").is_dir():
             return cand
-        if (cand / "index.html").is_file():
-            return None
 
     engine, rem_dir = remotion_stage.detect_motion_engine(project, explicit_composition=comp_name)
     if engine == "remotion" and rem_dir is not None:
         return rem_dir
     if comp_name is None:
         fallback = (project / "remotion").resolve()
-        if (fallback / "src").is_dir() and not (project / "composition" / "index.html").is_file():
+        if (fallback / "src").is_dir():
             return fallback
     return None
 
@@ -139,7 +130,6 @@ def _check_demo_segments(
 ) -> None:
     proj_resolved = project.resolve()
     blocked_assets: list[tuple[Path, str]] = [
-        ((project / "composition" / "assets").resolve(), "composition/assets"),
         ((project / "remotion" / "public" / "assets").resolve(), "remotion/public/assets"),
     ]
     if rem_dir is not None:
@@ -223,37 +213,6 @@ _VOID_HTML_TAGS = {
 _DATA_ROLE_RE = re.compile(r'\bdata-role\s*=\s*(?:"([^"]*)"|\'([^\']*)\')', re.I)
 
 
-def _role_spans(raw: str, roles: tuple[str, ...] = ("background", "caption", "person")) -> list[tuple[int, int]]:
-    """Return [(start, end), ...] for elements (and their descendants) matching `data-role`."""
-    want = {r.lower() for r in roles}
-    spans: list[tuple[int, int]] = []
-    stack: list[tuple[str, int | None]] = []
-    for m in re.finditer(r"<(/?)([a-zA-Z][\w:-]*)\b([^>]*)>", raw):
-        closing, tag, attrs = m.group(1), m.group(2).lower(), m.group(3)
-        if not closing:
-            rm = _DATA_ROLE_RE.search(attrs)
-            role = (rm.group(1) if rm and rm.group(1) is not None else (rm.group(2) if rm else "")).strip().lower()
-            start_pos = m.start() if role in want else None
-            self_close = attrs.rstrip().endswith("/") or tag in _VOID_HTML_TAGS
-            if self_close:
-                if start_pos is not None:
-                    spans.append((start_pos, m.end()))
-            else:
-                stack.append((tag, start_pos))
-        else:
-            for idx in range(len(stack) - 1, -1, -1):
-                if stack[idx][0] == tag:
-                    for _, s_pos in stack[idx:]:
-                        if s_pos is not None:
-                            spans.append((s_pos, m.end()))
-                    del stack[idx:]
-                    break
-    for _, s_pos in stack:
-        if s_pos is not None:
-            spans.append((s_pos, len(raw)))
-    return spans
-
-
 def _in_spans(pos: int, spans: list[tuple[int, int]]) -> bool:
     return any(s0 <= pos < s1 for s0, s1 in spans)
 
@@ -305,171 +264,6 @@ def _check_css_font_sizes(
                         "file": str(path),
                         "detail": f"{path.name} `{sel}` 字号 {eff:.1f}px < 32px（1080p 手机端可读底线）",
                     })
-
-
-def _check_min_font_size(files: list[Path], geo: dict, errors: list[dict]) -> None:
-    scale = 1080.0 / float(geo["height"] or 1080)
-
-    for path in files:
-        suf = path.suffix.lower()
-        if suf not in TEXT_SUFFIXES:
-            continue
-        raw = _strip_comments(path.read_text(encoding="utf-8", errors="ignore"), suf)
-        _check_css_font_sizes(path, raw, scale, _is_exempt_text_context, errors)
-
-        if suf in {".html", ".htm", ".svg"}:
-            exempt_spans = _role_spans(raw)
-            for tag_m in re.finditer(r"<([a-zA-Z][\w:-]*)\b([^>]*)>", raw):
-                tag, attrs = tag_m.group(1), tag_m.group(2)
-                if _in_spans(tag_m.start(), exempt_spans) or _is_exempt_text_context(tag + " " + attrs):
-                    continue
-                style_m = re.search(r'\bstyle\s*=\s*(?:"([^"]*)"|\'([^\']*)\')', attrs, re.I)
-                if style_m:
-                    st = style_m.group(1) if style_m.group(1) is not None else style_m.group(2)
-                    for fm in _CSS_FONT_SIZE_RE.finditer(st):
-                        eff = float(fm.group(1)) * scale
-                        if eff < 32.0:
-                            errors.append({
-                                "rule": "Q1_FONT_SIZE",
-                                "file": str(path),
-                                "detail": f"{path.name} <{tag}> 内联字号 {eff:.1f}px < 32px",
-                            })
-                svg_fs = re.search(r'(?<!-)\bfont-size\s*=\s*(?:"([\d.]+)(?:px)?"|\'([\d.]+)(?:px)?\')', attrs, re.I)
-                if svg_fs:
-                    val = float(svg_fs.group(1) or svg_fs.group(2)) * scale
-                    if val < 32.0:
-                        errors.append({
-                            "rule": "Q1_FONT_SIZE",
-                            "file": str(path),
-                            "detail": f"{path.name} <{tag} font-size={val:.1f}> < 32px",
-                        })
-
-
-def _extract_anchor_cues(files: list[Path]) -> dict[int, float]:
-    cues: dict[int, float] = {}
-    anchor_re = re.compile(r'"cues"\s*:\s*(\[\[.*?\]\])', re.S)
-    for path in files:
-        if path.suffix.lower() not in CODE_SUFFIXES:
-            continue
-        text = path.read_text(encoding="utf-8", errors="ignore")
-        for m in anchor_re.finditer(text):
-            try:
-                arr = json.loads(m.group(1))
-            except json.JSONDecodeError:
-                continue
-            for item in arr:
-                if isinstance(item, list) and len(item) >= 2 and isinstance(item[0], int) and isinstance(item[1], (int, float)):
-                    cues[int(item[0])] = float(item[1])
-    return cues
-
-
-def _extract_change_times(files: list[Path]) -> list[float]:
-    times: set[float] = set()
-    cues = _extract_anchor_cues(files)
-    call_re = re.compile(r"\.(?:to|fromTo|from|set|add)\s*\(")
-    cue_call_re = re.compile(r"\bC\(\s*(\d+)\s*\)(?:\s*([+-])\s*(\d+(?:\.\d+)?))?")
-    for path in files:
-        suf = path.suffix.lower()
-        if suf not in CODE_SUFFIXES:
-            continue
-        text = _strip_comments(path.read_text(encoding="utf-8", errors="ignore"), suf)
-        for m in re.finditer(r'\bdata-(?:start|at)\s*=\s*["\']([\d.]+)["\']', text):
-            times.add(float(m.group(1)))
-        if cues:
-            for cm in cue_call_re.finditer(text):
-                idx = int(cm.group(1))
-                if idx in cues:
-                    t = cues[idx]
-                    if cm.group(2) and cm.group(3):
-                        delta = float(cm.group(3))
-                        t = t + delta if cm.group(2) == "+" else t - delta
-                    times.add(max(0.0, t))
-        for m in call_re.finditer(text):
-            depth = 1
-            i = m.end()
-            while i < len(text) and depth > 0:
-                if text[i] == "(":
-                    depth += 1
-                elif text[i] == ")":
-                    depth -= 1
-                i += 1
-            if depth == 0:
-                call_args = text[m.end():i - 1]
-                pos_m = re.search(r",\s*(\d+(?:\.\d+)?)\s*$", call_args.strip())
-                if pos_m:
-                    t = float(pos_m.group(1))
-                    times.add(t)
-                    dur_m = re.search(r"\bduration\s*:\s*(\d+(?:\.\d+)?)", call_args)
-                    if dur_m:
-                        times.add(t + min(float(dur_m.group(1)), 2.5))
-    return sorted(times)
-
-
-def _check_static_duration(files: list[Path], plan: dict | None, comp_dir: Path,
-                           max_static_s: float, errors: list[dict], warnings: list[dict]) -> None:
-    windows: list[tuple[str, float, float]] = []
-    if plan and isinstance(plan.get("segments"), list):
-        for idx, seg in enumerate(plan["segments"]):
-            if not isinstance(seg, dict):
-                continue
-            tier = seg.get("tier") or "logic-diagram"
-            if tier in ("talk-only", "demo-footage"):
-                continue
-            st0 = float(seg.get("startMs", 0)) / 1000.0
-            st1 = float(seg.get("endMs", 0)) / 1000.0
-            windows.append((str(seg.get("id") or f"seg-{idx + 1}"), st0, st1))
-    else:
-        idx_html = comp_dir / "index.html"
-        if idx_html.is_file():
-            m = re.search(r'\bdata-duration\s*=\s*["\']([\d.]+)["\']', idx_html.read_text(encoding="utf-8", errors="ignore"))
-            if m:
-                windows.append(("composition", 0.0, float(m.group(1))))
-
-    if not windows:
-        return
-    changes = _extract_change_times(files)
-    for wid, w0, w1 in windows:
-        if w1 - w0 <= 6.0:
-            continue
-        pts = [w0, *(t for t in changes if w0 < t < w1), w1]
-        max_gap = max(b - a for a, b in zip(pts, pts[1:]))
-        if max_gap > max_static_s:
-            errors.append({
-                "rule": "Q2_STATIC_DURATION",
-                "id": wid,
-                "detail": f"{wid}: 存在连续 {max_gap:.1f}s（>{max_static_s:.1f}s）无视觉状态变化",
-            })
-        elif max_gap > 6.0:
-            warnings.append({
-                "rule": "Q2_STATIC_WARN",
-                "id": wid,
-                "detail": f"{wid}: 存在 {max_gap:.1f}s 连续静止区间（建议 6–8s 内给予微推进）",
-            })
-
-
-def _num_attr(attrs: str, name: str) -> float | None:
-    m = re.search(rf'\b{re.escape(name)}\s*=\s*(?:"(-?[\d.]+)"|\'(-?[\d.]+)\')', attrs, re.I)
-    if not m:
-        return None
-    try:
-        return float(m.group(1) if m.group(1) is not None else m.group(2))
-    except ValueError:
-        return None
-
-
-def _style_id_offsets(raw: str) -> dict[str, tuple[int, int]]:
-    """Extract `#id { left: ..px; top: ..px }` pixel offsets from <style> blocks."""
-    id_offsets: dict[str, tuple[int, int]] = {}
-    for sm in re.finditer(r"<style\b[^>]*>(.*?)</style>", raw, re.S | re.I):
-        for rm in re.finditer(r"#([A-Za-z_][\w-]*)\s*\{([^}]*)\}", sm.group(1)):
-            lm = re.search(r"\bleft\s*:\s*(-?[\d.]+)px", rm.group(2))
-            tm = re.search(r"\btop\s*:\s*(-?[\d.]+)px", rm.group(2))
-            if lm or tm:
-                id_offsets[rm.group(1)] = (
-                    int(round(float(lm.group(1)))) if lm else 0,
-                    int(round(float(tm.group(1)))) if tm else 0,
-                )
-    return id_offsets
 
 
 _DARK_FILLS = frozenset({
@@ -529,72 +323,6 @@ def _parse_translate_offset(attrs: str) -> tuple[int, int]:
     return ox, oy
 
 
-def _attrs_offset(attrs: str, id_offsets: dict[str, tuple[int, int]]) -> tuple[int, int]:
-    """Resolve explicit CSS `left/top` and SVG `transform="translate(x, y)"` on one tag."""
-    ox, oy = 0, 0
-    idm = re.search(r'\bid\s*=\s*["\']([^"\']+)["\']', attrs)
-    if idm and idm.group(1) in id_offsets:
-        ox, oy = id_offsets[idm.group(1)]
-    st_m = re.search(r'\bstyle\s*=\s*(?:"([^"]*)"|\'([^\']*)\')', attrs, re.I)
-    if st_m:
-        st = st_m.group(1) if st_m.group(1) is not None else st_m.group(2)
-        lm = re.search(r"\bleft\s*:\s*(-?[\d.]+)px", st)
-        tm = re.search(r"\btop\s*:\s*(-?[\d.]+)px", st)
-        if lm:
-            ox = int(round(float(lm.group(1))))
-        if tm:
-            oy = int(round(float(tm.group(1))))
-    tx, ty = _parse_translate_offset(attrs)
-    return ox + tx, oy + ty
-
-
-def _ancestor_offset_spans(raw: str) -> list[tuple[int, int, int, int]]:
-    """Return [(start, end, dx, dy), ...] for ALL positioned ancestor containers (<div|section|g|svg|...>)."""
-    id_offsets = _style_id_offsets(raw)
-    spans: list[tuple[int, int, int, int]] = []
-    stack: list[tuple[str, int, int, int]] = []
-    container_tags = {"div", "section", "main", "article", "aside", "g", "svg"}
-    for m in re.finditer(r"<(/?)([a-zA-Z][\w:-]*)\b([^>]*)>", raw, re.S):
-        closing, tag, attrs = m.group(1), m.group(2).lower(), m.group(3)
-        if not closing:
-            if tag in container_tags and not (attrs.rstrip().endswith("/") or tag in _VOID_HTML_TAGS):
-                dx, dy = _attrs_offset(attrs, id_offsets)
-                stack.append((tag, m.start(), dx, dy))
-        else:
-            for idx in range(len(stack) - 1, -1, -1):
-                if stack[idx][0] == tag:
-                    for _t, s_pos, dx, dy in stack[idx:]:
-                        if dx or dy:
-                            spans.append((s_pos, m.end(), dx, dy))
-                    del stack[idx:]
-                    break
-    for _t, s_pos, dx, dy in stack:
-        if dx or dy:
-            spans.append((s_pos, len(raw), dx, dy))
-    return spans
-
-
-def _cumulative_offset_at(pos: int, spans: list[tuple[int, int, int, int]]) -> tuple[int, int]:
-    """Sum offsets of all enclosing ancestor containers at byte offset `pos` (strictly enclosing)."""
-    tx, ty = 0, 0
-    for s0, s1, dx, dy in spans:
-        if s0 < pos < s1:
-            tx += dx
-            ty += dy
-    return tx, ty
-
-
-def _svg_offsets(raw: str) -> list[tuple[int, int, int, int]]:
-    """Backward-compatible wrapper returning positioned <svg> spans."""
-    id_offsets = _style_id_offsets(raw)
-    ranges: list[tuple[int, int, int, int]] = []
-    for sm in re.finditer(r"<svg\b([^>]*)>(.*?)</svg>", raw, re.S | re.I):
-        ox, oy = _attrs_offset(sm.group(1), id_offsets)
-        if ox or oy:
-            ranges.append((sm.start(), sm.end(), ox, oy))
-    return ranges
-
-
 def _report_safezone_collisions(
     path: Path, ident: str, box: dict[str, int], person: dict, caption: dict, errors: list[dict]
 ) -> None:
@@ -604,20 +332,6 @@ def _report_safezone_collisions(
     if caption["h"] > 0 and box_intersects(box, caption):
         errors.append({"rule": "Q3_SAFEZONE", "file": str(path),
                        "detail": f"{path.name} {ident} ({box}) 侵入字幕区 captionSafe {caption}"})
-
-
-def _html_style_rect(attrs: str) -> tuple[float | None, float | None, float | None, float | None]:
-    st_m = re.search(r'\bstyle\s*=\s*(?:"([^"]*)"|\'([^\']*)\')', attrs, re.I)
-    if not st_m:
-        return None, None, None, None
-    st = st_m.group(1) if st_m.group(1) is not None else st_m.group(2)
-    lm = re.search(r"\bleft\s*:\s*(-?[\d.]+)px", st)
-    tm = re.search(r"\btop\s*:\s*(-?[\d.]+)px", st)
-    wm = re.search(r"\bwidth\s*:\s*([\d.]+)px", st)
-    hm = re.search(r"\bheight\s*:\s*([\d.]+)px", st)
-    if not (lm and tm and wm and hm):
-        return None, None, None, None
-    return float(lm.group(1)), float(tm.group(1)), float(wm.group(1)), float(hm.group(1))
 
 
 def _check_box_safezone_overlap(
@@ -632,6 +346,7 @@ def _check_box_safezone_overlap(
     num_fn,
     style_rect_fn,
     check_canvas_bounds: bool = False,
+    inner_text: str = "",
 ) -> None:
     """Extract an element's box and report personSlot/captionSafe/canvas-bounds collisions."""
     cw, ch = int(geo["width"]), int(geo["height"])
@@ -660,9 +375,19 @@ def _check_box_safezone_overlap(
         x = num_fn(attrs, "x")
         y = num_fn(attrs, "y")
         if x is not None and y is not None:
-            fs = num_fn(attrs, "fontSize") or num_fn(attrs, "font-size") or 40.0
-            box = {"x": max(0, int(round(x - 4)) + ox), "y": max(0, int(round(y - fs)) + oy),
-                   "w": 20, "h": max(8, int(round(fs)))}
+            fs = (num_fn(attrs, "fontSize") or num_fn(attrs, "font-size")
+                  or _jsx_style_num(attrs, "fontSize") or 40.0)
+            est_w = max(20.0, sum(fs * (1.0 if ord(ch) > 127 else 0.58) for ch in inner_text)) if inner_text else 20.0
+            anchor_m = re.search(
+                r'\b(?:textAnchor|text-anchor)\s*(?:=|:)\s*(?:\{\s*)?["\']?(start|middle|end)\b',
+                attrs,
+                re.I,
+            )
+            anchor = anchor_m.group(1).lower() if anchor_m else "start"
+            gx = float(x) + ox
+            left_x = gx - est_w / 2.0 if anchor == "middle" else (gx - est_w if anchor == "end" else gx - 4.0)
+            box = {"x": int(round(left_x)), "y": max(0, int(round(y - fs)) + oy),
+                   "w": int(round(est_w)), "h": max(8, int(round(fs)))}
     else:
         lx, ty, sw, sh = style_rect_fn(attrs)
         if None not in (lx, ty, sw, sh) and sw > 0 and sh > 0:
@@ -688,26 +413,6 @@ def _check_box_safezone_overlap(
                 "file": str(path),
                 "detail": f"{path.name} {ident} ({box}) 超出画布边界 [0..{cw}, 0..{ch}]",
             })
-
-
-def _check_safe_zones(files: list[Path], geo: dict, errors: list[dict]) -> None:
-    for path in files:
-        if path.suffix.lower() not in {".html", ".htm", ".svg"}:
-            continue
-        raw = _strip_comments(path.read_text(encoding="utf-8", errors="ignore"), path.suffix.lower())
-        exempt_spans = _role_spans(raw)
-        ancestor_spans = _ancestor_offset_spans(raw)
-        for m in re.finditer(r"<(rect|circle|image|text|div|section|g)\b([^>]*)>", raw, re.I):
-            tag = m.group(1).lower()
-            attrs = m.group(2)
-            if _in_spans(m.start(), exempt_spans) or _is_safezone_exempt_attrs(attrs):
-                continue
-            ox, oy = _cumulative_offset_at(m.start(), ancestor_spans)
-            _check_box_safezone_overlap(
-                path, tag, attrs, ox, oy, geo, errors,
-                num_fn=_num_attr,
-                style_rect_fn=_html_style_rect,
-            )
 
 
 _SAFE_BIN_OPS = {
@@ -829,77 +534,6 @@ def _unquote_js_string(expr: str) -> str | None:
     except Exception:
         return m.group(1)[1:-1]
 
-
-def _svg_scales(raw: str) -> list[tuple[int, int, float, float]]:
-    """Return [(span_start, span_end, sx, sy), ...] from <svg viewBox width height>."""
-    out: list[tuple[int, int, float, float]] = []
-    for sm in re.finditer(r"<svg\b([^>]*)>(.*?)</svg>", raw, re.S | re.I):
-        attrs = sm.group(1)
-        vb_m = re.search(r'\bviewBox\s*=\s*["\']\s*[-.\d]+\s+[-.\d]+\s+([\d.]+)\s+([\d.]+)\s*["\']', attrs, re.I)
-        w = _num_attr(attrs, "width")
-        h = _num_attr(attrs, "height")
-        if vb_m and w and h:
-            vb_w, vb_h = float(vb_m.group(1)), float(vb_m.group(2))
-            if vb_w > 0 and vb_h > 0:
-                out.append((sm.start(), sm.end(), w / vb_w, h / vb_h))
-    return out
-
-
-def _check_anchor_label_bounds(files: list[Path], geo: dict, errors: list[dict]) -> None:
-    """Catch SVG <text> and Canvas fillText/strokeText/drawLeader coordinates outside canvas bounds."""
-    cw, ch = float(geo["width"]), float(geo["height"])
-
-    # 1) SVG <text> anchor coordinates + horizontal text extent
-    for path in files:
-        suf = path.suffix.lower()
-        if suf not in {".html", ".htm", ".svg"}:
-            continue
-        raw = _strip_comments(path.read_text(encoding="utf-8", errors="ignore"), suf)
-        exempt_spans = _role_spans(raw)
-        ancestor_spans = _ancestor_offset_spans(raw)
-        svg_scales = _svg_scales(raw)
-        for m in re.finditer(r"<text\b([^>]*)>(.*?)</text>|<text\b([^>]*)/>", raw, re.S | re.I):
-            attrs = m.group(1) if m.group(1) is not None else (m.group(3) or "")
-            inner = m.group(2) or ""
-            if _in_spans(m.start(), exempt_spans) or _is_exempt_text_context(attrs):
-                continue
-            x = _num_attr(attrs, "x")
-            y = _num_attr(attrs, "y")
-            if x is None or y is None:
-                continue
-            ax, ay = _cumulative_offset_at(m.start(), ancestor_spans)
-            ox, oy = float(ax), float(ay)
-            sx, sy = 1.0, 1.0
-            for s0, s1, rx, ry in svg_scales:
-                if s0 <= m.start() < s1:
-                    sx, sy = rx, ry
-                    break
-            gx, gy = x * sx + ox, y * sy + oy
-            label_text = re.sub(r"<[^>]+>", "", inner).strip()
-            if gx < -1.0 or gx > cw + 1.0 or gy < -1.0 or gy > ch + 1.0:
-                errors.append({
-                    "rule": "Q3_ANCHOR_BOUNDS",
-                    "file": str(path),
-                    "detail": f"{path.name} <text x={gx:.0f} y={gy:.0f}> 坐标超出画布安全边界 [0..{int(cw)}, 0..{int(ch)}]",
-                })
-                continue
-            if label_text:
-                fs = _num_attr(attrs, "font-size")
-                if fs is None:
-                    stm = re.search(r"\bfont-size\s*:\s*([\d.]+)\s*px", attrs, re.I)
-                    fs = float(stm.group(1)) if stm else 36.0
-                anchor_m = re.search(r'\btext-anchor\s*[:=]\s*["\']?(start|middle|end)\b', attrs, re.I)
-                anchor = anchor_m.group(1).lower() if anchor_m else "start"
-                left_x, right_x = _span_for_align(gx, _estimate_text_width(label_text, fs * sx), anchor)
-                if left_x < -1.0 or right_x > cw + 1.0:
-                    errors.append({
-                        "rule": "Q3_ANCHOR_BOUNDS",
-                        "file": str(path),
-                        "detail": (
-                            f"{path.name} <text x={gx:.0f} y={gy:.0f} text-anchor={anchor}> "
-                            f"标签 \"{label_text[:16]}\" 水平范围 [{left_x:.0f}..{right_x:.0f}] 越出画布宽 [0..{int(cw)}]"
-                        ),
-                    })
 
 def _check_canvas_js_anchor_bounds(path: Path, code: str, cw: float, ch: float, errors: list[dict]) -> None:
     """Check Canvas/JS fillText, strokeText, and drawLeader calls against canvas bounds."""
@@ -1039,136 +673,6 @@ def _check_canvas_js_anchor_bounds(path: Path, code: str, cw: float, ch: float, 
                 })
 
 
-def _check_anchor_label_bounds(files: list[Path], geo: dict, errors: list[dict]) -> None:
-    """Catch SVG <text> and Canvas fillText/strokeText/drawLeader coordinates outside canvas bounds."""
-    cw, ch = float(geo["width"]), float(geo["height"])
-
-    # 1) SVG <text> anchor coordinates + horizontal text extent
-    for path in files:
-        suf = path.suffix.lower()
-        if suf not in {".html", ".htm", ".svg"}:
-            continue
-        raw = _strip_comments(path.read_text(encoding="utf-8", errors="ignore"), suf)
-        exempt_spans = _role_spans(raw)
-        ancestor_spans = _ancestor_offset_spans(raw)
-        svg_scales = _svg_scales(raw)
-        for m in re.finditer(r"<text\b([^>]*)>(.*?)</text>|<text\b([^>]*)/>", raw, re.S | re.I):
-            attrs = m.group(1) if m.group(1) is not None else (m.group(3) or "")
-            inner = m.group(2) or ""
-            if _in_spans(m.start(), exempt_spans) or _is_exempt_text_context(attrs):
-                continue
-            x = _num_attr(attrs, "x")
-            y = _num_attr(attrs, "y")
-            if x is None or y is None:
-                continue
-            ax, ay = _cumulative_offset_at(m.start(), ancestor_spans)
-            ox, oy = float(ax), float(ay)
-            sx, sy = 1.0, 1.0
-            for s0, s1, rx, ry in svg_scales:
-                if s0 <= m.start() < s1:
-                    sx, sy = rx, ry
-                    break
-            gx, gy = x * sx + ox, y * sy + oy
-            label_text = re.sub(r"<[^>]+>", "", inner).strip()
-            if gx < -1.0 or gx > cw + 1.0 or gy < -1.0 or gy > ch + 1.0:
-                errors.append({
-                    "rule": "Q3_ANCHOR_BOUNDS",
-                    "file": str(path),
-                    "detail": f"{path.name} <text x={gx:.0f} y={gy:.0f}> 坐标超出画布安全边界 [0..{int(cw)}, 0..{int(ch)}]",
-                })
-                continue
-            if label_text:
-                fs = _num_attr(attrs, "font-size")
-                if fs is None:
-                    stm = re.search(r"\bfont-size\s*:\s*([\d.]+)\s*px", attrs, re.I)
-                    fs = float(stm.group(1)) if stm else 36.0
-                anchor_m = re.search(r'\btext-anchor\s*[:=]\s*["\']?(start|middle|end)\b', attrs, re.I)
-                anchor = anchor_m.group(1).lower() if anchor_m else "start"
-                left_x, right_x = _span_for_align(gx, _estimate_text_width(label_text, fs * sx), anchor)
-                if left_x < -1.0 or right_x > cw + 1.0:
-                    errors.append({
-                        "rule": "Q3_ANCHOR_BOUNDS",
-                        "file": str(path),
-                        "detail": (
-                            f"{path.name} <text x={gx:.0f} y={gy:.0f} text-anchor={anchor}> "
-                            f"标签 \"{label_text[:16]}\" 水平范围 [{left_x:.0f}..{right_x:.0f}] 越出画布宽 [0..{int(cw)}]"
-                        ),
-                    })
-
-    # 2) Canvas / JS fillText, strokeText, and drawLeader calls
-    for path in files:
-        suf = path.suffix.lower()
-        if suf not in CODE_SUFFIXES:
-            continue
-        raw_text = path.read_text(encoding="utf-8", errors="ignore")
-        js_blocks: list[str] = []
-        if suf in {".js", ".mjs"}:
-            js_blocks.append(_strip_comments(raw_text, suf))
-        else:
-            for sm in re.finditer(r"<script\b([^>]*)>(.*?)</script\s*>", raw_text, re.S | re.I):
-                s_attrs = sm.group(1)
-                if re.search(r"\bsrc\s*=", s_attrs, re.I):
-                    continue
-                tm = re.search(r'\btype\s*=\s*["\']([^"\']+)["\']', s_attrs, re.I)
-                stype = (tm.group(1).strip().lower() if tm else "")
-                if stype and stype not in {"text/javascript", "application/javascript", "module"}:
-                    continue
-                js_blocks.append(_strip_comments(sm.group(2), ".js"))
-
-        for code in js_blocks:
-            _check_canvas_js_anchor_bounds(path, code, cw, ch, errors)
-
-
-def _check_axis_filters(files: list[Path], errors: list[dict]) -> None:
-    filters: dict[str, bool] = {}
-    for path in files:
-        if path.suffix.lower() not in {".html", ".htm", ".svg"}:
-            continue
-        raw = _strip_comments(path.read_text(encoding="utf-8", errors="ignore"), path.suffix.lower())
-        for m in re.finditer(r"<filter\b([^>]*)>", raw, re.I):
-            attrs = m.group(1)
-            idm = re.search(r'\bid\s*=\s*["\']([^"\']+)["\']', attrs)
-            if idm:
-                filters[idm.group(1)] = bool(re.search(r'\bfilterUnits\s*=\s*["\']userSpaceOnUse["\']', attrs, re.I))
-
-    for path in files:
-        if path.suffix.lower() not in {".html", ".htm", ".svg"}:
-            continue
-        raw = _strip_comments(path.read_text(encoding="utf-8", errors="ignore"), path.suffix.lower())
-        for m in re.finditer(r"<(line|path)\b([^>]*)>", raw, re.I):
-            tag, attrs = m.group(1).lower(), m.group(2)
-            f_m = re.search(r"\bfilter\s*(?:=|:)\s*(?:[\"'][^\"']*?)?url\(\s*#([^)\s'\"]+)\s*\)", attrs, re.I)
-            if not f_m:
-                continue
-            fid = f_m.group(1)
-            if filters.get(fid, False):
-                continue
-            axis_aligned = False
-            if tag == "line":
-                x1, y1 = _num_attr(attrs, "x1"), _num_attr(attrs, "y1")
-                x2, y2 = _num_attr(attrs, "x2"), _num_attr(attrs, "y2")
-                if None not in (x1, y1, x2, y2) and (abs(x1 - x2) < 1e-3 or abs(y1 - y2) < 1e-3):
-                    axis_aligned = True
-            else:
-                dm = re.search(r'\bd\s*=\s*["\']([^"\']+)["\']', attrs)
-                if dm:
-                    d = dm.group(1).strip()
-                    if re.match(r"^M\s*-?[\d.]+\s*[, ]\s*-?[\d.]+\s*[HhVv]\s*-?[\d.]+\s*$", d):
-                        axis_aligned = True
-                    else:
-                        lm = re.match(r"^M\s*(-?[\d.]+)\s*[, ]\s*(-?[\d.]+)\s*[Ll]\s*(-?[\d.]+)\s*[, ]\s*(-?[\d.]+)\s*$", d)
-                        if lm:
-                            x1, y1, x2, y2 = (float(lm.group(i)) for i in range(1, 5))
-                            if abs(x1 - x2) < 1e-3 or abs(y1 - y2) < 1e-3:
-                                axis_aligned = True
-            if axis_aligned:
-                errors.append({
-                    "rule": "Q4_AXIS_FILTER",
-                    "file": str(path),
-                    "detail": f"{path.name} <{tag}> 挂滤镜 url(#{fid}) 缺 filterUnits=\"userSpaceOnUse\"（横竖线零宽/高 bbox 会被裁隐身）",
-                })
-
-
 def _collect_registered_fonts(
     files: list[Path],
     suffixes: set[str],
@@ -1253,106 +757,12 @@ def _validate_font_stacks(
                 })
 
 
-def _check_fonts(files: list[Path], errors: list[dict]) -> None:
-    registered = _collect_registered_fonts(files, TEXT_SUFFIXES, errors)
-
-    for path in files:
-        suf = path.suffix.lower()
-        if suf not in TEXT_SUFFIXES:
-            continue
-        raw = _strip_comments(path.read_text(encoding="utf-8", errors="ignore"), suf)
-        stripped_ff = re.sub(r"@font-face\s*\{[^}]*\}", "", raw, flags=re.I | re.S)
-        stacks: list[str] = []
-        stacks.extend(m.group(1) for m in re.finditer(r"font-family\s*:\s*([^;}{]+)", stripped_ff, re.I))
-        stacks.extend(
-            m.group(1) or m.group(2)
-            for m in re.finditer(r'\bfont-family\s*=\s*(?:"([^"]*)"|\'([^\']*)\')', stripped_ff, re.I)
-            if m.group(1) or m.group(2)
-        )
-        _validate_font_stacks(
-            path,
-            stacks,
-            registered,
-            errors,
-            missing_hint="缺 @font-face 声明，渲染期可能卡死",
-        )
-
-
-def _check_cross_chapter_cleanup(files: list[Path], comp_dir: Path, errors: list[dict]) -> None:
-    roots: list[tuple[str, str]] = []
-    idx_html = comp_dir / "index.html"
-    if not idx_html.is_file():
-        return
-    html_text = _strip_comments(idx_html.read_text(encoding="utf-8", errors="ignore"), ".html")
-    for m in re.finditer(r"<([a-zA-Z][\w:-]*)\b([^>]*)>", html_text):
-        attrs = m.group(2)
-        if re.search(r'\bclass\s*=\s*["\'][^"\']*\bclip\b', attrs) and "data-duration" in attrs:
-            continue
-        idm = re.search(r'\bid\s*=\s*["\'](ch\d+[^"\']*|chapter-\d+[^"\']*|scene-\d+[^"\']*)["\']', attrs, re.I)
-        dcm = re.search(r'\bdata-chapter\s*=\s*["\']([^"\']+)["\']', attrs, re.I)
-        if idm:
-            roots.append((idm.group(1), idm.group(1)))
-        elif dcm:
-            roots.append((dcm.group(1), dcm.group(1)))
-
-    if len(roots) < 2:
-        return
-    code_blob = "\n".join(
-        _strip_comments(p.read_text(encoding="utf-8", errors="ignore"), p.suffix.lower())
-        for p in files if p.suffix.lower() in (CODE_SUFFIXES | TEXT_SUFFIXES)
-    )
-    hide_pat = r"(?:opacity\s*:\s*0\b|autoAlpha\s*:\s*0\b|display\s*:\s*['\"]none['\"]|visibility\s*:\s*['\"]hidden['\"]|classList\.add)"
-    zero_helper_pat = r"\b(?:lo|go|fade)\s*\([^)]*,\s*0(?:\s*,|\s*\))"
-
-    def _g_children_cleared(cid: str) -> bool:
-        start_m = re.search(rf"<g\b[^>]*\bid\s*=\s*[\"']{re.escape(cid)}[\"'][^>]*>", html_text, re.I)
-        if not start_m:
-            return False
-        depth = 1
-        pos = start_m.end()
-        top_child_ids: list[str] = []
-        for tm in re.finditer(r"<(/?)([a-zA-Z][\w:-]*)\b([^>]*)>", html_text[pos:]):
-            closing, tag_n, t_attrs = tm.group(1), tm.group(2).lower(), tm.group(3)
-            self_close = t_attrs.rstrip().endswith("/")
-            if depth == 1 and not closing:
-                im = re.search(r'\bid\s*=\s*["\']([^"\']+)["\']', t_attrs)
-                if im:
-                    top_child_ids.append(im.group(1))
-            if not closing and not self_close:
-                depth += 1
-            elif closing:
-                depth -= 1
-                if depth == 0:
-                    break
-        if not top_child_ids:
-            return False
-        return all(
-            re.search(rf"#{re.escape(ch_id)}[^;\n]{{0,160}}(?:{hide_pat}|\b0\b)", code_blob, re.S)
-            or re.search(rf"\b(?:lo|go)\s*\([^)]*#{re.escape(ch_id)}[^)]*,\s*0\b", code_blob)
-            for ch_id in top_child_ids
-        ) and bool(re.search(zero_helper_pat, code_blob))
-
-    for cid, _ in roots[:-1]:
-        escaped = re.escape(cid)
-        if re.search(rf"(?:#|\.|data-chapter=[\"']){escaped}.{{0,240}}{hide_pat}", code_blob, re.S):
-            continue
-        if re.search(rf"{escaped}[^;\n]{{0,120}}{hide_pat}", code_blob, re.S):
-            continue
-        if _g_children_cleared(cid):
-            continue
-        errors.append({
-            "rule": "Q6_CHAPTER_RESIDUAL",
-            "id": cid,
-            "detail": f"章节根节点 '{cid}' 在切章后未见归零/隐藏退场控制（存在跨章叠影残留风险）",
-        })
-
-
 MOTION_SHOT_KINDS = ("motion", "model", "card-deck", "xhs")
 DEMO_SHOT_KINDS = ("screen-demo", "demo-footage")
 
 
 def _load_plan_or_storyboard(project: Path) -> dict | None:
-    """Load `storyboard.json` (preferred) or legacy `visual-plan.json` into normalized segments."""
+    """Load `storyboard.json` into normalized segments."""
     for rel in ("storyboard.json", "edit/storyboard.json"):
         sb_path = project / rel
         if not sb_path.is_file():
@@ -1369,7 +779,7 @@ def _load_plan_or_storyboard(project: Path) -> dict | None:
                 kind = str(shot.get("kind") or "talk-only")
                 if kind in DEMO_SHOT_KINDS:
                     tier = "demo-footage"
-                elif kind in MOTION_SHOT_KINDS or shot.get("engine") in ("remotion", "hyperframes"):
+                elif kind in MOTION_SHOT_KINDS or shot.get("engine") == "remotion":
                     tier = "logic-diagram"
                 else:
                     tier = "talk-only"
@@ -1396,14 +806,6 @@ def _load_plan_or_storyboard(project: Path) -> dict | None:
                 segs.append(seg)
             return {"version": sb.get("version", "storyboard/3"), "segments": segs}
 
-    plan_path = project / "visual-plan.json"
-    if plan_path.is_file():
-        try:
-            plan = json.loads(plan_path.read_text(encoding="utf-8"))
-            if isinstance(plan, dict):
-                return plan
-        except (OSError, json.JSONDecodeError):
-            return None
     return None
 
 
@@ -1553,9 +955,22 @@ def _check_remotion_safe_zones(files: list[Path], geo: dict, errors: list[dict])
         raw = _strip_comments(path.read_text(encoding="utf-8", errors="ignore"), suf)
         exempt_spans = _jsx_role_spans(raw, roles=("caption", "person"))
         offset_stack: list[tuple[str, int, int]] = []
+        open_text_safe: tuple[int, int, str, int, int] | None = None
 
-        for start, _end, closing, tag, attrs in _iter_jsx_tags(raw):
+        for start, end, closing, tag, attrs in _iter_jsx_tags(raw):
             if closing:
+                if tag == "text" and open_text_safe is not None:
+                    t_start, t_end, t_attrs, t_ox, t_oy = open_text_safe
+                    open_text_safe = None
+                    if not (_in_spans(t_start, exempt_spans) or _is_safezone_exempt_attrs(t_attrs)):
+                        tx, ty = _parse_translate_offset(t_attrs)
+                        _check_box_safezone_overlap(
+                            path, "text", t_attrs, t_ox + tx, t_oy + ty, geo, errors,
+                            num_fn=_jsx_num_attr,
+                            style_rect_fn=_jsx_style_rect,
+                            check_canvas_bounds=True,
+                            inner_text=_extract_jsx_static_text(raw[t_end:start]),
+                        )
                 for idx in range(len(offset_stack) - 1, -1, -1):
                     if offset_stack[idx][0] == tag:
                         del offset_stack[idx:]
@@ -1565,6 +980,10 @@ def _check_remotion_safe_zones(files: list[Path], geo: dict, errors: list[dict])
             ox = sum(dx for _, dx, _ in offset_stack)
             oy = sum(dy for _, _, dy in offset_stack)
             self_close = attrs.rstrip().endswith("/") or tag in _VOID_HTML_TAGS
+            if tag == "text":
+                if not self_close:
+                    open_text_safe = (start, end, attrs, ox, oy)
+                    continue
             if tag in container_tags and not self_close:
                 dx, dy = _jsx_container_offset(tag, attrs)
                 offset_stack.append((tag, dx, dy))
@@ -1821,7 +1240,7 @@ def run_checks(project: Path, comp_name: str | None = None, max_static_s: float 
     geo = resolve_project_frame(project)
     plan = _load_plan_or_storyboard(project)
     rem_dir = _resolve_remotion_dir(project, comp_name)
-    comp_dir = rem_dir if rem_dir is not None else (project / (comp_name or "composition"))
+    comp_dir = rem_dir if rem_dir is not None else (project / (comp_name or "remotion"))
 
     errors: list[dict] = []
     warnings: list[dict] = []
@@ -1841,17 +1260,6 @@ def run_checks(project: Path, comp_name: str | None = None, max_static_s: float 
             _check_remotion_safe_zones(rem_files, geo, errors)
             _check_remotion_anchor_label_bounds(rem_files, geo, errors)
             _check_remotion_fonts(rem_files, rem_dir, errors)
-    else:
-        files = _collect_files(comp_dir)
-        if files:
-            if has_motion_tier:
-                _check_min_font_size(files, geo, errors)
-            _check_static_duration(files, plan, comp_dir, max_static_s, errors, warnings)
-            _check_safe_zones(files, geo, errors)
-            _check_anchor_label_bounds(files, geo, errors)
-            _check_axis_filters(files, errors)
-            _check_fonts(files, errors)
-            _check_cross_chapter_cleanup(files, comp_dir, errors)
 
     return {
         "ok": not errors,

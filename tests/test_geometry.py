@@ -69,25 +69,6 @@ class FitInBandTests(unittest.TestCase):
             geometry.fit_in_band(0, 480, 1080, 1120)
 
 
-class SharedWithRenderTests(unittest.TestCase):
-    def test_montage_imports_the_same_function(self) -> None:
-        source = (HELPERS / "montage.py").read_text(encoding="utf-8")
-        tree = ast.parse(source)
-        imported = set()
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and node.module == "_geometry":
-                imported |= {a.name for a in node.names}
-        self.assertIn("fit_in_band", imported,
-                      "montage.py 必须调 _geometry.fit_in_band，不能自己再写一套缩放")
-
-    def test_material_box_matches_geometry(self) -> None:
-        for sw, sh in ((640, 360), (640, 480), (1393, 1800)):
-            x, y, fw, fh = frame.material_box(TOKEN, sw, sh)
-            self.assertEqual((fw, fh), geometry.fit_in_band(sw, sh, 1080, 1120))
-            self.assertEqual(x, (1080 - fw) // 2)
-            self.assertEqual(y, 320 + (1120 - fh) // 2)
-
-
 class FrameSingleSourceOfTruthTests(unittest.TestCase):
     def test_circle_stage_and_intersection_helpers(self) -> None:
         rect = geometry.normalize_box({"cx": 540, "cy": 170, "r": 128}, {"x": 0, "y": 0, "w": 1, "h": 1})
@@ -108,9 +89,9 @@ class FrameSingleSourceOfTruthTests(unittest.TestCase):
             proj = Path(td)
             (proj / "edit").mkdir()
             (proj / "timeline").mkdir()
-            (proj / "composition").mkdir()
+            (proj / "remotion" / "src").mkdir(parents=True)
             (proj / "review").mkdir()
-            (proj / "composition" / "index.html").write_text("<!doctype html><div></div>", encoding="utf-8")
+            (proj / "remotion" / "src" / "Root.tsx").write_text("export const RemotionRoot = () => null;", encoding="utf-8")
             (proj / "edit" / "subtitles.srt").write_text(
                 "1\n00:00:00,000 --> 00:00:02,000\n测试字幕\n", encoding="utf-8")
             (proj / "timeline" / "timeline.json").write_text(json.dumps({

@@ -4,10 +4,7 @@
 
 ## 1. 引擎定位与工程目录约定
 
-v3 起 **Remotion 4** 为所有新建 `motion` 与静态视觉参考页导入项目的唯一默认主动效引擎；既有旧引擎项目（仅有 `composition/index.html`）冻结为静默只读兼容通道，由 `helpers/_internal/remotion_stage.py::detect_motion_engine()` 按工程目录特征确定性路由：
-
-1. 存在 `<project>/remotion/src/Root.*`（或 `storyboard.json` / 历史兼容 `recompose.json` 的 `remotionDir`）→ **Remotion 4**；
-2. 否则存在 `<project>/composition/index.html` → **历史兼容只读通道**。
+v3.2 起 **Remotion 4** 为所有 `motion` 与静态视觉参考页导入项目的唯一主动效引擎（历史 HyperFrames 项目封存于 git tag `v3-hyperframes-archive`），由 `helpers/_internal/remotion_stage.py::detect_motion_engine()` 检测 `<project>/remotion/src/Root.*` 或 `storyboard.json` 的 `remotionDir`。
 
 新建 Remotion 源码工程只存放轻量源码与少量静态引用资产，**严禁在项目目录内生成或安装 `node_modules`**：
 
@@ -56,7 +53,7 @@ python3 "<craft>/helpers/remotion_runtime.py" path [--runtime-home <dir>]
 1. **无状态纯帧函数（Pure Frame Function）**：一切位移、缩放、透明度、路径生长与噪声扰动必须由 `useCurrentFrame()` 与 `useVideoConfig()`/`FPS` 纯函数推导——使用 `spring()`、`interpolate(..., { extrapolateLeft: "clamp", extrapolateRight: "clamp" })`、`Easing`、`@remotion/paths`（`evolvePath` / `getPointAtLength`）与 `@remotion/noise`（`noise2D`）。严禁依赖 `setInterval`、CSS `transition` / `@keyframes` 隐式时间状态或挂载后未绑帧的副作用。
 2. **一镜一视觉主角与物理弹簧分级**：每镜只承载一个主要关系演化；通过分级弹簧阻尼（如快弹入场 `SPRING_SNAPPY`、稳重落位 `SPRING_SMOOTH`、点击回弹 `SPRING_BOUNCE`）与贝塞尔弧线光标建立可信触感；字体加载使用 `delayRender` + `document.fonts.ready` + `continueRender` 保证首帧即稳。
 3. **真音频频谱驱动**：通过 `@remotion/media-utils` 的 `useAudioData(staticFile(...))` + `visualizeAudio()` 读取真实人声频谱能量，驱动波形柱、微光晕或语音激活控件；无音频数据或边界帧须做钳制兜底。
-4. **唯一画框几何与双轨声音隔离**：画布尺寸、人物孔位（`personSlot`）、主舞台（`stageArea`）与字幕安全区（`captionSafe`）必须来自 `python3 "<craft>/helpers/frame.py" resolve "<project>" --json`；声音分层遵守「人声润色仅归 `人物成片.mp4`，画面声景归 `画面成片.mp4` 与 `画面音效轨.wav`」。
+4. **唯一画框几何与双轨声音隔离**：画布尺寸、人物孔位（`personSlot`）、主舞台（`stageArea`）与字幕安全区（`captionSafe`）必须来自 `python3 "<craft>/helpers/frame.py" resolve "<project>" --json`；声音分层遵守「人声润色仅归 `人物成片.mp4`，画面声景默认仅无损内封进 `画面成片.mp4`（仅 `--export-soundscape-wav` 时额外导出独立 `画面音效轨.wav`）」。
 
 ## 4. 零渲染 `{kw: 1}` 活舞台桥（Live Stage Bridge）
 
@@ -77,5 +74,5 @@ python3 "<craft>/helpers/remotion_runtime.py" path [--runtime-home <dir>]
 |---|---|---|---|
 | **1. 静态 TypeScript 编译（`typecheck`）** | 借外部运行壳 `tsc --noEmit` 零容差检查 `remotion/src/**` | `review.py`、`deliver.py --render` | 立刻阻断并输出具体 TS 文件与行号 |
 | **2. 分镜帧数与切点硬对账（`sync`）** | 核对 `storyboard.json` 总时长、总帧数、fps 与各分段起止切点完全对齐 `Root.tsx` 合成元数据 | `review.py`、`deliver.py --render` | 差 1 帧即拦截，消除音画漂移 |
-| **3. 每镜中段静帧抽取与非黑核验（`stills`）** | 按 `storyboard.json` 每个动效分段自动在分段中点抽取 PNG 静帧汇总至工程检查区，检验非全黑并供目视排查裁切/文字碰撞 | `deliver.py --render`（编全片前）及按需自检 | 全黑或抽帧失败即拦截；人工目视确认后再出全片 |
+| **3. 每镜中段静帧抽取与非黑核验（`stills`）** | 通过 `remotion_batch_stills.mjs` 单次打包（源码哈希缓存在 `edit/_engineering/.cache/`）、单例无头浏览器与并发提取全部动效分段中点 PNG 静帧，检验非全黑/非平坦并供目视排查裁切/文字碰撞 | `deliver.py --render`（编全片前）及按需自检 | 全黑或抽帧失败即拦截；人工目视确认后再出全片 |
 | **4. 交付成片严格核验** | 按段分流拼合 + `verify_delivery.py` 检查流对齐、响度规范、声景双轨合法性、全黑帧与字幕安全区空带，并固化 `state_fingerprint.py` | `deliver.py` 交付收尾 | 任一红项退出非 0，拒绝写入合格交付结论 |

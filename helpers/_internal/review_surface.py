@@ -140,7 +140,7 @@ def open_review(root, port=0, open_browser=True, surface_only=False):
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description='视觉审阅面：写 review-surface.json，交给公共缝的宿主')
-    parser.add_argument('project', help='HyperFrames 项目目录（含 review/ timeline/ composition/）')
+    parser.add_argument('project', help='视频项目目录（含 review/ timeline/）')
     parser.add_argument('--port', type=int, default=0, help='无插件宿主的端口（默认 0＝自动选）')
     parser.add_argument('--no-open', action='store_true', help='不自动打开浏览器')
     parser.add_argument('--surface-only', '--no-host', dest='surface_only', action='store_true',

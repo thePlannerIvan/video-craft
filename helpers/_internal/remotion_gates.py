@@ -17,13 +17,16 @@ Interface
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 HELPERS_DIR = Path(__file__).resolve().parents[1]
@@ -37,6 +40,17 @@ import remotion_stage  # noqa: E402
 
 STAGE_REL = "edit/_engineering/remotion-stage"
 STILLS_REL = "edit/_engineering/stills"
+BATCH_STILLS_SCRIPT = INTERNAL_DIR / "remotion_batch_stills.mjs"
+DEFAULT_STILL_CONCURRENCY = 4
+CONFIG_HASH_NAMES = frozenset({
+    "package.json",
+    "tsconfig.json",
+    "remotion.config.ts",
+    "remotion.config.mts",
+    "remotion.config.js",
+    "remotion.config.mjs",
+    "remotion.config.cjs",
+})
 ANCHOR_CANDIDATES = (
     "src/data/anchors.ts",
     "src/data/anchors.tsx",
@@ -600,14 +614,82 @@ def _select_still_targets(project: Path, comp_frames: int, fps: float, max_still
     return targets
 
 
+def _edit_dir(project: Path) -> Path:
+    edit = project / "edit"
+    if not edit.is_dir() and (project / "edl.json").is_file():
+        return project
+    return edit
+
+
+def _bundle_cache_root(project: Path) -> Path:
+    return (_edit_dir(project) / "_engineering" / ".cache").resolve()
+
+
+def _remotion_bundle_hash(rem_dir: Path, entry_file: Path, runtime_home: Path) -> str:
+    """Compute a deterministic content digest over Remotion source, config, and public assets."""
+    h = hashlib.sha256()
+    rem_resolved = rem_dir.resolve()
+    entry_rel = entry_file.resolve().relative_to(rem_resolved).as_posix()
+    h.update(f"entry:{entry_rel}\n".encode("utf-8"))
+    h.update(f"runtime:{runtime_home.resolve()}:{remotion_runtime.REMOTION_VERSION}\n".encode("utf-8"))
+
+    for p in sorted(rem_resolved.rglob("*")):
+        if not p.is_file():
+            continue
+        rel_parts = p.relative_to(rem_resolved).parts
+        if any(part in remotion_stage.SKIP_HASH_DIRS for part in rel_parts):
+            continue
+        if p.name.endswith(".sources.json"):
+            continue
+        rel = p.relative_to(rem_resolved).as_posix()
+        st = p.stat()
+        h.update(rel.encode("utf-8"))
+        if rel_parts[0] == "src" or p.name in CONFIG_HASH_NAMES:
+            h.update(f":{st.st_size}:bytes\n".encode("ascii"))
+            h.update(p.read_bytes())
+        else:
+            h.update(f":{st.st_size}:{st.st_mtime_ns}\n".encode("ascii"))
+            if st.st_size <= 2 * 1024 * 1024:
+                h.update(p.read_bytes())
+    return h.hexdigest()[:20]
+
+
+def _resolve_still_concurrency(num_targets: int, explicit: int | None = None) -> int:
+    raw = explicit
+    if raw is None:
+        env_raw = os.environ.get("VIDEO_CRAFT_STILL_CONCURRENCY", "").strip()
+        if env_raw:
+            try:
+                raw = int(env_raw)
+            except ValueError:
+                raw = DEFAULT_STILL_CONCURRENCY
+    val = DEFAULT_STILL_CONCURRENCY if raw is None else int(raw)
+    val = max(1, min(4, val))
+    return max(1, min(val, max(1, num_targets)))
+
+
+def _cleanup_stale_bundle_temps(cache_root: Path, *, max_age_s: float = 60.0) -> None:
+    if not cache_root.is_dir():
+        return
+    cutoff = time.time() - max_age_s
+    for entry in cache_root.iterdir():
+        if entry.name.startswith(".tmp-remotion-bundle-") and entry.is_dir():
+            try:
+                if entry.stat().st_mtime < cutoff:
+                    shutil.rmtree(entry, ignore_errors=True)
+            except OSError:
+                pass
+
+
 def extract_shot_stills(
     project: Path,
     remotion_dir: Path | None = None,
     *,
     max_stills: int | None = None,
     runtime_home: Path | None = None,
+    concurrency: int | None = None,
 ) -> dict:
-    """Gate 3: render mid-beat PNG stills for Remotion shots and verify non-black/non-flat."""
+    """Gate 3: render mid-beat PNG stills via cached bundle + single browser and verify non-black/non-flat."""
     project, detected = _resolve_project_and_remotion(project)
     rem_dir = remotion_dir or detected
     if rem_dir is None:
@@ -625,79 +707,167 @@ def extract_shot_stills(
             "errors": [f"找不到 Remotion 入口文件（remotion/src/index.ts）：{rem_dir}"],
         }
 
-    home = remotion_runtime.ensure_runtime(
-        runtime_home,
-        auto_setup=True,
-        skip_browser=False,
-    )
-    browser_bin, browser_source = remotion_runtime.resolve_browser_executable(home)
-    remotion_bin = remotion_runtime.bin_path("remotion", home)
-    if not remotion_bin.exists():
+    if not BATCH_STILLS_SCRIPT.is_file():
         return {
             "gate": "stills",
             "ok": False,
-            "errors": [f"External Runtime Shell 缺少 remotion CLI：{remotion_bin}"],
+            "errors": [f"缺少批处理抽帧脚本：{BATCH_STILLS_SCRIPT}"],
         }
 
-    stage_dir = _stage_dir(project)
-    meta = remotion_stage.extract_compositions_metadata(rem_dir, stage_dir, home, skip_browser=True)
+    try:
+        home = remotion_runtime.ensure_runtime(
+            runtime_home,
+            auto_setup=True,
+            skip_browser=False,
+        )
+        browser_bin, browser_source = remotion_runtime.resolve_browser_executable(home)
+        if browser_bin is None:
+            raise RuntimeError(
+                f"未检测到可用的无头浏览器，请运行：{remotion_runtime.FIX_COMMAND}"
+            )
+        stage_dir = _stage_dir(project)
+        meta = remotion_stage.extract_compositions_metadata(rem_dir, stage_dir, home, skip_browser=True)
+    except RuntimeError as exc:
+        return {
+            "gate": "stills",
+            "ok": False,
+            "errors": [str(exc)],
+            "stills": [],
+            "count": 0,
+        }
+
+    env = remotion_runtime.runtime_env(home)
+    node_bin = shutil.which("node", path=env.get("PATH")) or shutil.which("node")
+    if not node_bin:
+        return {
+            "gate": "stills",
+            "ok": False,
+            "errors": ["未在 PATH 中找到 Node.js (>= 22)"],
+            "stills": [],
+            "count": 0,
+        }
+
     primary = meta["primary"]
     comp_id = str(primary["id"])
     fps = float(primary.get("fps") or 30)
     comp_frames = int(primary.get("durationInFrames") or 1)
 
-    stage_config = _write_stage_remotion_config(project, home)
     public_dir = rem_dir / "public"
     stills_dir = (project / STILLS_REL).resolve()
     stills_dir.mkdir(parents=True, exist_ok=True)
 
     targets = _select_still_targets(project, comp_frames, fps, max_stills)
-    env = remotion_runtime.runtime_env(home)
+    worker_count = _resolve_still_concurrency(len(targets), concurrency)
+
+    cache_root = _bundle_cache_root(project)
+    _cleanup_stale_bundle_temps(cache_root)
+    bundle_hash = _remotion_bundle_hash(rem_dir, entry_file, home)
+    bundle_dir = cache_root / f"remotion-bundle-{bundle_hash}"
+
+    target_specs = [
+        {
+            "shotId": sid,
+            "frame": frame,
+            "outPng": str(stills_dir / f"{sid}_f{frame}.png"),
+        }
+        for sid, frame in targets
+    ]
+    spec_path = stage_dir / "batch-stills-spec.json"
+    result_path = stage_dir / "batch-stills-result.json"
+    result_path.unlink(missing_ok=True)
+
+    spec_payload = {
+        "runtimeHome": str(home),
+        "remotionDir": str(rem_dir),
+        "entryFile": str(entry_file),
+        "publicDir": str(public_dir) if public_dir.is_dir() else None,
+        "compositionId": comp_id,
+        "bundleDir": str(bundle_dir),
+        "browserExecutable": str(browser_bin) if browser_bin is not None else None,
+        "browserSource": browser_source,
+        "concurrency": worker_count,
+        "resultPath": str(result_path),
+        "targets": target_specs,
+    }
+    spec_path.write_text(json.dumps(spec_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    try:
+        proc = subprocess.run(
+            [node_bin, str(BATCH_STILLS_SCRIPT), "--spec", str(spec_path), "--out", str(result_path)],
+            cwd=str(rem_dir),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=180,
+        )
+    except subprocess.TimeoutExpired:
+        return {
+            "gate": "stills",
+            "ok": False,
+            "bundleHash": bundle_hash,
+            "bundleDir": str(bundle_dir),
+            "bundleCacheHit": False,
+            "concurrency": worker_count,
+            "count": 0,
+            "stills": [],
+            "errors": ["批处理静态抽帧超时 (>180s)"],
+        }
+
+    batch_doc = _read_json(result_path)
+    if batch_doc is None and proc.stdout:
+        try:
+            parsed = json.loads(proc.stdout)
+            if isinstance(parsed, dict):
+                batch_doc = parsed
+        except ValueError:
+            batch_doc = None
+
+    batch_results_by_key: dict[tuple[str, int], dict] = {}
+    if isinstance(batch_doc, dict):
+        for item in batch_doc.get("results") or []:
+            if isinstance(item, dict):
+                batch_results_by_key[(str(item.get("shotId")), int(item.get("frame", -1)))] = item
 
     records: list[dict] = []
     errors: list[str] = []
-    for sid, frame in targets:
-        out_png = stills_dir / f"{sid}_f{frame}.png"
-        cmd = [
-            str(remotion_bin), "still",
-            str(entry_file), comp_id, str(out_png),
-            "--frame", str(frame),
-            "--image-format", "png",
-            "--config", str(stage_config),
-            "--overwrite",
-        ]
-        if public_dir.is_dir():
-            cmd.extend(["--public-dir", str(public_dir)])
-        if browser_bin is not None and browser_source != "remotion-managed":
-            cmd.extend(["--browser-executable", str(browser_bin)])
 
-        proc = subprocess.run(cmd, cwd=str(rem_dir), env=env, capture_output=True, text=True)
-        if proc.returncode != 0:
-            err_msg = f"{sid} @ frame {frame} remotion still 失败：{((proc.stderr or proc.stdout)[-400:]).strip()}"
-            errors.append(err_msg)
+    if batch_doc is None or (proc.returncode != 0 and not batch_results_by_key):
+        raw_err = (
+            (batch_doc.get("error") if isinstance(batch_doc, dict) else None)
+            or (proc.stderr or proc.stdout or f"remotion_batch_stills.mjs exited with {proc.returncode}")
+        )
+        errors.append(f"批处理 Remotion 静帧失败：{str(raw_err)[-600:].strip()}")
+    else:
+        for sid, frame in targets:
+            out_png = stills_dir / f"{sid}_f{frame}.png"
+            item = batch_results_by_key.get((sid, frame))
+            if item is not None and not item.get("ok"):
+                err_msg = f"{sid} @ frame {frame} remotion still 失败：{str(item.get('error') or 'unknown error')[-400:].strip()}"
+                errors.append(err_msg)
+                records.append({
+                    "shotId": sid,
+                    "frame": frame,
+                    "sec": round(frame / fps, 3) if fps > 0 else 0.0,
+                    "path": os.path.relpath(out_png, project).replace(os.sep, "/"),
+                    "ok": False,
+                    "error": err_msg,
+                })
+                continue
+
+            img_ok, stats, luma_err = _inspect_still_png(out_png)
+            if not img_ok and luma_err:
+                errors.append(luma_err)
             records.append({
                 "shotId": sid,
                 "frame": frame,
                 "sec": round(frame / fps, 3) if fps > 0 else 0.0,
                 "path": os.path.relpath(out_png, project).replace(os.sep, "/"),
-                "ok": False,
-                "error": err_msg,
+                "ok": img_ok,
+                **stats,
+                **({"error": luma_err} if luma_err else {}),
             })
-            continue
 
-        img_ok, stats, luma_err = _inspect_still_png(out_png)
-        if not img_ok and luma_err:
-            errors.append(luma_err)
-        records.append({
-            "shotId": sid,
-            "frame": frame,
-            "sec": round(frame / fps, 3) if fps > 0 else 0.0,
-            "path": os.path.relpath(out_png, project).replace(os.sep, "/"),
-            "ok": img_ok,
-            **stats,
-            **({"error": luma_err} if luma_err else {}),
-        })
-
+    bundle_cache_hit = bool(batch_doc.get("bundleCacheHit")) if isinstance(batch_doc, dict) else False
     manifest = {
         "schema": "video-craft/remotion-stills/1",
         "compositionId": comp_id,
@@ -705,6 +875,9 @@ def extract_shot_stills(
         "width": int(primary.get("width") or 0),
         "height": int(primary.get("height") or 0),
         "durationInFrames": comp_frames,
+        "bundleHash": bundle_hash,
+        "bundleCacheHit": bundle_cache_hit,
+        "concurrency": worker_count,
         "stills": records,
         "ok": not errors and bool(records),
     }
@@ -715,6 +888,10 @@ def extract_shot_stills(
         "gate": "stills",
         "ok": not errors and bool(records),
         "manifest": str(manifest_path),
+        "bundleHash": bundle_hash,
+        "bundleDir": str(bundle_dir),
+        "bundleCacheHit": bundle_cache_hit,
+        "concurrency": worker_count,
         "count": len(records),
         "stills": records,
         "errors": errors,
@@ -759,10 +936,14 @@ def render_remotion(
 
     with tempfile.TemporaryDirectory(prefix="vc-remotion-render-", dir="/tmp") as td:
         tmp_mp4 = Path(td) / "visuals.mp4"
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.bind(("127.0.0.1", 0))
+            render_port = int(s.getsockname()[1])
         cmd = [
             str(remotion_bin), "render",
             str(entry_file), str(comp_id), str(tmp_mp4),
             "--config", str(stage_config),
+            "--port", str(render_port),
             "--codec", "h264",
             "--crf", "16",
             "--pixel-format", "yuv420p",

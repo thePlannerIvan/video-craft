@@ -14,7 +14,7 @@
 
 - **模型与作者负责含义**：定能力组合（底座 `剪口播` + `footage` / `motion` / `screen-demo`）与 `frame`、剪哪句、怎么断句、哪些 cues 组成一个 Beat、批准 Look-Dev 样镜与镜头表、反馈实际要求改什么。
 - **工具负责可重复事实**：区间映射、时长计算、Voice Polish 除吸气与响度混音、Visual Soundscape 筛分闪避与响度门禁、版本/路径检查、快照构建、按段拼合与媒体核验。工具退出 0 不等于语义、审美或作者批准成立。
-- **工程结构分层**：`helpers/` 顶层保留 **13 个高内聚核心公开入口**（含 `remotion_runtime.py`，另保留兼容入口 `audio_fix.py` 供单轨诊断与底层复用）；所有底层共享模块（`_edl` / `_debreath` / `_paths` / `_geometry` / `remotion_*` 等）、诊断工具与兼容适配沉入 `helpers/_internal/`（及 `helpers/_internal/lib/`）。
+- **工程结构分层**：`helpers/` 顶层保留 **12 个高内聚核心公开入口**（含 `remotion_runtime.py`，另保留兼容入口 `audio_fix.py` 供单轨诊断与底层复用）；所有底层共享模块（`_edl` / `_debreath` / `_media_engine` / `_paths` / `_geometry` / `_reuse` / `remotion_*` 等）与诊断工具沉入 `helpers/_internal/`（及 `helpers/_internal/lib/`）。
 
 ## 2. 权威出处（15 份参考手册）
 
@@ -22,7 +22,7 @@
 |---|---|
 | 任务入口、能力组合矩阵与本轮终点 | [SKILL.md](../SKILL.md)、[GLOSSARY.md](../GLOSSARY.md) |
 | 各阶段输入、顺序、完成/返回条件 | [stages.md](stages.md) |
-| 13 个核心公开命令（含兼容入口 `audio_fix.py`）与 `_internal` 诊断调用 | [tools.md](tools.md)（参数细则看 `--help`） |
+| 12 个核心公开命令（含兼容入口 `audio_fix.py`）与 `_internal` 诊断调用 | [tools.md](tools.md)（参数细则看 `--help`） |
 | Remotion 4 主动效引擎、外部运行壳、纯帧守则与四道门禁 | [remotion-engine.md](remotion-engine.md) |
 | 上游交接、未录音预演、素材定位与画框规格 | [intake-and-frames.md](intake-and-frames.md) |
 | `motion` / `screen-demo` 创作主线、`storyboard.json`、Look-Dev Gate 与场景硬规 | [visual-grammar.md](visual-grammar.md) |
@@ -39,27 +39,27 @@
 
 | 模块层 | 唯一责任与公开入口（`helpers/`） | 内部机制（`helpers/_internal/`）与不承担项 |
 |---|---|---|
-| 接入与版本 | 上游文档与作者决定 | `check_script_hash.py`、`resolve_vault.py`、`spec_lint.py`；不改写上游主张 |
-| 声音（Voice Polish + Visual Soundscape） | `audio_mix.py`（Voice Polish 唯一入口）、`sound_design.py`（Visual Soundscape 唯一入口）；兼容入口 `audio_fix.py` | `_debreath.py`、`audio_diag.py`、`transcribe_seedasr.py`、`transcribe.py`、`mlx_transcribe.py`、`refine_transcript.py`、`pack_transcripts.py` |
-| 剪辑协同 | `stage_cut.py`（prepare / review / apply） | `edl_from_keep.py`、`edl_edit.py`、`apply_selection.py`、`check_edl.py`、`edl_preview_build.py`、`edl_review_surface.py`、`measure_offset.py`、`mirror_edl.py` |
-| 时间与字幕 | `srt_export.py`（Article-First 字幕）、`timeline_derive.py`（EDL 时间轴） | `_edl.py`、`duration_plan.py`、`import_srt_timeline.py`、`check_caption_breaks.py` |
-| 分镜、画面与画框 | `film.py`（`storyboard.json` 校验、`summary`、`lookdev` 样镜门禁、`proxy`、`import-svg`）、`frame.py`（画框三件套、预览与 `resolve` 几何真源）、`remotion_runtime.py`（外部运行壳管理）、`check_visual.py`（统一画面体检） | `remotion_gates.py`、`remotion_svg_scene.py`、`check_live_stage.py`、`check_visual_quality.py`、`check_motion_targets.py`、`check_motion.py`、`check_screen_text.py`、`check_alpha.py`、`check_overlay.py`、`check_render_env.py`、`check_render_fidelity.py`、`probe_env.py`、兼容 `recompose_plan.py` |
-| 素材剪辑路线 | `montage.py`（plan / render / voice-cut） | `scan_materials.py`、`check_montage.py`、`_geometry.py::fit_in_band()` |
-| 工程审阅与反馈 | `review.py`（构建 + 自适应横竖屏 + 声景/底噪预览 + 播放检查）、`review_inbox.py`（收件 + 绑定校验） | `remotion_stage.py`、`live_stage.py`、`live_preview.py`、`build_review.py`、`review_surface.py`、`check_review_playable.py`、`check_review_template.py`、`review_copy.py`、`review_slices.py`、`preview_layers.py`、`studio_notes.py`、`visual_review_feedback.py` |
-| 交付与核验 | `deliver.py`（前置检查 + 按段分流拼合 + 声景无损封装 + 严格核验） | `render_gate.py`、`render.py`、`render_cut.py`、`render_layer.py`、`verify_av.py`、`verify_delivery.py`、`export_video.py`、`export_deliverables.py`、`state_fingerprint.py`、`stage_deliver.py`、`clean_edit_dir.py` |
-| 共享机械库 | — | `_paths.py`、`_timecode.py`、`_probe.py`、`_words.py`、`_silence.py`、`_cutmap.py`、`_stage.py`、`screen_detect.py`、`lib/planners_modules*.py` |
-| 外部执行环境 | — | Remotion 4 外部运行壳（`@remotion/player` 活舞台与动效段渲染；历史 `composition/` 仅作只读兼容）、FFmpeg、planners-review-core（审阅桥与宿主） |
+| 接入与版本 | 上游文档与作者决定 | `resolve_vault.py`、`spec_lint.py`；不改写上游主张 |
+| 声音（Voice Polish + Visual Soundscape） | `audio_mix.py`（Voice Polish 唯一入口，已物理移除 `--sfx`）、`sound_design.py`（Visual Soundscape 唯一入口）；兼容入口 `audio_fix.py` | `_debreath.py`（向量化滤波）、`audio_diag.py`、`transcribe_seedasr.py`、`transcribe.py`（已物理移除 `--backend ark`）、`mlx_transcribe.py`、`refine_transcript.py`、`pack_transcripts.py` |
+| 剪辑协同 | `stage_cut.py`（prepare / review / apply） | `edl_from_keep.py`、`edl_edit.py`、`apply_selection.py`、`check_edl.py`、`edl_preview_build.py`、`edl_review_surface.py` |
+| 时间与字幕 | `srt_export.py`（Article-First 字幕）、`timeline_derive.py`（EDL 时间轴，支持 `speechless` 视觉槽） | `_edl.py`、`duration_plan.py`、`import_srt_timeline.py`、`check_caption_breaks.py` |
+| 分镜、画面与画框 | `film.py`（`storyboard.json` 校验、`summary`、`lookdev` 样镜门禁、`proxy`、`import-svg`）、`frame.py`（`resolve` 几何真源解析）、`remotion_runtime.py`（外部运行壳管理）、`check_visual.py`（统一画面体检） | `remotion_gates.py`、`remotion_batch_stills.mjs`、`remotion_svg_scene.py`、`check_live_stage.py`、`check_visual_quality.py`、`check_screen_text.py`、`probe_env.py`、`recompose_plan.py` |
+| 素材清单与防重底座 | （已收敛至 `film.py` + `deliver.py`，独立 `montage.py` 已退役） | `scan_materials.py`、`_reuse.py`（`ReuseLedger` 5s 防重）、`_geometry.py::fit_in_band()` |
+| 工程审阅与反馈 | `review.py`（构建 Bento Studio 自适应页 + 声景/底噪预览 + 播放检查）、`review_inbox.py`（抽离顶层 `approval` + 收件与绑定校验） | `remotion_stage.py`、`live_stage.py`、`build_review.py`、`review_surface.py`、`check_review_playable.py`、`check_review_template.py`、`review_copy.py`、`review_slices.py`、`visual_review_feedback.py` |
+| 交付与核验 | `deliver.py`（前置检查 + 按段分流拼合 + 默认纯 3 件套分轨与 `--export-soundscape-wav` + 严格核验） | `render_gate.py`（`review/approvals.json` 独立分账）、`render.py`、`render_cut.py`、`verify_av.py`、`verify_delivery.py`、`export_deliverables.py`、`state_fingerprint.py`、`stage_deliver.py`、`clean_edit_dir.py` |
+| 共享机械库 | — | `_media_engine.py`（并发切片/探测缓存/硬件回退）、`_paths.py`、`_timecode.py`、`_probe.py`、`_words.py`、`_silence.py`、`_cutmap.py`、`_stage.py`、`screen_detect.py`、`lib/planners_modules.py` |
+| 外部执行环境 | — | Remotion 4 外部运行壳（`@remotion/player` 活舞台与动效段渲染）、FFmpeg、`planners-review-core`（审阅桥与宿主） |
 
-> 所有能力组合共用第 1–6、8–10 步共享底座与统一 `storyboard.json` 契约；v1 旧 `page` 十步路线、独立主题库及归档历史包已退役，`visual/scripts/` 与 `pages/` / `visual-plan.json`、`composition/` 兼容分支仅服务历史项目只读迁移与现有测试（空 `pages/` 目录不再阻塞交付）。
+> 所有能力组合共用第 1–6、8–10 步共享底座与统一 `storyboard.json` 契约；v3.2 已彻底收敛为 Remotion 4 单主动效引擎与 Bento Studio 双页工作台（`cut-workbench-template.html` / `review-page-template.html`），历史 HyperFrames、`visual-plan`/`pages` 与独立 `montage` / `frame build` 路线封存于 git tag `v3-hyperframes-archive`。
 
 ## 4. 跨 Skill 与外部接缝
 
 | 对接方 | 对方拥有 | Craft 接收/交回 |
 |---|---|---|
-| `video-manager` | 选题、口播定稿（`script.md`）、`visual-brief.md`、`handoff-context.md` 与 Style Card v3 风格卡（`style.md` / `anchors` / `palette` / `patterns`） | 核 `script_hash` 与采用版；Craft 独立持有 `storyboard.json`、Look-Dev、声景与交付；改内容主张或文案回上游 |
-| `planners-ppt-hell` | 按需产出的长篇/复杂静态参考页与 SVG 快照 | `film.py import-svg` 包装为 Remotion 场景参考（不篡改静态构图决定）；改静态排版回上游 |
+| 上游内容与风格包（可选） | 选题、口播定稿（`script.md`）、`visual-brief.md`、`handoff-context.md` 与 Style Card v3 风格卡（`style.md` / `anchors` / `palette` / `patterns`） | 核 `script_hash` 与采用版；Craft 独立持有 `storyboard.json`、Look-Dev、声景与交付；改内容主张或文案回上游 |
+| `planners-board` | 按需产出的长篇/复杂静态参考页与 SVG 快照 | `film.py import-svg` 包装为 Remotion 场景参考（不篡改静态构图决定）；改静态排版回上游 |
 | `planners-review-core` | surface 契约、桥、本地宿主与 DSH 唤醒 | Craft 持有审阅 UI、播放验收与 `review_inbox.py` 业务解释 |
-| Remotion 4 外部运行壳 / FFmpeg | `@remotion/player` 活舞台与动效段渲染、FFmpeg 媒体编码（兼容历史 HyperFrames 只读工程） | Craft 负责 `{kw: 1}` 活舞台桥、`remotion_gates.py`、`check_visual`、按段分流拼合与交付严格核验 |
+| Remotion 4 外部运行壳 / FFmpeg | `@remotion/player` 活舞台与动效段渲染、FFmpeg 媒体编码 | Craft 负责 `{kw: 1}` 活舞台桥、`remotion_gates.py`、`check_visual`、按段分流拼合与交付严格核验 |
 
 两种审阅面（逐字剪辑面与动效/成片面）保持业务独立，共享 `review-surface/2.0.0` 宿主协议。
 
@@ -69,15 +69,15 @@
 |---|---|---|
 | `edit/edl.json` | 剪辑决定 / `stage_cut.py` | `duration_plan`、字幕锁/cues、`timeline.json`、画面锚点、声景母带、审阅快照（旧交付失效） |
 | `edit/captions_article.txt` / `semantic_lines.txt` | 作者校对 + `srt_export.py` | `caption_words.json`、`subtitles.srt`、`timeline.json`、审阅 |
-| `timeline/grouping.json` → `timeline/timeline.json` | 模型分组 → `timeline_derive.py` / `import_srt_timeline.py` | `storyboard.json` / `composition` 时序、`soundscape.wav`、审阅快照 |
-| `storyboard.json` / `composition/` | `film.py` / 模型手写 | `film.py summary`、`sound_design.py`、`check_live_stage`、`review.py` 新快照 |
-| `material-inventory.json` / 镜头表 / `material/frame/*` | `scan_materials.py` / `frame.py` | `storyboard.json` / `montage.py plan`、受影响镜头、`check_montage`、`review.py` |
-| `edit/_engineering/soundscape.wav` | `sound_design.py` | `review.py` 声景预览、`deliver.py`（`画面成片.mp4` + `画面音效轨.wav`） |
-| `review/review-submissions.json` | 审阅页面写入 | `review_inbox.py`；仅覆盖当前快照才可通过 `render_gate.py` |
-| `成品/*` 与交付指纹 | `deliver.py` / `montage.py --deliver` / `state_fingerprint.py` | 发送前必须 `state_fingerprint.py verify` |
+| `timeline/grouping.json` → `timeline/timeline.json` | 模型分组 → `timeline_derive.py` / `import_srt_timeline.py` | `storyboard.json` 时序、`soundscape.wav`、审阅快照 |
+| `storyboard.json` | `film.py` / 模型手写 | `film.py summary`、`sound_design.py`、`check_live_stage`、`review.py` 新快照 |
+| `material-inventory.json` / `frame.json` | `scan_materials.py` / `frame.py resolve` | `storyboard.json`、`film.py verify`（`ReuseLedger` 5s 防重）、`review.py` |
+| `edit/_engineering/soundscape.wav` | `sound_design.py` | `review.py` 声景预览、`deliver.py`（无损封装进 `画面成片.mp4`，`--export-soundscape-wav` 才额外导出 `画面音效轨.wav`） |
+| `review/review-submissions.json` | 审阅页面写入 | `review_inbox.py` 抽离顶层 `approval` 至 `review/approvals.json`（纯意见落 `feedback/*.jsonl` 永不放行 `render_gate.py`） |
+| `成品/*` 与交付指纹 | `deliver.py` / `state_fingerprint.py` | 发送前必须 `state_fingerprint.py verify` |
 
 ## 6. Debug 闭环与新脚本准入
 
-1. **先定位首个坏事实**：按 `源/版本 → EDL → 字幕/时间 → storyboard/composition/素材 → 声景 → 审阅 → 成片` 排查，保留失败产物与项目版本记录。
-2. **只修当前 owner**：扩展 13 个核心公开入口或 `helpers/_internal/` 对应模块，禁止复制第二个解析器/检查器/总调度脚本；兼容 shim 须先迁完调用方与测试才清理。
-3. **验证与发布门禁**：改动必须现场跑全量 `python3 -m unittest discover -s tests -p 'test_*.py'`、`python3 helpers/_internal/spec_lint.py`、`python3 helpers/_internal/check_review_template.py`、`python3 evals/run_evals.py`；多 runtime 同步与 GitHub 镜像推送遵循根目录 `AGENTS.md` 与 `02-skills-library/PUBLISHING.md`。
+1. **先定位首个坏事实**：按 `源/版本 → EDL → 字幕/时间 → storyboard/素材 → 声景 → 审阅 → 成片` 排查，保留失败产物与项目版本记录。
+2. **只修当前 owner**：扩展 12 个核心公开入口（或兼容入口 `audio_fix.py`）与 `helpers/_internal/` 对应模块，禁止复制第二个解析器/检查器/总调度脚本；兼容 shim 须先迁完调用方与测试才清理。
+3. **验证与发布门禁**：改动必须现场跑 `env -u PYTHONPATH python3 tests/run_tests.py --fast --json`、`env -u PYTHONPATH python3 tests/run_tests.py --slow --workers 4 --json`、`python3 helpers/_internal/spec_lint.py`、`python3 helpers/_internal/check_review_template.py --prove`、`python3 evals/run_evals.py` 与工作台令牌一致性校验；对外发布须排除 `.env` / `.env.local` / `.venv` / `node_modules` 并通过密钥字面量检查。

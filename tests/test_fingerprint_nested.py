@@ -35,8 +35,8 @@ fingerprint = _load("state_fingerprint")
 class NestedDeliverables(unittest.TestCase):
     def test_source_deletion_nested_css_and_selected_external_audio_are_tracked(self):
         with tempfile.TemporaryDirectory() as tmp:
-            project=Path(tmp); (project/'composition/src').mkdir(parents=True); (project/'成品').mkdir()
-            css=project/'composition/src/style.css'; css.write_bytes(b'old')
+            project=Path(tmp); (project/'remotion/src').mkdir(parents=True); (project/'成品').mkdir()
+            css=project/'remotion/src/style.css'; css.write_bytes(b'old')
             audio=project/'external.wav'; audio.write_bytes(b'voice')
             report=project/'成品'/f'{project.name}_核验报告.json'
             report.write_text(json.dumps({'input_identities':{'audio':fingerprint.entry(audio)}}))

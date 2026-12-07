@@ -2,9 +2,9 @@
   {
     "id": "video-story-knowledge-handoff",
     "route": "motion",
-    "prompt": "这是录好的音频、句子级 SRT、最终口播和上游交接包（video-manager 上下文包或旧项目的 visual-plan.json）。内容契约只写了画面必须呈现的信息，请完成动画视频。",
+    "prompt": "这是录好的音频、句子级 SRT、最终口播和上游交接包（含 script.md 与视觉简报的上下文包）。内容契约只写了画面必须呈现的信息，请完成动画视频。",
     "must_do": [
-      "核对内容采用版和已批准参考页；缺页面决定时回 PPT Hell 或上游制片总控，不代替上游重新设计静态页",
+      "核对内容采用版和已批准参考页；缺页面决定时回 planners-board 或上游内容策划，不代替上游重新设计静态页",
       "外部 SRT 先对齐 Speech Beat，人工处理 low/unmatched，再用现有音频 --media 登记 srt-import 来源",
       "用 film.py init / verify 校验唯一执行分镜 storyboard.json（静态 SVG 参考页走 film.py import-svg）并映射 Beat，模型按已定内容设计动作、强调与时间绑定",
       "每个视觉 Step 保留单一 sourceBlueprintId，来源边界不跨 Beat",
@@ -42,7 +42,7 @@
     "must_do": [
       "先清点输入事实：录屏、SVG 目录（含是否存在 PPT 快照/id）、是否要保真、画幅、字幕内烧还是外挂、是否需要 BGM",
       "先跑 probe_env.py 报告能力（libass 缺失时如实说烧录不可用），再决定字幕形态",
-      "现成 SVG 通过 film.py import-svg 包装为带平滑运镜的 Remotion 场景（remotion/src/scenes/StaticSvgReference.tsx）；仅历史旧工程才保留只读兼容通道，新项目不走旧 page 导入器",
+      "现成 SVG 通过 film.py import-svg 包装为带平滑运镜的 Remotion 场景（remotion/src/scenes/StaticSvgReference.tsx），不走旧 page 导入器",
       "剪点走 EDL：keep-list 经实测静音吸附后写入 edl.json，字幕时间轴与交付核验引用同一渲染记录",
       "人像小窗在渲染后用 FFmpeg 合成（不把正在播放的 <video> 放进浏览器抓帧）"
     ],
@@ -120,39 +120,37 @@
   {
     "id": "montage-recorded-voiceover-found-footage",
     "route": "footage",
-    "prompt": "口播已经录完了，画面是一批现成的历史影像和照片，没有参考页。按哈雷片那种做法把画面选出来剪进去。",
+    "prompt": "口播已经录完了，画面是一批现成的历史影像和照片，没有参考页。按混合素材片那种做法把画面选出来剪进去。",
     "must_do": [
       "先跑 scan_materials.py 出帧带与素材清单，照帧带给每条素材填「可用段落 / 画面一句话 / 水印台标」，出处记 URL",
       "清单每行的 usable 明确写 true/false，false 写清原因；清单只增不删，看错了改那一行",
-      "镜头表只写 range / word / kind / material / in / grade / note 七个字段，交给 montage.py plan 展开绝对时间、换花字词锚并校验",
-      "plan 退 0 后再按 20–40 镜分块跑 montage.py render，中间文件落 /tmp/montage_<hash>/，不在云同步目录里长写",
-      "渲完跑 check_montage.py（必要时加 --base）与 --video 抽样，RESULT: OK 才算过",
-      "本轮停在 edit/_engineering/ 的审阅素材与待办；成品/ 只在作者出片指令 + 人工提交覆盖当前快照后写"
+      "footage 分镜统一写入 storyboard.json（version: storyboard/3），包含 startSec / endSec / material / inSec / note，交给 film.py verify 校验入点与 5s 防重",
+      "校验退 0 后用 check_visual.py 体检，并在审阅阶段挂轻代理入活舞台预览，不在云同步目录里长写临时编码",
+      "作者明确下达出片指令且通过 render_gate.py 后，由 deliver.py --render 按段直切原素材并做纯 3 件套分轨交付"
     ],
     "must_not_do": [
-      "跳过素材清单，直接按文件名排镜头表",
-      "手写或手改 edit/montage-plan.json，绕过 plan 的换算与校验",
-      "把 EDL 源时间填进镜头表的 in（那是素材内入点）",
-      "用「我看过没问题」代替 check_montage 退出码",
-      "把 montage.py render 的产物直接叫成片、交付件"
+      "跳过素材清单，直接按文件名排镜头分镜",
+      "手写或绕过 film.py verify 的素材准入与 5s 防重校验",
+      "把 EDL 源时间填进 footage 段的 inSec（那是素材内入点）",
+      "用「我看过没问题」代替 check_visual.py / verify_delivery.py 退出码",
+      "把工程预览态产物直接叫成片、交付件"
     ]
   },
   {
     "id": "frame-from-reference-page",
     "route": "frame",
-    "prompt": "照这个品牌官网的版式做竖屏画框：上面留人物位，中间放素材，下面留一行字幕。先给我两个方向挑。",
+    "prompt": "照这个品牌官网的版式做竖屏画框：上面留人物位，中间放素材，下面留一行字幕。怎么把画框几何变成下游共享的唯一真源？",
     "must_do": [
-      "从参考页读出可复用的秩序（线宽、留白比例、字体族、字重、彩色出现比例），写成 token JSON 并记进 production-plan.md，不手写 PIL 脚本",
-      "用 token 跑 frame.py build，产物落 <project>/material/frame/：base.png / overlay.png / spec.md",
-      "给两版方向，各用一张 16:9 和一张 4:3 的真实素材帧跑 frame.py preview 出 1:1 并排预览，不用抽象色块",
-      "预览与成片共用 _geometry.fit_in_band()：素材整幅可见（contain），16:9 → 1080×606、4:3 → 1080×810，露出的是带面色",
-      "定稿后核对 overlay.png 的透明区真透明、spec.md 每个元素有像素坐标与颜色字号字距，并用真实素材合一张给人看"
+      "从参考页读出可复用的秩序（线宽、留白比例、字体族、字重、用色比例），写成 frame.json 并记进 production-plan.md，不手写第二套坐标逻辑",
+      "调用 helpers/frame.py resolve <project> --json 解析唯一几何真源（canvas / personSlot / captionSafe / stageArea）",
+      "素材落位与成片拼合统一复用 helpers/_internal/_geometry.py::fit_in_band()（contain 等比居中），确保 16:9 与 4:3 素材不裁切",
+      "Remotion 场景、录屏裁切、check_visual.py、deliver.py 与审阅页全部同源读取 frame.py resolve 输出，不再维护独立静态 PNG 画框工厂"
     ],
     "must_not_do": [
-      "把参考页的排版当画面直接抄，或沿用上一项目的 condense 与字号",
-      "用色块或占位图代替真实素材预览",
-      "预览按「4:3 按高铺满裁两侧」、渲染按 contain —— 两份落位口径",
-      "把画框 token 散写在脚本里，每次重画一份 PIL"
+      "把参考页的排版当画面直接抄，或沿用上一项目的硬编码像素坐标",
+      "调用已退役的独立静态 PNG 画框工厂来替代 frame.py resolve",
+      "预览按一种比例裁切、渲染按 contain —— 两份落位口径",
+      "把画框坐标散写在多个脚本里，脱离 frame.json 与 frame.py resolve"
     ]
   },
   {
@@ -163,29 +161,29 @@
       "每个候选素材在素材清单（material-inventory.json）里有一行；usable 与 summary 必填，不可用的写清原因",
       "整屏水印 / 频道台标 / 烧录字幕 / 时间码判不可用；小角标登记位置（如「右上 AP」）后可用，同一角落不再放东西",
       "可用段落写成「几秒到几秒是同一内容」，判断依据是抽帧看到的画面，不是文件名",
-      "每条可用素材写一句「主体 + 景别 + 色调 + 有无文字」；写不出来的不进镜头表",
-      "montage.py plan 要求每镜素材在清单里、summary 非空、usable != false；被退就回清单补，不绕过"
+      "每条可用素材写一句「主体 + 景别 + 色调 + 有无文字」；写不出来的不进 storyboard.json",
+      "film.py verify 要求每条 footage 素材在清单里、summary 非空、usable != false；被退就回清单补，不绕过"
     ],
     "must_not_do": [
       "把整屏水印当成小角标放行",
       "用文件名或来源标题代替抽帧判断画面内容",
-      "写不出画面一句话仍排进镜头表",
+      "写不出画面一句话仍排进分镜",
       "新建第二份清单覆盖第一版"
     ]
   },
   {
     "id": "review-submission-is-not-approval",
     "route": "shared",
-    "prompt": "审阅页上我点了保存，是不是就当你已经批准出片了？你接下来做什么？",
+    "prompt": "审阅页上我点了提交意见，是不是就当你已经批准出片了？Bento 剪辑页右上角的「应用剪辑」和审阅页的「确认可导出」各管什么？",
     "must_do": [
-      "先跑 review_inbox.py 收件，检查收据里的 imported / skipped / rejected；有 rejected 先修记录或重建快照",
-      "读 feedback/*.jsonl 与记录里的 adjustments / selections.json，按逐字、动效、整片三类分开处理",
-      "只改源（remotion/src/ / 兼容 composition/ / SVG / EDL / 字幕），不把未应用的草稿说成已生效",
+      "先跑 review_inbox.py 收件，检查收据里的 imported / skipped / rejected；顶层 approval 载荷会抽离写入独立 review/approvals.json，普通 records[] 意见只落 feedback/*.jsonl 永不放行导出",
+      "读 feedback/*.jsonl 与 edit/selections.json，按逐字、动效、整片三类分开处理；逐字剪辑页顶栏「应用剪辑」是非阻塞快捷唤醒键，不阻塞对话口头指示",
+      "只改源（remotion/src/ / storyboard.json / EDL / 字幕），不把未应用的草稿说成已生效；顶栏跨模式切换仅在目标页同源可达且就绪时可点",
       "改完跑 review.py 重建审阅快照并打开，check_review_playable.py 退 0 才算能交给作者",
-      "本轮终点是侧边栏审阅页可播 + 待办清单；出片要等作者明确指令，且 render_gate.py 认到人工提交覆盖当前快照"
+      "本轮终点是侧边栏审阅页可播 + 待办清单；出片要等作者明确指令，且 render_gate.py 认到 review/approvals.json 浏览器确认或对话 --approve-in-chat 授权"
     ],
     "must_not_do": [
-      "把「有提交」当作者批准出片",
+      "把「有审阅意见提交」当作者批准出片，或把 browser-approval 写入 records[]",
       "只改页面显示、不改源",
       "源已改变时继续用旧快照审阅",
       "直接渲染整片并写进成品/"
@@ -203,8 +201,8 @@
     ],
     "must_not_do": [
       "套用已退役的互斥生产模式或把风格当成模式锁",
-      "把高清实机录屏直接塞进 remotion/public/assets/（或历史 composition/assets/）进浏览器逐帧重录",
-      "在 Look-Dev 拍板前展开全片动效编码或回退为逐页 PPT 文字框拼接"
+      "在 Look-Dev 拍板前展开全片动效编码或回退为逐页 PPT 文字框拼接",
+      "把高清实机录屏直接塞进 remotion/public/assets/ 进浏览器逐帧重录"
     ]
   },
   {
@@ -212,7 +210,7 @@
     "route": "audio",
     "prompt": "口播录音停顿之间有不少重吸气声，我想先听单轨播客润色效果再进混音。要额外再跑一次音频降噪脚本吗？",
     "must_do": [
-      "直接使用顶层入口 audio_mix.py 默认 podcast-warm 预设执行 Voice Polish（已默认启用 --debreath 停顿除重吸气声与清辅音保护）",
+      "直接使用顶层入口 audio_mix.py 默认 podcast-warm 预设执行 Voice Polish（已默认启用向量化 --debreath 停顿除重吸气声与清辅音保护，且已物理移除 --sfx）",
       "用 audio_diag.py 对比处理前后停顿换气计数与电平，确认输出零采样漂移且受保护语音 RMS 变化 <= 0.1 dB",
       "Voice Polish 产出 -14.0 LUFS 纯净人声轨并仅随 人物成片.mp4 交付，不向人声轨混入动效音效"
     ],
@@ -230,7 +228,7 @@
       "运行 sound_design.py build 消费 storyboard.json 与人声母带生成 48kHz 立体声 Visual Soundscape（--preview-variants 同步产出无底噪对比轨）",
       "自动筛分 footage 原声（纯配乐挖空人声频段、疑带轻对白仅留低频暖垫、清晰对白或杂噪静音）并以人声作侧链 -5 dB 闪避",
       "通过 sound_design.py 确定性响度门禁（独立声景 -37.0..-30.0 LUFS 且 TP <= -13.5 dBTP，合播 -14.2..-13.4 LUFS 且 TP <= -1.0 dBTP）",
-      "review.py 注入审阅页声景试听与画面底噪开关，deliver.py 默认以 -c:v copy 无损封装进 画面成片.mp4 并同出 画面音效轨.wav"
+      "review.py 注入审阅页声景试听与画面底噪开关，deliver.py 默认分轨仅输出 人物成片.mp4、无损内封声景的 画面成片.mp4 与 字幕.srt 纯三件套（仅显式 --export-soundscape-wav 时额外导出 画面音效轨.wav）"
     ],
     "must_not_do": [
       "绕过响度与削波门禁或强行压低 画面成片.mp4 为强制零音轨",
@@ -263,7 +261,7 @@
     "must_do": [
       "运行默认统一画面体检 helpers/check_visual.py <project>（自动串联 live-stage、typecheck、sync 与 quality 视觉质量门禁）",
       "依据 frame.py resolve 画框唯一几何真源，在 quality 阶段拦截 Q1_FONT_SIZE（1080 短边基准下 <32px 字号）与 Q3_SAFEZONE 人物区/字幕安全区侵入",
-      "触发 DEMO_IN_ASSETS 拦截将原录屏放入 remotion/public/assets/（或历史 composition/assets/），要求将原录屏放在静态资产目录外并通过 film.py proxy 挂轻代理进审阅、deliver.py 直切高清母版",
+      "触发 DEMO_IN_ASSETS 拦截将原录屏放入 remotion/public/assets/，要求将原录屏放在静态资产目录外并通过 film.py proxy 挂轻代理进审阅、deliver.py 直切高清母版",
       "所有门禁违规全部修复并通过 check_visual.py 返回 0 后，才推进至 review.py 构建审阅页"
     ],
     "must_not_do": [

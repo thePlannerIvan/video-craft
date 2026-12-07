@@ -4,8 +4,10 @@
 默认分轨三件套（包含真人口播与画面层时）
 ------------------------------------------
 1. `<片名>_人物成片.mp4`：无损流式复制高码率人物视频（优先 `edit/cut.mp4`）+ 立体声 AAC 音轨；
-2. `<片名>_画面成片.mp4`：纯画面成片（无声景则 0 音轨，有声景附单独音效轨；含实机演示清晰文字拼合）；
+2. `<片名>_画面成片.mp4`：纯画面成片（无声景则 0 音轨，有声景默认无损内封进画面成片；含实机演示清晰文字拼合）；
 3. `<片名>_字幕.srt`：经过剪映/PR 导入空隙保护（句间间隙 ≥30ms）的外挂字幕（源 `edit/subtitles.srt` 保持不动）。
+
+默认仅输出上述三件套；仅在显式传 `--export-soundscape-wav` 时额外导出 `<片名>_画面音效轨.wav`。
 
 无视觉层时仅输出人物成片 + 字幕；无人物轨（`--no-person`）输出全幅成片 + 字幕；
 显式合流（`--composite` / `--mode composite` / `--burn-subtitles`）输出单轨视听成片 + 字幕。
@@ -20,12 +22,13 @@
     python3 helpers/deliver.py <project> --json
 
 前置：`render_gate.py` 必须放行（浏览器人工提交，或作者在对话中明确指示导出后 via `--approve-in-chat` 记录实时源码指纹放行）。
-默认**不渲染**：缺画面层或画面层比 composition 旧时直接拒绝，要渲染必须显式 `--render`
+默认**不渲染**：缺画面层或画面层比工程源码旧时直接拒绝，要渲染必须显式 `--render`
 （那是交付动作，不是审阅动作）。`--skip-gate` 只对测试进程（`DSH_TEST=1`）开放。
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -39,8 +42,9 @@ INTERNAL = HELPERS / "_internal"
 sys.path.insert(0, str(HELPERS))
 sys.path.insert(0, str(INTERNAL))
 
+import _media_engine  # noqa: E402
+
 BLACK_LUMA = 6.0          # 低于它视为全黑
-_LEGACY_PAGE_SUFFIXES = {".md", ".svg", ".json"}
 _IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
 _MOTION_KINDS = {"motion", "model", "card-deck", "xhs"}
 _FOOTAGE_KINDS = {"footage", "video"}
@@ -51,13 +55,18 @@ def _run(cmd: list[str]) -> subprocess.CompletedProcess:
 
 
 def _ffprobe(path: Path, *args: str) -> dict:
-    proc = _run(["ffprobe", "-v", "error", "-print_format", "json", *args, str(path)])
-    if proc.returncode != 0:
-        return {}
-    try:
-        return json.loads(proc.stdout or "{}")
-    except json.JSONDecodeError:
-        return {}
+    qkey = f"deliver_ffprobe:{' '.join(args)}"
+
+    def _fetch() -> dict:
+        proc = _run(["ffprobe", "-v", "error", "-print_format", "json", *args, str(path)])
+        if proc.returncode != 0:
+            return {}
+        try:
+            return json.loads(proc.stdout or "{}")
+        except json.JSONDecodeError:
+            return {}
+
+    return _media_engine.probe_cached(path, qkey, _fetch)
 
 
 def _streams(path: Path) -> tuple[dict, dict]:
@@ -114,53 +123,6 @@ def _pick(project: Path, explicit: Path | None, candidates: list[Path]) -> Path 
     return None
 
 
-def _render_env(composition: Path) -> tuple[bool, int, str]:
-    """渲染环境判据：工具链坏了才拦，内存偏紧就降 worker 继续。
-
-    `check_render_env.py` 对 8GB 机器要求 >= 4GB 可用内存，否则退 1。但 deliver 用的
-    本来就是 `--workers 1`（它自己建议的安全值），只是机器上有别的进程时可用内存会长期
-    低于门槛 —— 于是照文档「缺一不渲」会让人根本交不出片。所以：font/node/npx/composition
-    这些真问题拦；只有 workers 一条红时按建议值渲染并记 note。
-    """
-    proc = _run([sys.executable, str(INTERNAL / "check_render_env.py"), str(composition), "--json"])
-    try:
-        data = json.loads((proc.stdout or "").strip() or "{}")
-    except json.JSONDecodeError:
-        data = {}
-    if not isinstance(data, dict) or type(data.get("ok")) is not bool or not data.get("workers"):
-        return False, 1, "check_render_env 报告无效；修复环境探测后重试"
-    workers = max(1, int(data.get("workers") or 1))
-    if data.get('ok') is True and proc.returncode == 0:
-        return True, workers, f"check_render_env 退 0（workers={workers}）"
-    if data.get('ok') is True:
-        return False, workers, f'check_render_env 退出 {proc.returncode}，报告与退出码矛盾'
-    plain = _run([sys.executable, str(INTERNAL / "check_render_env.py"), str(composition)])
-    lines = [ln.strip() for ln in (plain.stdout or "").splitlines() if ln.strip().startswith("x")]
-    blocked = [ln for ln in lines if "workers:" not in ln]
-    if blocked or not lines:
-        return False, workers, "；".join(blocked[:2])
-    mem = data.get("memory") or {}
-    avail = mem.get("availableGb")
-    return True, workers, (f"内存偏紧（可用 {avail} GB < 门槛），按建议 --workers {workers} 渲染")
-
-
-def _has_legacy_pages(project: Path) -> bool:
-    """Return True only when legacy pages/ or .pages actually contains page definitions."""
-    pages_dir = project / "pages"
-    if pages_dir.is_dir():
-        for entry in pages_dir.rglob("*"):
-            if entry.is_file() and not entry.name.startswith(".") and entry.suffix.lower() in _LEGACY_PAGE_SUFFIXES:
-                return True
-    dot_pages = project / ".pages"
-    if dot_pages.is_file():
-        return bool(dot_pages.read_text(encoding="utf-8", errors="ignore").strip())
-    if dot_pages.is_dir():
-        for entry in dot_pages.rglob("*"):
-            if entry.is_file() and not entry.name.startswith(".") and entry.suffix.lower() in _LEGACY_PAGE_SUFFIXES:
-                return True
-    return False
-
-
 def _find_storyboard(project: Path) -> Path | None:
     for cand in (project / "storyboard.json", project / "edit" / "storyboard.json"):
         if cand.is_file():
@@ -177,13 +139,11 @@ def _preflight(project: Path, check, note) -> tuple[bool, int]:
         return False, 1
     sb_path = _find_storyboard(project)
     has_storyboard = sb_path is not None
-    has_visual_plan = (project / "visual-plan.json").is_file()
-    if has_storyboard or has_visual_plan:
+    if has_storyboard:
         proc = _run([sys.executable, str(HELPERS / "film.py"), "verify", str(project), "--json"])
-        label = "统一分镜" if has_storyboard else "视觉分拍表"
-        if not check(label, proc.returncode == 0, (proc.stdout + proc.stderr)[-2000:]):
+        if not check("统一分镜", proc.returncode == 0, (proc.stdout + proc.stderr)[-2000:]):
             return False, 1
-    if has_storyboard and sb_path is not None and not _has_legacy_pages(project):
+    if has_storyboard and sb_path is not None:
         try:
             sb_doc = json.loads(sb_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
@@ -193,7 +153,7 @@ def _preflight(project: Path, check, note) -> tuple[bool, int]:
         has_motion_shot = "motion" in caps or any(
             isinstance(s, dict) and (
                 s.get("kind") in ("motion", "model", "card-deck", "xhs")
-                or s.get("engine") in ("remotion", "hyperframes")
+                or s.get("engine") == "remotion"
             )
             for s in shots
         )
@@ -234,225 +194,18 @@ def _preflight(project: Path, check, note) -> tuple[bool, int]:
                 pass
             if not check(label, gproc.returncode == 0, "ok" if gproc.returncode == 0 else gdetail):
                 return False, 1
-        if has_visual_plan or has_storyboard:
+        if has_storyboard:
             qproc = _run([sys.executable, str(INTERNAL / "check_visual_quality.py"), str(project), "--json"])
             if not check("构建期画面体检", qproc.returncode == 0, (qproc.stdout + qproc.stderr)[-2000:]):
                 return False, 1
         return True, 1
 
-    composition = project / "composition"
-    has_comp = (composition / "index.html").is_file()
-    if not has_comp:
-        if has_visual_plan or has_storyboard:
-            qproc = _run([sys.executable, str(INTERNAL / "check_visual_quality.py"), str(project), "--json"])
-            if not check("构建期画面体检", qproc.returncode == 0, (qproc.stdout + qproc.stderr)[-2000:]):
-                return False, 1
-        note("已有独立画面素材：没有 composition 源，不适用 film/动效检查；来源仍须经 render_gate")
-        return True, 1
-    env_ok, workers, detail = _render_env(composition)
-    if not check("渲染环境", env_ok, detail):
-        return False, workers
-    if "内存偏紧" in detail:
-        note(detail)
-    from _paths import timeline_file
-    timeline = timeline_file(project / "edit")
-    data = json.loads(timeline.read_text(encoding="utf-8")) if timeline else {}
-    references = any(s.get("sourcePageKey") for ch in data.get("chapters", []) for s in ch.get("steps", []))
-    if not has_storyboard and not has_visual_plan and (references or _has_legacy_pages(project)):
-        proc = _run([sys.executable, str(HELPERS / "film.py"), "verify", str(project), "--json"])
-        if not check("原页拆解", proc.returncode == 0, (proc.stdout + proc.stderr)[-2000:]):
-            return False, workers
-    proc = _run(["hyperframes", "check", str(composition), "--json"])
-    if not check("HyperFrames check", proc.returncode == 0, (proc.stdout + proc.stderr)[-2000:]):
-        return False, workers
-    qproc = _run([sys.executable, str(INTERNAL / "check_visual_quality.py"), str(project), "--json"])
-    if not check("构建期画面体检", qproc.returncode == 0, (qproc.stdout + qproc.stderr)[-2000:]):
-        return False, workers
-    scripts = [composition / "index.html", *composition.rglob("*.js")]
-    has_gsap = any("gsap" in p.read_text(encoding="utf-8", errors="ignore")
-                   for p in scripts if not any(x in p.parts for x in ("node_modules", "_render", ".hyperframes")))
-    if has_gsap:
-        proc = _run([sys.executable, str(INTERNAL / "check_motion_targets.py"), str(project),
-                     "--strict-transform", "--json"])
-        if not check("动效目标", proc.returncode == 0 and "SKIP" not in proc.stdout,
-                     (proc.stdout + proc.stderr)[-2000:]):
-            return False, workers
-    return True, workers
-
-
-def _load_demo_segments(project: Path) -> list[dict]:
-    plan_path = project / "visual-plan.json"
-    if not plan_path.is_file():
-        return []
-    try:
-        doc = json.loads(plan_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return []
-    out = []
-    for idx, seg in enumerate(doc.get("segments") or []):
-        if seg.get("tier") != "demo-footage":
-            continue
-        demo = seg.get("demo")
-        if not isinstance(demo, dict) or not demo.get("source"):
-            continue
-        raw_src = Path(str(demo["source"])).expanduser()
-        src = (raw_src if raw_src.is_absolute() else (project / raw_src)).resolve()
-        if not src.is_file():
-            continue
-        t0 = float(seg.get("startMs", 0)) / 1000.0
-        t1 = float(seg.get("endMs", 0)) / 1000.0
-        in_sec = float(demo.get("inSec", 0.0))
-        out_sec = float(demo.get("outSec", in_sec + max(0.05, t1 - t0)))
-        speed = float(demo.get("speed", 1.0))
-        if t1 <= t0 or out_sec <= in_sec or speed <= 0:
-            continue
-        box = None
-        raw_box = demo.get("box")
-        if isinstance(raw_box, dict) and all(k in raw_box for k in ("x", "y", "w", "h")):
-            try:
-                bx, by, bw, bh = int(raw_box["x"]), int(raw_box["y"]), int(raw_box["w"]), int(raw_box["h"])
-                if bw >= 2 and bh >= 2:
-                    box = {"x": bx, "y": by, "w": bw, "h": bh}
-            except (TypeError, ValueError):
-                box = None
-        overlay = None
-        if demo.get("overlay"):
-            raw_ov = Path(str(demo["overlay"])).expanduser()
-            ov_path = (raw_ov if raw_ov.is_absolute() else (project / raw_ov)).resolve()
-            if ov_path.is_file():
-                overlay = ov_path
-        out.append({
-            "id": str(seg.get("id") or f"demo-{idx + 1:02d}"),
-            "source": src,
-            "t0": t0,
-            "t1": t1,
-            "inSec": in_sec,
-            "outSec": out_sec,
-            "srcDur": out_sec - in_sec,
-            "speed": speed,
-            "box": box,
-            "overlay": overlay,
-        })
-    return out
-
-
-def _splice_demo_segments(project: Path, visual_path: Path, demo_segs: list[dict], geo: dict,
-                          out: Path, name: str, person_path: Path | None,
-                          vis_dur: float, *, visual_dest: Path | None = None,
-                          emit_person_track: bool = False) -> tuple[Path, Path | None, dict]:
-    """Splice HD demo recordings cleanly into video-only visual track with screen-text encoding."""
-    fps = int(round(float(geo["fps"])))
-    if person_path is None:
-        default_box = {"x": 0, "y": 0, "w": int(geo["width"]), "h": int(geo["caption"]["y"])}
-    else:
-        default_box = geo["stage"]
-
-    visual_track = visual_dest or (out / f"{name}_画面成片.mp4")
-    visual_track.parent.mkdir(parents=True, exist_ok=True)
-    inputs = ["-i", str(visual_path)]
-    filters = [f"[0:v]fps={fps},format=yuv420p,setsar=1[v0]"]
-    prev = "v0"
-    next_input_idx = 1
-    for k, seg in enumerate(demo_segs):
-        tbox = seg.get("box") or default_box
-        sx, sy = max(0, int(tbox["x"])), max(0, int(tbox["y"]))
-        sw = max(2, int(tbox["w"]) - (int(tbox["w"]) % 2))
-        sh = max(2, int(tbox["h"]) - (int(tbox["h"]) % 2))
-
-        idx = next_input_idx
-        next_input_idx += 1
-        inputs.extend(["-ss", f"{seg['inSec']:.3f}", "-t", f"{seg['srcDur']:.3f}", "-i", str(seg["source"])])
-        clip_out = max(0.05, seg["t1"] - seg["t0"])
-        filters.append(
-            f"[{idx}:v]fps={fps},"
-            f"scale={sw}:{sh}:force_original_aspect_ratio=decrease:flags=lanczos,"
-            f"pad={sw}:{sh}:(ow-iw)/2:(oh-ih)/2:color=#11131a,"
-            f"setpts=(PTS-STARTPTS)/{seg['speed']:.6f},"
-            f"trim=start=0:duration={clip_out:.3f},"
-            f"setpts=PTS+({seg['t0']:.3f})/TB,setsar=1[demo_base{k}]"
-        )
-        demo_label = f"demo_base{k}"
-        if seg.get("overlay"):
-            ov_path: Path = seg["overlay"]
-            ov_idx = next_input_idx
-            next_input_idx += 1
-            if ov_path.suffix.lower() in {".png", ".webp", ".jpg", ".jpeg"}:
-                inputs.extend(["-loop", "1", "-t", f"{clip_out:.3f}", "-i", str(ov_path)])
-            else:
-                if ov_path.suffix.lower() == ".webm":
-                    inputs.extend(["-c:v", "libvpx-vp9"])
-                inputs.extend(["-t", f"{clip_out:.3f}", "-i", str(ov_path)])
-            filters.append(
-                f"[{ov_idx}:v]fps={fps},format=rgba,"
-                f"scale={sw}:{sh}:force_original_aspect_ratio=decrease:flags=lanczos,"
-                f"pad={sw}:{sh}:(ow-iw)/2:(oh-ih)/2:color=0x00000000,"
-                f"setpts=PTS-STARTPTS+({seg['t0']:.3f})/TB,setsar=1[ov{k}]"
-            )
-            filters.append(f"[{demo_label}][ov{k}]overlay=0:0:eof_action=pass:repeatlast=0:format=auto[demo{k}]")
-            demo_label = f"demo{k}"
-
-        nxt = f"v{k + 1}"
-        filters.append(
-            f"[{prev}][{demo_label}]overlay={sx}:{sy}:"
-            f"enable='between(t,{seg['t0']:.3f},{seg['t1']:.3f})':eof_action=pass:shortest=0[{nxt}]"
-        )
-        prev = nxt
-
-    encoder_flags = ["-c:v", "libx264", "-preset", "medium", "-crf", "16",
-                     "-x264-params", "deblock=-1,-1:aq-mode=2", "-pix_fmt", "yuv420p", "-r", str(fps)]
-    with tempfile.NamedTemporaryFile(dir="/tmp", prefix="vc_visual_", suffix=".mp4", delete=False) as tf:
-        tmp_visual = Path(tf.name)
-    cmd = [
-        "ffmpeg", "-y", "-v", "error", *inputs,
-        "-filter_complex", ";".join(filters),
-        "-map", f"[{prev}]", "-an",
-        *encoder_flags,
-        "-t", f"{vis_dur:.3f}", "-movflags", "+faststart",
-        str(tmp_visual),
-    ]
-    try:
-        proc = _run(cmd)
-        if proc.returncode != 0 or not tmp_visual.is_file() or tmp_visual.stat().st_size == 0:
-            raise RuntimeError((proc.stderr or proc.stdout or "demo splice ffmpeg failed")[-400:])
-        shutil.move(str(tmp_visual), str(visual_track))
-    finally:
-        if tmp_visual.exists():
-            tmp_visual.unlink(missing_ok=True)
-
-    person_track = None
-    if emit_person_track and person_path is not None and person_path.is_file():
-        slot = geo["person"]
-        pw, ph = int(slot["w"]), int(slot["h"])
-        person_track = out / f"{name}_人物轨.mp4"
-        with tempfile.NamedTemporaryFile(dir="/tmp", prefix="vc_person_", suffix=".mp4", delete=False) as tfp:
-            tmp_person = Path(tfp.name)
-        p_cmd = [
-            "ffmpeg", "-y", "-v", "error", "-i", str(person_path),
-            "-vf", f"scale={pw}:{ph}:force_original_aspect_ratio=increase,crop={pw}:{ph},setsar=1",
-            "-map", "0:v", "-map", "0:a?",
-            "-c:v", "libx264", "-preset", "medium", "-crf", "17", "-pix_fmt", "yuv420p",
-            "-r", str(fps), "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
-            "-t", f"{vis_dur:.3f}", "-movflags", "+faststart", str(tmp_person),
-        ]
-        try:
-            p_proc = _run(p_cmd)
-            if p_proc.returncode != 0 or not tmp_person.is_file() or tmp_person.stat().st_size == 0:
-                raise RuntimeError((p_proc.stderr or p_proc.stdout or "person track export failed")[-400:])
-            shutil.move(str(tmp_person), str(person_track))
-        finally:
-            if tmp_person.exists():
-                tmp_person.unlink(missing_ok=True)
-
-    info = {
-        "count": len(demo_segs),
-        "visual_track": str(visual_track),
-        "person_track": str(person_track) if person_track else None,
-        "screen_text_protection": True,
-        "encoder_flags": "crf=16 deblock=-1,-1 aq-mode=2 flags=lanczos",
-        "segments": [{"id": s["id"], "t0": s["t0"], "t1": s["t1"], "source": str(s["source"])}
-                     for s in demo_segs],
-    }
-    return visual_track, person_track, info
+    if has_storyboard:
+        qproc = _run([sys.executable, str(INTERNAL / "check_visual_quality.py"), str(project), "--json"])
+        if not check("构建期画面体检", qproc.returncode == 0, (qproc.stdout + qproc.stderr)[-2000:]):
+            return False, 1
+    note("已有独立画面素材：没有 Remotion 源，不适用动效检查；来源仍须经 render_gate")
+    return True, 1
 
 
 def _load_storyboard(project: Path) -> tuple[Path | None, dict | None]:
@@ -476,7 +229,7 @@ def _default_motion_engine(project: Path | None) -> str:
 
 def _shot_engine(shot: dict, default_motion_engine: str | None = None) -> str:
     raw = shot.get("engine")
-    if raw in ("ffmpeg-cut", "remotion", "hyperframes"):
+    if raw in ("ffmpeg-cut", "remotion"):
         return str(raw)
     motion_eng = default_motion_engine or "remotion"
     if shot.get("overlay") is True:
@@ -498,7 +251,6 @@ def _resolve_storyboard_asset(project: Path, sb_dir: Path, raw: str) -> Path:
         project / "素材",
         project / "素材" / "clips",
         project / "assets",
-        project / "composition" / "assets",
     ):
         cand = (base / p).resolve()
         if cand.exists():
@@ -515,10 +267,9 @@ def _find_shot_rendered_clip(project: Path, sb_dir: Path, shot: dict) -> Path | 
                 return cand
     sid = str(shot.get("id") or "").strip()
     if sid:
-        for base_dir in (project / "remotion" / "_render", project / "composition" / "_render"):
-            cand = base_dir / f"{sid}.mp4"
-            if cand.is_file():
-                return cand
+        cand = project / "remotion" / "_render" / f"{sid}.mp4"
+        if cand.is_file():
+            return cand
     return None
 
 
@@ -528,7 +279,7 @@ def _storyboard_needs_visual_base(project: Path, sb_path: Path, sb_doc: dict) ->
     for shot in sb_doc.get("shots") or []:
         if not isinstance(shot, dict):
             continue
-        if _shot_engine(shot, default_motion) in ("remotion", "hyperframes") and _find_shot_rendered_clip(project, sb_dir, shot) is None:
+        if _shot_engine(shot, default_motion) == "remotion" and _find_shot_rendered_clip(project, sb_dir, shot) is None:
             return True
     return False
 
@@ -570,8 +321,15 @@ def _storyboard_timeline_spans(
     cursor = 0.0
     gap_idx = 0
     for shot in shots:
-        t0 = max(cursor, float(shot.get("startSec", 0.0)))
+        raw_t0 = float(shot.get("startSec", 0.0))
         t1 = float(shot.get("endSec", 0.0))
+        if raw_t0 < cursor - 0.002:
+            prev_id = spans[-1]["id"] if spans else "0.0"
+            raise ValueError(
+                f"storyboard 镜头时间重叠：{shot.get('id', '?')} startSec={raw_t0:.3f}s "
+                f"< 前镜结束 {cursor:.3f}s ({prev_id})"
+            )
+        t0 = cursor if raw_t0 <= cursor + 0.002 else raw_t0
         if t1 <= t0:
             continue
         if t0 - cursor > 0.002:
@@ -589,11 +347,32 @@ def _storyboard_timeline_spans(
     return spans
 
 
+def _verify_rendered_segment_duration(seg_out: Path, span_id: str, n_frames: int, fps: int) -> None:
+    """Read back rendered segment duration via ffprobe and reject torn or truncated outputs."""
+    if not seg_out.is_file() or seg_out.stat().st_size == 0:
+        raise RuntimeError(f"分段 {span_id} 输出文件缺失或为空：{seg_out}")
+    expected_dur = n_frames / float(fps)
+    try:
+        info = _media_engine.run_ffprobe_json(seg_out, "stream=duration", stream="v:0")
+        streams = info.get("streams") or []
+        raw_dur = streams[0].get("duration") if streams else None
+        actual_dur = float(raw_dur) if raw_dur is not None else _duration(seg_out)
+    except (subprocess.CalledProcessError, OSError, ValueError, TypeError) as exc:
+        seg_out.unlink(missing_ok=True)
+        raise RuntimeError(f"分段 {span_id} 时长读取失败：{exc}") from exc
+    tol = (1.0 / float(fps)) + 1e-3
+    if actual_dur <= 0.0 or abs(actual_dur - expected_dur) > tol:
+        seg_out.unlink(missing_ok=True)
+        raise RuntimeError(
+            f"分段 {span_id} 时长校验失败：期望 {expected_dur:.3f}s，实测 {actual_dur:.3f}s"
+        )
+
+
 def _encode_storyboard_segment(project: Path, sb_dir: Path, span: dict, n_frames: int,
                                geo: dict, default_box: dict[str, int],
                                visual_path: Path | None, visual_dur: float,
                                base_img: Path | None, overlay_img: Path | None,
-                               seg_out: Path) -> None:
+                               seg_out: Path, *, encode_mode: str = "final") -> None:
     """Cut/render one timeline span to uniform H.264 segment MP4 for lossless concat."""
     fps = int(round(float(geo["fps"])))
     cw, ch = int(geo["width"]), int(geo["height"])
@@ -603,19 +382,20 @@ def _encode_storyboard_segment(project: Path, sb_dir: Path, span: dict, n_frames
     t0, t1 = span["t0"], span["t1"]
     seg_dur = t1 - t0
 
-    enc_flags = [
-        "-c:v", "libx264", "-preset", "medium", "-crf", "16",
-        "-x264-params", "deblock=-1,-1:aq-mode=2",
-        "-pix_fmt", "yuv420p", "-r", str(fps), "-video_track_timescale", "90000",
-    ]
-    if kind == "screen-demo":
-        enc_flags.extend(["-tune", "stillimage"])
+    profile = _media_engine.EncodeProfile(
+        mode=encode_mode,
+        crf="16",
+        preset="medium",
+        tune="stillimage" if kind == "screen-demo" else None,
+        extra_x264_params="deblock=-1,-1:aq-mode=2",
+        pix_fmt="yuv420p",
+    )
 
     # Determine source + filter graph
     inputs: list[str] = []
     filters: list[str] = []
 
-    if engine in ("remotion", "hyperframes"):
+    if engine == "remotion":
         per_shot = _find_shot_rendered_clip(project, sb_dir, shot)
         if per_shot is not None:
             src_in = float(shot.get("clipIn") or shot.get("inSec") or 0.0)
@@ -720,28 +500,107 @@ def _encode_storyboard_segment(project: Path, sb_dir: Path, span: dict, n_frames
             inputs.extend(["-loop", "1", "-t", f"{seg_dur + 1.0:.3f}", "-i", str(base_img)])
             filters.append(f"[0:v]fps={fps},scale={cw}:{ch},setsar=1[vout]")
         else:
+            cache_root = project / "edit" / "_engineering" / ".cache"
+            tpl_path = _media_engine.ensure_solid_template(
+                cache_root, cw, ch, str(fps),
+                color="0x11131a",
+                profile=_media_engine.EncodeProfile(mode=encode_mode, crf="16", preset="medium"),
+            )
+            copy_proc = _run([
+                "ffmpeg", "-y", "-v", "error",
+                "-stream_loop", "-1", "-i", str(tpl_path),
+                "-c:v", "copy", "-frames:v", str(n_frames),
+                "-video_track_timescale", "90000",
+                "-an", "-bitexact", str(seg_out),
+            ])
+            if copy_proc.returncode == 0 and seg_out.is_file() and seg_out.stat().st_size > 0:
+                _verify_rendered_segment_duration(seg_out, span["id"], n_frames, fps)
+                return
             inputs.extend(["-f", "lavfi", "-i", f"color=c=0x11131a:s={cw}x{ch}:r={fps}:d={seg_dur + 1.0:.3f}"])
             filters.append("[0:v]setsar=1[vout]")
 
-    cmd = [
-        "ffmpeg", "-y", "-v", "error",
-        *inputs,
-        "-filter_complex", ";".join(filters),
-        "-map", "[vout]", "-an",
-        "-frames:v", str(n_frames),
-        *enc_flags,
-        str(seg_out),
-    ]
-    proc = _run(cmd)
-    if proc.returncode != 0 or not seg_out.is_file() or seg_out.stat().st_size == 0:
-        raise RuntimeError(f"分段 {span['id']} 编码失败：{(proc.stderr or proc.stdout)[-400:]}")
+    filter_expr = ";".join(filters)
+    try:
+        _media_engine.run_ffmpeg_encode(
+            lambda enc_args: [
+                "ffmpeg", "-y", "-v", "error",
+                *inputs,
+                "-filter_complex", filter_expr,
+                "-map", "[vout]", "-an",
+                "-frames:v", str(n_frames),
+                *enc_args,
+                "-r", str(fps), "-video_track_timescale", "90000",
+                str(seg_out),
+            ],
+            seg_out,
+            profile=profile,
+        )
+    except subprocess.CalledProcessError as exc:
+        err_tail = exc.stderr or exc.output or b""
+        if isinstance(err_tail, bytes):
+            err_tail = err_tail.decode("utf-8", errors="replace")
+        raise RuntimeError(f"分段 {span['id']} 编码失败：{err_tail[-400:]}") from exc
+    _verify_rendered_segment_duration(seg_out, span["id"], n_frames, fps)
+
+
+def _storyboard_span_cache_key(
+    project: Path,
+    sb_dir: Path,
+    span: dict,
+    n_frames: int,
+    geo: dict,
+    default_box: dict[str, int],
+    visual_path: Path | None,
+    base_img: Path | None,
+    overlay_img: Path | None,
+) -> str:
+    """Content-addressed cache key for one spliced storyboard segment."""
+    def _sig(p: Path | None) -> str:
+        if p is None:
+            return ""
+        try:
+            rp = p.resolve()
+            st = rp.stat()
+            return f"{rp}:{st.st_size}:{int(st.st_mtime_ns)}"
+        except OSError:
+            return str(p)
+
+    shot = span.get("shot") or {}
+    dep_sigs: list[str] = [_sig(base_img), _sig(overlay_img)]
+    if span["engine"] == "remotion":
+        per_shot = _find_shot_rendered_clip(project, sb_dir, shot)
+        dep_sigs.append(_sig(per_shot or visual_path))
+    elif span["kind"] in _FOOTAGE_KINDS or span["kind"] == "screen-demo":
+        demo = shot.get("demo") if isinstance(shot.get("demo"), dict) else {}
+        raw_src = demo.get("source") or shot.get("clip") or shot.get("material") or shot.get("source")
+        if isinstance(raw_src, str) and raw_src.strip():
+            dep_sigs.append(_sig(_resolve_storyboard_asset(project, sb_dir, raw_src.strip())))
+        ov_raw = demo.get("overlay") or (shot.get("overlay") if isinstance(shot.get("overlay"), str) else None)
+        if ov_raw:
+            dep_sigs.append(_sig(_resolve_storyboard_asset(project, sb_dir, str(ov_raw))))
+    else:
+        dep_sigs.append(_sig(visual_path))
+
+    payload = json.dumps({
+        "v": 1,
+        "kind": span["kind"],
+        "engine": span["engine"],
+        "t0": round(float(span["t0"]), 4),
+        "t1": round(float(span["t1"]), 4),
+        "n_frames": int(n_frames),
+        "geo": {"w": int(geo["width"]), "h": int(geo["height"]), "fps": int(round(float(geo["fps"])))},
+        "default_box": default_box,
+        "shot": shot,
+        "deps": dep_sigs,
+    }, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
 def _splice_storyboard_segments(project: Path, sb_path: Path, sb_doc: dict,
                                 visual_path: Path | None, geo: dict,
                                 out: Path, name: str, person_path: Path | None,
                                 *, visual_dest: Path | None = None) -> tuple[Path, dict]:
-    """Assemble visual track by routing ffmpeg-cut segments directly and splicing HyperFrames segments."""
+    """Assemble visual track by routing ffmpeg-cut segments directly and splicing Remotion segments."""
     fps = int(round(float(geo["fps"])))
     cw, ch = int(geo["width"]), int(geo["height"])
     cap_y = int(geo["caption"]["y"]) if (int(geo["caption"]["h"]) > 0 and int(geo["caption"]["y"]) >= ch // 2) else ch
@@ -769,29 +628,49 @@ def _splice_storyboard_segments(project: Path, sb_path: Path, sb_doc: dict,
     visual_track = visual_dest or (out / f"{name}_画面成片.mp4")
     visual_track.parent.mkdir(parents=True, exist_ok=True)
     sb_dir = sb_path.parent
+    cache_root = project / "edit" / "_engineering" / ".cache"
 
-    engine_counts = {"ffmpeg-cut": 0, "hyperframes": 0}
+    engine_counts = {"ffmpeg-cut": 0, "remotion": 0}
     has_screen_demo = any(sp["kind"] == "screen-demo" for sp in spans)
     seg_records: list[dict] = []
 
     with tempfile.TemporaryDirectory(prefix="vc-sb-segs-", dir="/tmp") as td:
         td_path = Path(td)
         seg_files: list[Path] = []
+        tasks: list[tuple[int, dict, int, Path, str]] = []
         for idx, sp in enumerate(spans):
             f0 = int(round(sp["t0"] * fps))
             f1 = int(round(sp["t1"] * fps))
             n_frames = max(1, f1 - f0)
             seg_file = td_path / f"seg_{idx:03d}.mp4"
-            _encode_storyboard_segment(
-                project, sb_dir, sp, n_frames, geo, default_box,
-                visual_path, visual_dur, base_img, overlay_img, seg_file,
-            )
             seg_files.append(seg_file)
+            key = _storyboard_span_cache_key(
+                project, sb_dir, sp, n_frames, geo, default_box, visual_path, base_img, overlay_img,
+            )
+            tasks.append((idx, sp, n_frames, seg_file, key))
             engine_counts[sp["engine"]] = engine_counts.get(sp["engine"], 0) + 1
             seg_records.append({
                 "id": sp["id"], "kind": sp["kind"], "engine": sp["engine"],
                 "t0": round(sp["t0"], 3), "t1": round(sp["t1"], 3), "frames": n_frames,
             })
+
+        def _render_span(task: tuple[int, dict, int, Path, str]) -> None:
+            _idx, sp, n_frames, seg_file, key = task
+            cached = _media_engine.segment_cache_path(cache_root, key)
+            if cached.is_file() and cached.stat().st_size > 0:
+                _media_engine.atomic_store_file(cached, seg_file)
+                return
+            _encode_storyboard_segment(
+                project, sb_dir, sp, n_frames, geo, default_box,
+                visual_path, visual_dur, base_img, overlay_img, seg_file,
+            )
+            if seg_file.is_file() and seg_file.stat().st_size > 0:
+                try:
+                    _media_engine.atomic_store_file(seg_file, cached)
+                except OSError:
+                    pass
+
+        _media_engine.render_tasks_concurrent(tasks, _render_span, max_workers=_media_engine.DEFAULT_MAX_WORKERS)
 
         list_file = td_path / "concat.txt"
         list_file.write_text(
@@ -907,11 +786,8 @@ def _is_pure_talking_project(project: Path) -> bool:
     has_visual_infra = (
         (project / "remotion").is_dir()
         or remotion_stage.detect_motion_engine(project)[0] == "remotion"
-        or (project / "composition").is_dir()
         or (project / "recompose.json").is_file()
-        or (project / "visual-plan.json").is_file()
         or _find_storyboard(project) is not None
-        or _has_legacy_pages(project)
     )
     if has_visual_infra:
         return False
@@ -1215,7 +1091,6 @@ def _visual_candidates(
         candidates.append(remotion_dir / "_render" / "visuals.mp4")
     else:
         candidates.append(project / "remotion/_render/visuals.mp4")
-    candidates.append(project / "composition/_render/visuals.mp4")
     return candidates
 
 
@@ -1434,7 +1309,8 @@ def deliver(project: Path, visuals: Path | None, person: Path | None, audio: Pat
             mode: str = "split", composite: bool = False,
             approve_in_chat: bool = False,
             approval_note: str | None = None,
-            visual_audio: Path | None = None) -> int:
+            visual_audio: Path | None = None,
+            export_soundscape_wav: bool = False) -> int:
     from _geometry import resolve_project_frame
     geo = resolve_project_frame(project)
     edit_dir = project / "edit"
@@ -1504,14 +1380,12 @@ def deliver(project: Path, visuals: Path | None, person: Path | None, audio: Pat
     # 1) 三路素材（优先高码率 edit/cut.mp4）
     person_path = _pick(project, person, [
         project / "edit/cut.mp4",
-        project / "composition/assets/person.mp4",
         project / "edit/_engineering/person_master.mp4",
         project / "edit/_engineering/cut.mp4",
     ])
     audio_path = _pick(project, audio, [
         project / "edit/_engineering/voice_polish.wav",
         project / "edit/voice_polish.wav",
-        project / "composition/assets/audio.m4a",
         project / "edit/_engineering/review_audio.m4a",
     ])
     srt_path = _resolve_srt_path(project, name, srt)
@@ -1650,17 +1524,8 @@ def deliver(project: Path, visuals: Path | None, person: Path | None, audio: Pat
                 check("画面层渲染", False, str(exc)[-600:])
                 return stop()
         else:
-            (project / "composition/_render").mkdir(parents=True, exist_ok=True)
-            # --workers 1：多 worker 截图通道会在长片的后半段静默丢内容
-            # （2026-11-04 品牌屋：4 worker 渲染 78s 之后整栋画面不画，退出码仍为 0；见 GOTCHAS #79）。
-            # 单 worker 慢一倍，但交付只渲这一次；一致性由下面的 check_render_fidelity 核。
-            render_proc = _run(["hyperframes", "render", str(project / "composition"),
-                                "-o", str(project / "composition/_render/visuals.mp4"),
-                                "--workers", "1", "-q", "looks"])
-            visual_path = project / "composition/_render/visuals.mp4"
-            if render_proc.returncode != 0 or not visual_path.is_file():
-                check("画面层渲染", False, (render_proc.stderr or render_proc.stdout or "")[-400:])
-                return stop()
+            check("画面层渲染", False, "未检测到 Remotion 工程（remotion/src/Root.tsx），且未通过 --visuals 提供画面层")
+            return stop()
         if rendering_sources != source_entries(project):
             check('画面层来源', False, '渲染期间来源改变；核对当前版本后重新渲染')
             return stop()
@@ -1669,40 +1534,15 @@ def deliver(project: Path, visuals: Path | None, person: Path | None, audio: Pat
         v_video, _ = _streams(visual_path)
         if not check("画面层可读", bool(v_video), f"{visual_path.name} {v_video.get('width')}×{v_video.get('height')}"):
             return stop()
-
-        # 画面层真的等于 composition 吗？渲染通道会静默丢内容（GOTCHAS #79），
-        # 运动/黑帧/分辨率都量不出来：抽 12 个时间点和 composition 的快照逐帧比结构。
-        if motion_engine != "remotion" and (project / "composition" / "hyperframes.json").is_file():
-            fid = _run([sys.executable, str(INTERNAL / "check_render_fidelity.py"), str(project),
-                        "--video", str(visual_path), "--samples", "12", "--json"])
-            fid_report: dict = {}
-            try:
-                fid_report = json.loads(fid.stdout)
-            except json.JSONDecodeError:
-                fid_report = {}
-            failed_t = fid_report.get("failed") or []
-            if fid.returncode == 0 and fid_report.get("ok"):
-                check("画面层与 composition 一致", True,
-                      f"{len(fid_report.get('samples') or [])} 个采样一致")
-            elif fid.returncode == 1:
-                if not check("画面层与 composition 一致", False,
-                             f"{len(failed_t)} 个采样对不上：{failed_t[:6]}"
-                             f"（--workers 1 重渲后仍不一致，才是 composition 的问题）"):
-                    return stop()
-            else:
-                # 检查跑不起来（没有可用的 snapshot 通道）与「跑通了但内容不一致」不是一件事
-                note(f"画面一致性检查未能执行：{(fid.stderr or '')[-200:].strip() or '未知原因'}")
-        elif motion_engine == "remotion":
-            note("Remotion 工程：跳过 HyperFrames 逐帧快照对比，由 Remotion 门禁与静帧抽检覆盖")
-        else:
-            note("composition 不是 HyperFrames 工程（无 hyperframes.json）：跳过画面一致性检查")
+        if motion_engine == "remotion":
+            note("Remotion 工程：由 Remotion 门禁与静帧抽检覆盖")
     else:
         note("storyboard.json 按段直拼模式：无需整片动效 visuals.mp4 底片")
 
     raw_visual_path = visual_path
     demo_tmp_dir = None
     try:
-        # 2b) 按段分流拼合：优先使用统一执行分镜 storyboard.json，否则回退旧 visual-plan.json 实机演示拼合
+        # 2b) 按段分流拼合：使用统一执行分镜 storyboard.json
         if sb_doc is not None and sb_path is not None:
             if effective_mode == "split" and visual_audio_path is None:
                 splice_dest = out / f"{name}_画面成片.mp4"
@@ -1722,35 +1562,9 @@ def deliver(project: Path, visuals: Path | None, person: Path | None, audio: Pat
             report["segment_splice"] = splice_info
             eng_summary = ", ".join(f"{k}={v}" for k, v in splice_info["engine_counts"].items())
             check("分镜分段拼合", True, f"{splice_info['count']} 段按引擎分流拼合（{eng_summary}）")
-        else:
-            demo_segs = _load_demo_segments(project)
-            if demo_segs:
-                vis_dur_base = _duration(visual_path)
-                if vis_dur_base <= 0:
-                    vis_dur_base = max(s["t1"] for s in demo_segs)
-                if effective_mode == "split" and visual_audio_path is None:
-                    splice_dest = out / f"{name}_画面成片.mp4"
-                else:
-                    demo_tmp_dir = tempfile.TemporaryDirectory(prefix="craft-demo-visual-")
-                    splice_dest = Path(demo_tmp_dir.name) / f"{name}_画面成片.mp4"
-                try:
-                    spliced_visual, _, splice_info = _splice_demo_segments(
-                        project, visual_path, demo_segs, geo, out, name,
-                        person_path=None if no_person else person_path,
-                        vis_dur=vis_dur_base,
-                        visual_dest=splice_dest,
-                        emit_person_track=False,
-                    )
-                except RuntimeError as exc:
-                    check("实机演示同轨拼合", False, str(exc))
-                    return stop()
-                visual_path = spliced_visual
-                report["demo_splice"] = splice_info
-                check("实机演示同轨拼合", True,
-                      f"{splice_info['count']} 段高清原录屏已并入 {Path(splice_info['visual_track']).name}（屏幕清晰文字编码）")
 
         if effective_mode == "split":
-            # 3A) 默认分轨三件套交付：高码率人物成片（含声） + 画面成片（有声景时 -c:v copy 封装 + 同出 wav；无声景保持 0 音轨） + 导入空隙保护字幕
+            # 3A) 默认分轨三件套交付：高码率人物成片（含声） + 画面成片（有声景时 -c:v copy 无损封装；无声景保持 0 音轨） + 导入空隙保护字幕
             person_out = out / f"{name}_人物成片.mp4"
             visual_out = out / f"{name}_画面成片.mp4"
             vis_dur = _duration(visual_path)
@@ -1774,9 +1588,10 @@ def deliver(project: Path, visuals: Path | None, person: Path | None, audio: Pat
                 if not check("画面成片封装", proc_v.returncode == 0 and visual_out.is_file(),
                              (proc_v.stderr or "ok")[-300:] if proc_v.returncode != 0 else f"{visual_out.name}（-c:v copy + 声景）"):
                     return stop()
-                soundscape_out = out / f"{name}_画面音效轨.wav"
-                if not check("画面音效轨导出", _export_soundscape_wav(visual_audio_path, soundscape_out), soundscape_out.name):
-                    return stop()
+                if export_soundscape_wav:
+                    soundscape_out = out / f"{name}_画面音效轨.wav"
+                    if not check("画面音效轨导出", _export_soundscape_wav(visual_audio_path, soundscape_out), soundscape_out.name):
+                        return stop()
             elif visual_path.resolve() != visual_out.resolve():
                 v_cmd = [
                     "ffmpeg", "-y", "-v", "error",
@@ -1788,8 +1603,12 @@ def deliver(project: Path, visuals: Path | None, person: Path | None, audio: Pat
                 if not check("画面成片封装", proc_v.returncode == 0 and visual_out.is_file(),
                              (proc_v.stderr or "ok")[-300:] if proc_v.returncode != 0 else visual_out.name):
                     return stop()
+                if export_soundscape_wav:
+                    note("未检测到画面声景音轨，跳过独立 画面音效轨.wav 导出")
             else:
                 check("画面成片封装", visual_out.is_file(), visual_out.name)
+                if export_soundscape_wav:
+                    note("未检测到画面声景音轨，跳过独立 画面音效轨.wav 导出")
 
             # 4A) 核验分轨产物
             if visual_audio_path is not None:
@@ -1820,9 +1639,10 @@ def deliver(project: Path, visuals: Path | None, person: Path | None, audio: Pat
             split_inputs: dict[str, Path | None] = {
                 "visuals": raw_visual_path, "audio": audio_path, "person": person_path, "srt": srt_path,
             }
+            if visual_audio_path is not None:
+                split_inputs["visual_audio"] = visual_audio_path
             if soundscape_out is not None:
                 split_deliverables["visual_audio"] = str(soundscape_out)
-                split_inputs["visual_audio"] = visual_audio_path
             return _finalize_report(
                 project, edit_dir, out, name, report,
                 delivery_mode="split",
@@ -1930,7 +1750,9 @@ def main(argv=None) -> int:
     parser.add_argument("--person", type=Path, help="人物素材")
     parser.add_argument("--audio", type=Path, help="声音")
     parser.add_argument("--visual-audio", type=Path, default=None,
-                        help="画面声景音轨 WAV（分轨模式下无损封装进画面成片并同出 画面音效轨.wav；默认自动探测 edit/_engineering/soundscape.wav）")
+                        help="画面声景音轨 WAV（分轨模式下默认仅无损封装进画面成片，默认自动探测 edit/_engineering/soundscape.wav）")
+    parser.add_argument("--export-soundscape-wav", action="store_true",
+                        help="显式额外导出独立无损 <片名>_画面音效轨.wav（默认分轨三件套不额外导出该文件）")
     parser.add_argument("--srt", type=Path, help="字幕（默认外挂）")
     parser.add_argument("--out", type=Path, help="输出目录（默认 <project>/成品）")
     parser.add_argument("--burn-subtitles", dest="burn", action="store_true",
@@ -1938,7 +1760,7 @@ def main(argv=None) -> int:
     parser.add_argument("--no-person", action="store_true",
                         help="纯画面 + 旁白：不贴人物，画面层全幅交付")
     parser.add_argument("--mode", choices=("split", "composite"), default="split",
-                        help="交付模式：split（默认：人物成片 + 无声画面成片 + 空隙字幕三件套）或 composite（单轨合成）")
+                        help="交付模式：split（默认：人物成片 + 画面成片 + 字幕纯三件套）或 composite（单轨合成）")
     parser.add_argument("--composite", action="store_true",
                         help="显式合流开关：等效 --mode composite，把人物与画面合成单轨成片")
     parser.add_argument("--render", action="store_true",
@@ -1961,7 +1783,8 @@ def main(argv=None) -> int:
                    args.render, args.visuals_confirm_current,
                    mode=args.mode, composite=args.composite,
                    approve_in_chat=args.approve_in_chat, approval_note=args.approval_note,
-                   visual_audio=args.visual_audio)
+                   visual_audio=args.visual_audio,
+                   export_soundscape_wav=args.export_soundscape_wav)
 
 
 if __name__ == "__main__":

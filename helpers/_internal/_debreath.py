@@ -20,6 +20,8 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+from numpy.lib.stride_tricks import sliding_window_view
+from scipy import signal
 
 DEFAULT_FLOOR_DB = -62.0
 DEFAULT_MIN_GAIN = 0.015  # up to -36.5 dB attenuation so even -25 dBFS breaths reach -62 dBFS
@@ -73,6 +75,18 @@ def load_word_intervals(path: Path) -> list[tuple[float, float]]:
     return intervals
 
 
+def _lowpass_400hz_zero_phase(mono_f64: np.ndarray, sr: int) -> np.ndarray:
+    """Apply 2nd-order zero-phase Butterworth low-pass at 400 Hz (sosfiltfilt)."""
+    n_samples = len(mono_f64)
+    if n_samples < 4 or sr <= 0:
+        return mono_f64
+    cutoff = min(400.0, sr * 0.45)
+    sos = signal.butter(2, cutoff, btype="low", fs=sr, output="sos")
+    # sosfiltfilt default padlen is 3 * (2 * n_sections + 1) = 9; clamp for very short arrays
+    padlen = min(9, n_samples - 1)
+    return signal.sosfiltfilt(sos, mono_f64, padlen=padlen)
+
+
 def _compute_frame_features(
     mono_norm: np.ndarray,
     sr: int,
@@ -86,10 +100,8 @@ def _compute_frame_features(
         empty = np.zeros(0, dtype=np.float32)
         return empty, empty, empty, hop, win
 
-    freqs = np.fft.rfftfreq(n_samples, d=1.0 / sr)
-    spec = np.fft.rfft(mono_norm.astype(np.float64))
-    lp_gain = 1.0 / np.sqrt(1.0 + (freqs / 400.0) ** 4)
-    low_band = np.fft.irfft(spec * lp_gain, n=n_samples)
+    mono_f64 = np.asarray(mono_norm, dtype=np.float64)
+    low_band = _lowpass_400hz_zero_phase(mono_f64, sr)
 
     rms_db = np.empty(n_frames, dtype=np.float32)
     low_db = np.empty(n_frames, dtype=np.float32)
@@ -97,14 +109,27 @@ def _compute_frame_features(
 
     eps = 1e-9
     sr_scale = float(sr) / 48000.0
-    for fi in range(n_frames):
+    n_full = ((n_samples - win) // hop + 1) if n_samples >= win else 0
+    if n_full > 0:
+        f_seg = sliding_window_view(mono_f64, win)[::hop][:n_full]
+        f_low = sliding_window_view(low_band, win)[::hop][:n_full]
+        ms = np.einsum("ij,ij->i", f_seg, f_seg) / win
+        lms = np.einsum("ij,ij->i", f_low, f_low) / win
+        rms = np.sqrt(ms)
+        diff_sq = np.diff(mono_f64) ** 2
+        f_diff = sliding_window_view(diff_sq, win - 1)[::hop][:n_full]
+        dms = np.sum(f_diff, axis=1) / (win - 1)
+        rms_db[:n_full] = 20.0 * np.log10(rms + eps)
+        low_db[:n_full] = 20.0 * np.log10(np.sqrt(lms) + eps)
+        hf_ratio[:n_full] = (np.sqrt(dms) / (rms + eps)) * sr_scale
+
+    for fi in range(n_full, n_frames):
         s0 = fi * hop
         s1 = min(n_samples, s0 + win)
-        seg = mono_norm[s0:s1]
+        seg = mono_f64[s0:s1]
         lseg = low_band[s0:s1]
-        ms = float(np.mean(seg * seg))
+        rms = math.sqrt(float(np.mean(seg * seg)))
         lms = float(np.mean(lseg * lseg))
-        rms = math.sqrt(ms)
         dms = float(np.mean(np.diff(seg) ** 2)) if len(seg) > 1 else 0.0
         rms_db[fi] = 20.0 * math.log10(rms + eps)
         low_db[fi] = 20.0 * math.log10(math.sqrt(lms) + eps)
@@ -122,9 +147,13 @@ def analyze_pause_breaths(
     protected_intervals: list[tuple[float, float]] | None = None,
     word_pre_pad_ms: float = DEFAULT_WORD_PRE_PAD_MS,
     word_post_pad_ms: float = DEFAULT_WORD_POST_PAD_MS,
+    _precomputed_features: tuple[np.ndarray, np.ndarray, np.ndarray, int, int] | None = None,
 ) -> dict[str, Any]:
     """Detect protected speech, dilated speech mask, word protection, and genuine breathy >=140ms pause valleys."""
-    rms_db, low_db, hf_ratio, hop, win = _compute_frame_features(mono_norm, sr)
+    if _precomputed_features is not None:
+        rms_db, low_db, hf_ratio, hop, win = _precomputed_features
+    else:
+        rms_db, low_db, hf_ratio, hop, win = _compute_frame_features(mono_norm, sr)
     n_frames = len(rms_db)
     if n_frames == 0:
         empty_bool = np.zeros(0, dtype=bool)
@@ -165,16 +194,9 @@ def analyze_pause_breaths(
 
     pre_frames = max(1, int(round((PRE_DILATE_MS / 1000.0) * sr / hop)))
     post_frames = max(1, int(round((POST_DILATE_MS / 1000.0) * sr / hop)))
-    dilated = speech.copy()
-    for shift in range(-pre_frames, post_frames + 1):
-        if shift < 0:
-            k = -shift
-            if k < n_frames:
-                dilated[:-k] |= speech[k:]
-        elif shift > 0:
-            k = shift
-            if k < n_frames:
-                dilated[k:] |= speech[:-k]
+    # Asymmetric dilation: speech[j] spreads pre_frames left and post_frames right.
+    padded_sp = np.pad(speech, (post_frames, pre_frames), mode="constant", constant_values=False)
+    dilated = sliding_window_view(padded_sp, pre_frames + post_frames + 1).any(axis=1)
 
     word_mask = np.zeros(n_frames, dtype=bool)
     if protected_intervals:
@@ -297,6 +319,12 @@ def debreath_samples(
     """Attenuate >=140ms pause breath valleys while strictly preserving sample count and speech RMS."""
     if sr <= 0:
         raise ValueError(f"Sample rate must be positive, got {sr}")
+    if fade_ms < 0:
+        raise ValueError(f"fade_ms must be non-negative, got {fade_ms}")
+    if fade_ms / 2.0 >= PRE_DILATE_MS:
+        raise ValueError(
+            f"fade_ms/2 ({fade_ms / 2.0:.1f}ms) must stay strictly smaller than PRE_DILATE_MS ({PRE_DILATE_MS:.1f}ms)"
+        )
     pcm_arr = np.asarray(pcm)
     norm, kind, orig_ndim = _to_normalized_float(pcm_arr)
     n_samples = norm.shape[0]
@@ -310,14 +338,33 @@ def debreath_samples(
         }
 
     mono = norm.mean(axis=1)
-    detect_mono = mono if mask_mono is None else np.asarray(mask_mono, dtype=np.float64)
-    if len(detect_mono) != n_samples:
-        raise ValueError(f"mask_mono length {len(detect_mono)} != audio length {n_samples}")
+    mono_features = _compute_frame_features(mono, sr)
+    if mask_mono is None:
+        detect_mono = mono
+        detect_features = mono_features
+    else:
+        detect_mono = np.asarray(mask_mono, dtype=np.float64)
+        if len(detect_mono) != n_samples:
+            raise ValueError(f"mask_mono length {len(detect_mono)} != audio length {n_samples}")
+        detect_features = None
 
     analysis = analyze_pause_breaths(
         detect_mono, sr, adaptive=adaptive, protected_intervals=protected_intervals,
+        _precomputed_features=detect_features,
     )
-    rms_db, _, _, hop, win = _compute_frame_features(mono, sr)
+    if adaptive and not np.any(analysis["speech"]) and not protected_intervals:
+        return pcm_arr.copy(), {
+            "frames": n_samples,
+            "sample_rate": sr,
+            "channels": norm.shape[1],
+            "valleys_cleaned": 0,
+            "breath_valleys_before": 0,
+            "breath_valleys_after": 0,
+            "max_speech_delta_db": 0.0,
+            "mean_speech_delta_db": 0.0,
+            "skipped_reason": "no_speech_detected",
+        }
+    rms_db, _, _, hop, win = mono_features
     eval_mask = analysis["protected_eval_mask"]
     breath_spans = analysis["breath_valley_spans"]
     n_frames = len(rms_db)
@@ -332,61 +379,105 @@ def debreath_samples(
         }
 
     # Only attenuate genuine breathy airflow valleys; keep room tone & soft voiced tails at gain 1.0.
+    if not breath_spans:
+        return pcm_arr.copy(), {
+            "frames": n_samples,
+            "sample_rate": sr,
+            "channels": norm.shape[1],
+            "valleys_cleaned": 0,
+            "breath_valleys_before": analysis["breath_valleys"],
+            "breath_valleys_after": analysis["breath_valleys"],
+            "pause_breath_max_db_before": analysis["pause_breath_max_db"],
+            "pause_breath_max_db_after": analysis["pause_breath_max_db"],
+            "max_speech_delta_db": 0.0,
+            "mean_speech_delta_db": 0.0,
+        }
+
     active_dilated = np.ones(n_frames, dtype=bool)
     for st_i, en_i in breath_spans:
         active_dilated[st_i:en_i] = False
 
     # Hold local peak RMS across +/-20ms inside breath valleys so Hann fade-back never lifts breath tails.
     pad_r = max(1, int(round(0.020 * sr / hop)))
-    frame_gain = np.ones(n_frames, dtype=np.float64)
-    for fi in range(n_frames):
-        if not active_dilated[fi]:
-            lo = max(0, fi - pad_r)
-            hi = min(n_frames, fi + pad_r + 1)
-            local_mask = ~active_dilated[lo:hi]
-            local_rms = float(np.max(rms_db[lo:hi][local_mask]))
-            tg = 10.0 ** ((floor_db - local_rms) / 20.0)
-            frame_gain[fi] = min(1.0, max(min_gain, tg))
-
-    t_frames = np.arange(n_frames, dtype=np.float64) * hop + hop * 0.5
-    t_samples = np.arange(n_samples, dtype=np.float64)
-    sample_gain = np.interp(t_samples, t_frames, frame_gain)
+    valley_rms = np.where(~active_dilated, rms_db.astype(np.float64), -np.inf)
+    padded_v = np.pad(valley_rms, (pad_r, pad_r), mode="constant", constant_values=-np.inf)
+    local_max_rms = sliding_window_view(padded_v, 2 * pad_r + 1).max(axis=1)
+    with np.errstate(over="ignore", invalid="ignore"):
+        tg = np.power(10.0, (floor_db - local_max_rms) / 20.0)
+    frame_gain = np.where(~active_dilated, np.clip(tg, min_gain, 1.0), 1.0)
 
     k_len = max(3, int(round((fade_ms / 1000.0) * sr)) | 1)
+    half_k = k_len // 2
     hann = np.hanning(k_len)
     hann_sum = float(hann.sum())
     if hann_sum > 0:
         hann = hann / hann_sum
-    # Edge padding prevents artificial fade dips when speech starts at sample 0 or ends at N-1.
-    padded_gain = np.pad(sample_gain, pad_width=k_len // 2, mode="edge")
-    smooth_gain = np.convolve(padded_gain, hann, mode="valid")
-    np.clip(smooth_gain, min_gain, 1.0, out=smooth_gain)
 
-    out_norm = norm * smooth_gain[:, None]
-    out_pcm = _from_normalized_float(out_norm, kind, pcm_arr.dtype, orig_ndim)
+    # Merge affected sample spans (including Hann half-kernel support) and smooth only those slices.
+    raw_spans: list[tuple[int, int]] = []
+    for st_i, en_i in breath_spans:
+        s_lo = max(0, int(math.floor((st_i - 1) * hop + hop * 0.5)) - half_k - 2)
+        s_hi = min(n_samples, int(math.ceil(en_i * hop + hop * 0.5)) + half_k + 3)
+        if s_hi > s_lo:
+            if raw_spans and s_lo <= raw_spans[-1][1]:
+                raw_spans[-1] = (raw_spans[-1][0], max(raw_spans[-1][1], s_hi))
+            else:
+                raw_spans.append((s_lo, s_hi))
+
+    out_pcm = pcm_arr.copy()
+    out_mono = mono.copy()
+    t_frames = np.arange(n_frames, dtype=np.float64) * hop + hop * 0.5
+    for s_lo, s_hi in raw_spans:
+        ctx_lo = max(0, s_lo - half_k)
+        ctx_hi = min(n_samples, s_hi + half_k)
+        t_ctx = np.arange(ctx_lo, ctx_hi, dtype=np.float64)
+        seg_gain = np.interp(t_ctx, t_frames, frame_gain)
+        pad_left = half_k - (s_lo - ctx_lo)
+        pad_right = half_k - (ctx_hi - s_hi)
+        if pad_left > 0 or pad_right > 0:
+            seg_padded = np.pad(seg_gain, (pad_left, pad_right), mode="edge")
+        else:
+            seg_padded = seg_gain
+        if len(seg_gain) >= 1024 and k_len >= 16:
+            seg_smooth = signal.oaconvolve(seg_padded, hann, mode="valid")
+        else:
+            seg_smooth = np.convolve(seg_padded, hann, mode="valid")
+        np.clip(seg_smooth, min_gain, 1.0, out=seg_smooth)
+
+        seg_out_norm = norm[s_lo:s_hi] * seg_smooth[:, None]
+        seg_out_pcm = _from_normalized_float(seg_out_norm, kind, pcm_arr.dtype, orig_ndim)
+        out_pcm[s_lo:s_hi] = seg_out_pcm
+        seg_recheck, _, _ = _to_normalized_float(seg_out_pcm)
+        out_mono[s_lo:s_hi] = seg_recheck.mean(axis=1)
 
     if out_pcm.shape != pcm_arr.shape:
         raise DebreathInvariantError(
             f"Sample count / shape mismatch: {out_pcm.shape} != {pcm_arr.shape}"
         )
 
-    out_norm_recheck, _, _ = _to_normalized_float(out_pcm)
-    out_mono = out_norm_recheck.mean(axis=1)
-
     eps = 1e-9
-    sp_idx = np.flatnonzero(eval_mask)
-    delta_vals: list[float] = []
-    for fi in sp_idx:
-        s0 = int(fi) * hop
-        s1 = min(n_samples, s0 + win)
-        r_in = math.sqrt(float(np.mean(mono[s0:s1] ** 2)))
-        if r_in < 1e-6:
-            continue
-        r_out = math.sqrt(float(np.mean(out_mono[s0:s1] ** 2))) + eps
-        delta_vals.append(20.0 * math.log10(r_out / (r_in + eps)))
-
-    max_abs_delta = max((abs(x) for x in delta_vals), default=0.0)
-    mean_delta = (sum(delta_vals) / len(delta_vals)) if delta_vals else 0.0
+    # Outside raw_spans, out_mono == mono identically (delta == 0.0), so only check eval frames overlapping raw_spans.
+    affected_frames = np.zeros(n_frames, dtype=bool)
+    for s_lo, s_hi in raw_spans:
+        f_lo = max(0, (s_lo - win) // hop)
+        f_hi = min(n_frames, s_hi // hop + 1)
+        affected_frames[f_lo:f_hi] = True
+    sp_idx = np.flatnonzero(eval_mask & affected_frames)
+    if len(sp_idx) > 0:
+        delta_vals: list[float] = []
+        for fi in sp_idx:
+            s0 = int(fi) * hop
+            s1 = min(n_samples, s0 + win)
+            r_in = math.sqrt(float(np.mean(mono[s0:s1] ** 2)))
+            if r_in < 1e-6:
+                continue
+            r_out = math.sqrt(float(np.mean(out_mono[s0:s1] ** 2))) + eps
+            delta_vals.append(20.0 * math.log10(r_out / (r_in + eps)))
+        max_abs_delta = max((abs(x) for x in delta_vals), default=0.0)
+        mean_delta = (sum(delta_vals) / len(delta_vals)) if delta_vals else 0.0
+    else:
+        max_abs_delta = 0.0
+        mean_delta = 0.0
     if max_abs_delta > max_speech_delta_db:
         raise DebreathInvariantError(
             f"Protected speech RMS delta {max_abs_delta:.3f} dB exceeds {max_speech_delta_db:.3f} dB"
@@ -465,9 +556,12 @@ def debreath_wav(
     mask_mono = None
     if mask_wav is not None:
         m_pcm, m_sr, _ = _read_wav_pcm(mask_wav)
-        if m_sr == sr and len(m_pcm) == nf:
-            m_norm, _, _ = _to_normalized_float(m_pcm)
-            mask_mono = m_norm.mean(axis=1)
+        if m_sr != sr or len(m_pcm) != nf:
+            raise DebreathInvariantError(
+                f"mask_wav mismatch: {(m_sr, len(m_pcm))} != {(sr, nf)}"
+            )
+        m_norm, _, _ = _to_normalized_float(m_pcm)
+        mask_mono = m_norm.mean(axis=1)
 
     protected_intervals = kwargs.pop("protected_intervals", None)
     if protected_intervals is None and words_path is not None:

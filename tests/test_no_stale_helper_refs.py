@@ -225,6 +225,49 @@ class SkillRepoHygieneTests(unittest.TestCase):
         hits = find_retired_terms_as_active_defaults(ROOT)
         self.assertEqual(hits, [], "\n".join(hits))
 
+    def test_no_retired_script_imports_or_invocations(self):
+        """Active helpers must not import or invoke retired v3.2 scripts/assets."""
+        retired_modules = (
+            "auto_choreography", "import_svg_page", "encode_transparent",
+            "snapshot_input", "check_alpha", "check_overlay", "preview_layers",
+            "render_layer", "measure_offset", "mirror_edl", "check_motion",
+            "check_motion_targets", "check_render_env", "check_render_fidelity",
+            "check_script_hash", "live_preview", "studio_notes", "export_video",
+            "check_montage", "montage", "planners_modules_install",
+        )
+        retired_files = (
+            "auto_choreography.py", "generate-composition.py", "import_svg_page.py",
+            "align-visual-plan.py", "encode_transparent.py", "snapshot_input.py",
+            "svg-anim-engine.js", "composition-embed-bridge.js", "composition-studio-hook.js",
+            "gsap-3.14.2.min.js", "poster.html", "check_alpha.py", "check_overlay.py",
+            "preview_layers.py", "render_layer.py", "measure_offset.py", "mirror_edl.py",
+            "check_motion.py", "check_motion_targets.py", "check_render_env.py",
+            "check_render_fidelity.py", "check_script_hash.py", "live_preview.py",
+            "studio_notes.py", "export_video.py", "check_montage.py", "montage.py",
+            "planners_modules_install.py",
+        )
+        import_re = re.compile(
+            r"^\s*(?:import|from)\s+(?:" + "|".join(re.escape(m) for m in retired_modules) + r")\b"
+        )
+        file_re = re.compile(
+            r"(?<![A-Za-z0-9_/-])(?:" + "|".join(re.escape(f) for f in retired_files) + r")\b"
+        )
+        hits = []
+        for folder in (ROOT / "helpers", ROOT / "visual" / "scripts"):
+            if not folder.is_dir():
+                continue
+            for p in sorted(folder.rglob("*")):
+                if not p.is_file() or "__pycache__" in p.parts:
+                    continue
+                if p.suffix.lower() not in (".py", ".js", ".mjs", ".ts"):
+                    continue
+                if p.name == "check_review_template.py":
+                    continue
+                for idx, line in enumerate(p.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
+                    if import_re.search(line) or file_re.search(line):
+                        hits.append(f"{p.relative_to(ROOT)}:{idx}: {line.strip()}")
+        self.assertEqual(hits, [], "\n".join(hits))
+
     def test_negative_fixtures_catch_all_hygiene_violations(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

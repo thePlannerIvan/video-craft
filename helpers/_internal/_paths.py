@@ -1,6 +1,6 @@
 """项目路径的统一解析（合并地图 M3）。
 
-现状：`render_gate` / `live_stage` / `studio_notes` / `export_video` / `build_review`
+现状：`render_gate` / `live_stage` / `build_review`
 各自推断"项目根与剪辑目录"，规则略有出入——传错目录时不报错，只是识别成另一个目录。
 这里先建立唯一的解析，再逐个替换调用方（一次一处）。
 

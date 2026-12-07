@@ -23,8 +23,9 @@ import socket
 import socketserver
 import subprocess
 import sys
+import threading
 import time
-from typing import Literal
+from typing import Callable, Literal
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -42,7 +43,15 @@ STAGE_REL = "edit/_engineering/remotion-stage"
 ROOT_CANDIDATES = ("Root.tsx", "Root.ts", "Root.jsx", "Root.js")
 ENTRY_CANDIDATES = ("index.ts", "index.tsx", "index.js", "index.jsx")
 SKIP_HASH_DIRS = {"node_modules", "_render", "renders", "out", "build", ".git", ".cache"}
+DEFAULT_SERVE_IDLE_TIMEOUT = 1800.0
+ENV_SERVE_IDLE_TIMEOUT = "VIDEO_CRAFT_SERVE_IDLE_TIMEOUT"
+LOCK_FILE_NAME = "server.lock"
+PID_FILE_NAME = "server.pid"
 _SPAWNED_PROCS: dict[int, subprocess.Popen] = {}
+
+
+class StageLockError(RuntimeError):
+    """Raised when another live remotion_stage serve instance already holds the lock."""
 
 
 def _read_json(path: Path) -> dict | None:
@@ -83,23 +92,24 @@ def detect_motion_engine(
     explicit_composition: str | None = None,
     explicit_remotion: str | None = None,
 ) -> tuple[str | None, Path | None]:
-    """Deterministic engine auto-detection.
+    """Deterministic Remotion engine detection.
 
     Priority:
-      1. Explicit `remotion_dir` or `<project>/remotion/src/Root.*` -> ("remotion", dir)
-      2. `storyboard.json` or `recompose.json` `remotionDir` -> ("remotion", dir)
-      3. Explicit `composition` or `recompose.json` `composition` / `<project>/composition/index.html` -> ("hyperframes", dir)
+      1. Explicit `remotion_dir` or `explicit_composition` with `src/Root.*` -> ("remotion", dir)
+      2. `<project>/remotion/src/Root.*` -> ("remotion", dir)
+      3. `storyboard.json` or `recompose.json` `remotionDir` -> ("remotion", dir)
       4. Otherwise -> (None, None)
     """
     root = Path(project).expanduser().resolve()
     if root.name in {"edit", "remotion", "composition"} and root.parent.is_dir():
         root = root.parent
 
-    if explicit_remotion:
-        cand = Path(explicit_remotion).expanduser()
-        cand = (cand if cand.is_absolute() else (root / cand)).resolve()
-        if find_root_file(cand) is not None:
-            return "remotion", cand
+    for explicit in (explicit_remotion, explicit_composition):
+        if explicit:
+            cand = Path(explicit).expanduser()
+            cand = (cand if cand.is_absolute() else (root / cand)).resolve()
+            if find_root_file(cand) is not None:
+                return "remotion", cand
 
     default_remotion = root / "remotion"
     if find_root_file(default_remotion) is not None:
@@ -112,22 +122,6 @@ def detect_motion_engine(
             cand = (cand if cand.is_absolute() else (root / cand)).resolve()
             if find_root_file(cand) is not None:
                 return "remotion", cand
-
-    if explicit_composition:
-        comp = Path(explicit_composition).expanduser()
-        comp = (comp if comp.is_absolute() else (root / comp)).resolve()
-        if (comp / "index.html").is_file():
-            return "hyperframes", comp
-
-    if (root / "composition" / "index.html").is_file():
-        return "hyperframes", (root / "composition").resolve()
-
-    rc = _read_json(root / "recompose.json")
-    if isinstance(rc, dict) and isinstance(rc.get("composition"), str) and rc["composition"].strip():
-        cand = Path(rc["composition"].strip()).expanduser()
-        cand = (cand if cand.is_absolute() else (root / cand)).resolve()
-        if (cand / "index.html").is_file():
-            return "hyperframes", cand
 
     return None, None
 
@@ -425,20 +419,29 @@ export const Composition: React.FC<CompProps> = ({
       post({ type: "time", t: syncedT, paused: true });
     };
 
+    let userGesturedInStage = false;
+    let playerMuted = true;
+    const markUserGesture = () => {
+      userGesturedInStage = true;
+    };
+    window.addEventListener("pointerdown", markUserGesture, true);
+    window.addEventListener("keydown", markUserGesture, true);
+
     const hasUserActivation = () => {
       try {
+        if (userGesturedInStage) return true;
         const ua = typeof navigator !== "undefined" ? (navigator as any).userActivation : null;
-        return ua ? Boolean(ua.hasBeenActive) : false;
+        return ua ? Boolean(ua.isActive) : false;
       } catch {
-        return false;
+        return userGesturedInStage;
       }
     };
 
     const playNow = () => {
       const p = playerRef.current;
       if (!p) return;
-      if (!hasUserActivation() && typeof (p as any).mute === "function") {
-        try { (p as any).mute(); } catch {}
+      if (!userGesturedInStage && !playerMuted && typeof (p as any).mute === "function") {
+        try { (p as any).mute(); playerMuted = true; } catch {}
       }
       playing = true;
       try { p.play(); } catch {}
@@ -523,8 +526,15 @@ export const Composition: React.FC<CompProps> = ({
           const p = playerRef.current;
           if (p) {
             try {
-              if (data.muted) p.mute();
-              else if (hasUserActivation()) p.unmute();
+              if (data.muted) {
+                if (!playerMuted) {
+                  p.mute();
+                  playerMuted = true;
+                }
+              } else if (playerMuted && hasUserActivation()) {
+                p.unmute();
+                playerMuted = false;
+              }
             } catch {}
           }
           break;
@@ -540,6 +550,8 @@ export const Composition: React.FC<CompProps> = ({
 
     return () => {
       stopTick();
+      window.removeEventListener("pointerdown", markUserGesture, true);
+      window.removeEventListener("keydown", markUserGesture, true);
       window.removeEventListener("message", onMessage, false);
       if (pInst && typeof pInst.removeEventListener === "function") {
         pInst.removeEventListener("play", onPlay as any);
@@ -802,7 +814,12 @@ class _StageTCPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
 
 
-def _make_handler(stage_dir: Path, remotion_dir: Path):
+def _make_handler(
+    stage_dir: Path,
+    remotion_dir: Path,
+    *,
+    on_activity: Callable[[], None] | None = None,
+):
     public_dir = (remotion_dir / "public").resolve()
     stage_root = stage_dir.resolve()
     meta_file = stage_root / "stage-meta.json"
@@ -840,6 +857,8 @@ def _make_handler(stage_dir: Path, remotion_dir: Path):
             return _RouteTarget("not_found", message=f"Not found: {req_path}")
 
         def _handle_request(self, *, head_only: bool) -> None:
+            if on_activity is not None:
+                on_activity()
             route = self._resolve_get_route()
             if route.kind == "not_found":
                 self.send_error(404, route.message)
@@ -930,14 +949,212 @@ def _make_handler(stage_dir: Path, remotion_dir: Path):
     return Handler
 
 
-def _serve_loop(stage_dir: Path, remotion_dir: Path, port: int) -> int:
-    server = _StageTCPServer(("127.0.0.1", port), _make_handler(stage_dir, remotion_dir))
+def resolve_serve_idle_timeout(explicit: float | None = None) -> float:
+    """Resolve idle auto-exit timeout in seconds (default 1800s / 30min)."""
+    if explicit is not None:
+        return float(explicit)
+    raw = os.environ.get(ENV_SERVE_IDLE_TIMEOUT, "").strip()
+    if raw:
+        try:
+            return float(raw)
+        except ValueError:
+            pass
+    return DEFAULT_SERVE_IDLE_TIMEOUT
+
+
+def _read_lock_pid(lock_path: Path) -> int | None:
+    if not lock_path.is_file():
+        return None
     try:
-        server.serve_forever()
-    except KeyboardInterrupt:
+        raw = lock_path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    if not raw:
+        return None
+    try:
+        doc = json.loads(raw)
+        if isinstance(doc, dict) and doc.get("pid") is not None:
+            return int(doc["pid"])
+    except (ValueError, TypeError):
         pass
+    try:
+        return int(raw)
+    except ValueError:
+        return None
+
+
+def _acquire_stage_lock(
+    stage_dir: Path,
+    remotion_dir: Path,
+    port: int,
+    *,
+    replace: bool = False,
+) -> Path:
+    """Atomically acquire singleton PID lockfile for `stage_dir`, cleaning stale dead locks."""
+    stage_dir.mkdir(parents=True, exist_ok=True)
+    lock_path = stage_dir / LOCK_FILE_NAME
+    pid_path = stage_dir / PID_FILE_NAME
+    my_pid = os.getpid()
+
+    for _ in range(4):
+        payload = json.dumps(
+            {
+                "pid": my_pid,
+                "port": int(port),
+                "stageDir": str(stage_dir),
+                "remotionDir": str(remotion_dir),
+                "startedAt": time.time(),
+            },
+            ensure_ascii=False,
+        ) + "\n"
+        try:
+            fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+            try:
+                os.write(fd, payload.encode("utf-8"))
+            finally:
+                os.close(fd)
+            pid_path.write_text(f"{my_pid}\n", encoding="utf-8")
+            return lock_path
+        except FileExistsError:
+            existing_pid = _read_lock_pid(lock_path)
+            if existing_pid is not None and existing_pid != my_pid and _pid_alive(existing_pid):
+                if replace:
+                    _stop_pid(existing_pid)
+                else:
+                    raise StageLockError(
+                        f"Another remotion_stage serve instance (pid={existing_pid}) is already running for {stage_dir}"
+                    )
+            # Stale dead lock, corrupt lockfile, or replaced process: recover cleanly
+            lock_path.unlink(missing_ok=True)
+            if existing_pid is not None and pid_path.is_file():
+                try:
+                    if int(pid_path.read_text(encoding="utf-8").strip()) == existing_pid:
+                        pid_path.unlink(missing_ok=True)
+                except (OSError, ValueError):
+                    pass
+
+    raise StageLockError(f"Failed to acquire singleton lock at {lock_path}")
+
+
+def _release_stage_lock(stage_dir: Path, pid: int) -> None:
+    """Release lockfile, server.pid, and live-stage.json if owned by `pid`."""
+    lock_path = stage_dir / LOCK_FILE_NAME
+    if _read_lock_pid(lock_path) == pid:
+        lock_path.unlink(missing_ok=True)
+
+    pid_path = stage_dir / PID_FILE_NAME
+    if pid_path.is_file():
+        try:
+            if int(pid_path.read_text(encoding="utf-8").strip()) == pid:
+                pid_path.unlink(missing_ok=True)
+        except (OSError, ValueError):
+            pass
+
+    state_file = stage_dir.parent / "live-stage.json"
+    if state_file.is_file():
+        doc = _read_json(state_file)
+        if isinstance(doc, dict) and str(doc.get("pid") or "") == str(pid):
+            state_file.unlink(missing_ok=True)
+
+
+def _serve_loop(
+    stage_dir: Path,
+    remotion_dir: Path,
+    port: int,
+    *,
+    idle_timeout: float | None = None,
+    replace: bool = False,
+) -> int:
+    stage_dir = stage_dir.resolve()
+    remotion_dir = remotion_dir.resolve()
+    timeout_s = resolve_serve_idle_timeout(idle_timeout)
+    my_pid = os.getpid()
+
+    try:
+        _acquire_stage_lock(stage_dir, remotion_dir, port, replace=replace)
+    except StageLockError as exc:
+        print(f"✗ {exc}", file=sys.stderr)
+        return 1
+
+    activity_lock = threading.Lock()
+    last_activity = [time.monotonic()]
+    stop_event = threading.Event()
+
+    def _touch_activity() -> None:
+        with activity_lock:
+            last_activity[0] = time.monotonic()
+
+    server: _StageTCPServer | None = None
+    prev_sigterm = None
+    prev_sigint = None
+    is_main_thread = threading.current_thread() is threading.main_thread()
+
+    try:
+        server = _StageTCPServer(
+            ("127.0.0.1", port),
+            _make_handler(stage_dir, remotion_dir, on_activity=_touch_activity),
+        )
+        actual_port = int(server.server_address[1])
+        if actual_port != port:
+            (stage_dir / LOCK_FILE_NAME).write_text(
+                json.dumps(
+                    {
+                        "pid": my_pid,
+                        "port": actual_port,
+                        "stageDir": str(stage_dir),
+                        "remotionDir": str(remotion_dir),
+                        "startedAt": time.time(),
+                    },
+                    ensure_ascii=False,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+        def _request_shutdown(_signum=None, _frame=None) -> None:
+            if stop_event.is_set():
+                return
+            stop_event.set()
+            srv = server
+            if srv is not None:
+                threading.Thread(target=srv.shutdown, daemon=True).start()
+
+        if is_main_thread:
+            prev_sigterm = signal.getsignal(signal.SIGTERM)
+            prev_sigint = signal.getsignal(signal.SIGINT)
+            signal.signal(signal.SIGTERM, _request_shutdown)
+            signal.signal(signal.SIGINT, _request_shutdown)
+
+        if timeout_s > 0:
+            check_interval = min(5.0, max(0.02, timeout_s / 10.0))
+
+            def _watchdog() -> None:
+                while not stop_event.wait(check_interval):
+                    with activity_lock:
+                        idle_for = time.monotonic() - last_activity[0]
+                    if idle_for >= timeout_s:
+                        _request_shutdown()
+                        break
+
+            threading.Thread(target=_watchdog, name="vc-stage-idle-watchdog", daemon=True).start()
+
+        try:
+            server.serve_forever(poll_interval=0.25)
+        except KeyboardInterrupt:
+            _request_shutdown()
     finally:
-        server.server_close()
+        stop_event.set()
+        if is_main_thread:
+            if prev_sigterm is not None:
+                signal.signal(signal.SIGTERM, prev_sigterm)
+            if prev_sigint is not None:
+                signal.signal(signal.SIGINT, prev_sigint)
+        if server is not None:
+            try:
+                server.server_close()
+            except OSError:
+                pass
+        _release_stage_lock(stage_dir, my_pid)
     return 0
 
 
@@ -1004,7 +1221,8 @@ def start_or_reuse_stage(
     stage_dir = (project / STAGE_REL).resolve()
     meta = bundle_stage(project, remotion_dir, stage_dir, runtime_home=runtime_home)
 
-    pid_file = stage_dir / "server.pid"
+    pid_file = stage_dir / PID_FILE_NAME
+    lock_file = stage_dir / LOCK_FILE_NAME
     state_file = project / "edit/_engineering/live-stage.json"
     if state_file.is_file():
         old = _read_json(state_file)
@@ -1030,6 +1248,12 @@ def start_or_reuse_stage(
             _stop_pid(int(pid_file.read_text(encoding="utf-8").strip()))
         except (OSError, ValueError):
             pass
+        pid_file.unlink(missing_ok=True)
+
+    lock_pid = _read_lock_pid(lock_file)
+    if lock_pid is not None:
+        _stop_pid(lock_pid)
+        lock_file.unlink(missing_ok=True)
 
     use_port = _pick_free_port(port)
     log_path = stage_dir / "server.log"
@@ -1052,12 +1276,13 @@ def start_or_reuse_stage(
             start_new_session=True,
         )
     _SPAWNED_PROCS[proc.pid] = proc
-    pid_file.write_text(f"{proc.pid}\n", encoding="utf-8")
 
     server_url = f"http://127.0.0.1:{use_port}"
     deadline = time.time() + 15.0
     served_meta = None
     while time.time() < deadline:
+        if proc.poll() is not None:
+            break
         served_meta = fetch_stage_meta(server_url, timeout=1.0)
         if served_meta and served_meta.get("ok"):
             break
@@ -1069,7 +1294,7 @@ def start_or_reuse_stage(
             proc.wait(timeout=2)
         except subprocess.SubprocessError:
             pass
-        pid_file.unlink(missing_ok=True)
+        _release_stage_lock(stage_dir, proc.pid)
         raise RuntimeError(f"Remotion live-stage server failed to respond on {server_url} (check {log_path})")
 
     rel_comp = os.path.relpath(remotion_dir, project).replace(os.sep, "/")
@@ -1108,7 +1333,8 @@ def start_or_reuse_stage(
 def stop_stage(project: Path) -> int:
     project = project.resolve()
     stage_dir = project / STAGE_REL
-    pid_file = stage_dir / "server.pid"
+    pid_file = stage_dir / PID_FILE_NAME
+    lock_file = stage_dir / LOCK_FILE_NAME
     state_file = project / "edit/_engineering/live-stage.json"
     stopped = False
     reaped_pids: list[int] = []
@@ -1132,6 +1358,12 @@ def stop_stage(project: Path) -> int:
         except (OSError, ValueError):
             pass
         pid_file.unlink(missing_ok=True)
+    lock_pid = _read_lock_pid(lock_file)
+    if lock_pid is not None:
+        _stop_pid(lock_pid)
+        reaped_pids.append(lock_pid)
+        stopped = True
+    lock_file.unlink(missing_ok=True)
     for pid in reaped_pids:
         proc = _SPAWNED_PROCS.pop(pid, None)
         if proc is not None:
@@ -1149,9 +1381,26 @@ def main(argv: list[str] | None = None) -> int:
     p_serve.add_argument("--stage-dir", type=Path, required=True)
     p_serve.add_argument("--remotion-dir", type=Path, required=True)
     p_serve.add_argument("--port", type=int, required=True)
+    p_serve.add_argument(
+        "--idle-timeout",
+        type=float,
+        default=None,
+        help=f"Auto-exit after N idle seconds (default: ${ENV_SERVE_IDLE_TIMEOUT} or {int(DEFAULT_SERVE_IDLE_TIMEOUT)})",
+    )
+    p_serve.add_argument(
+        "--replace",
+        action="store_true",
+        help="Stop any existing serve instance holding the singleton lock for this stage-dir",
+    )
     args = ap.parse_args(argv)
     if args.cmd == "serve":
-        return _serve_loop(args.stage_dir.resolve(), args.remotion_dir.resolve(), args.port)
+        return _serve_loop(
+            args.stage_dir.resolve(),
+            args.remotion_dir.resolve(),
+            args.port,
+            idle_timeout=args.idle_timeout,
+            replace=args.replace,
+        )
     return 0
 
 

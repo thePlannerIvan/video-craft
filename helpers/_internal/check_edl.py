@@ -38,7 +38,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _words import load_words, text_of, words_inside  # noqa: E402
+from _words import load_words, normalize, text_of, words_inside  # noqa: E402
 from _edl import render_record  # noqa: E402
 from _silence import measure as measure_silence  # noqa: E402
 
@@ -146,14 +146,30 @@ def check(edit_dir: Path, max_pause: float = DEFAULT_MAX_PAUSE) -> dict:
             hard.append(f"range {i}: end <= start ({start:.3f}-{end:.3f})")
             kept.append([])
             continue
+        if r.get("speechless"):
+            kept.append([])
+            continue
         words = words_for(r["source"])
         inside = words_inside(words, start, end)
         kept.append(inside)
         if not inside:
             warn.append(f"range {i}: 没有完整词（{start:.3f}-{end:.3f}，{end - start:.2f}s）")
         smap = silence_for(r["source"])
-        for edge, label in ((start, "start"), (end, "end")):
-            hit = next((w for w in words if w["start"] < edge < w["end"]), None)
+        edge_kind_all = str(r.get("edgeKind") or "").strip().lower()
+        for edge, label, kind_key in (
+            (start, "start", "edgeKindStart"),
+            (end, "end", "edgeKindEnd"),
+        ):
+            edge_kind = str(r.get(kind_key) or edge_kind_all or "pause-cut").strip().lower()
+            hit = next(
+                (w for w in words if w["start"] + 0.015 < edge < w["end"] - 0.015 and normalize(w["text"])),
+                None,
+            )
+            if edge_kind == "word-splice":
+                if hit is not None:
+                    hard.append(f"range {i} {label} {edge:.3f} 词界精剪仍切在词内 「{hit['text']}」"
+                                f"({hit['start']:.2f}-{hit['end']:.2f})")
+                continue
             if smap is None:
                 # Measurement unavailable: say so and fall back to the word frame,
                 # which is the weaker test. Never silently pass.

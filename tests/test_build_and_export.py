@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-"""Unit tests for build_review.py and export_video.py."""
+"""Unit tests for build_review.py."""
 import json
-import os
 import shutil
 import sys
 import tempfile
@@ -11,10 +10,8 @@ from pathlib import Path
 HELPERS = Path(__file__).parents[1] / "helpers"
 sys.path.insert(0, str(HELPERS))
 sys.path.insert(0, str(HELPERS / "_internal"))
-sys.path.insert(0, str(HELPERS / "_internal"))
 
 import build_review
-import export_video
 
 
 class TestBuildReview(unittest.TestCase):
@@ -102,24 +99,6 @@ class TestBuildReview(unittest.TestCase):
         content = index_path.read_text(encoding="utf-8")
         self.assertIn("{{REVIEW_BRIDGE}}", content)
         self.assertIn("window.__REVIEW_DATA__", content)
-
-
-class TestExportVideo(unittest.TestCase):
-    def test_resolve_paths(self):
-        tmp_dir = Path(tempfile.mkdtemp(prefix="vc_test_export_")).resolve()
-        edit_dir = tmp_dir / "edit"
-        edit_dir.mkdir()
-        (edit_dir / "edl.json").write_text("{}", encoding="utf-8")
-
-        p_root, e_dir = export_video.resolve_project_paths(tmp_dir)
-        self.assertEqual(p_root, tmp_dir)
-        self.assertEqual(e_dir, edit_dir)
-
-        p_root2, e_dir2 = export_video.resolve_project_paths(edit_dir)
-        self.assertEqual(p_root2, tmp_dir)
-        self.assertEqual(e_dir2, edit_dir)
-
-        shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 if __name__ == "__main__":

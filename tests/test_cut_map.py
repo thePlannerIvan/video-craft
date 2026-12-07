@@ -203,7 +203,7 @@ class GateIntegrationTests(unittest.TestCase):
             "cut": {"durations": [6.0], "total_s": 6.0, "edl_sha256": digest},
         }), encoding="utf-8")
 
-        self.source_cues = [(0, 1500, "甲"), (2500, 3500, "乙"), (4500, 5500, "丙")]
+        self.source_cues = [(0, 1500, "甲"), (4200, 4800, "乙"), (5000, 5800, "丙")]
         write_srt(edit / "subtitles.srt", self.source_cues)
         self.payload = {
             "version": 1,

@@ -42,10 +42,15 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+from scipy import signal
 
 SR = 48000
 HERE = Path(__file__).resolve().parent
 SKILL_ROOT = HERE.parent
+INTERNAL_DIR = HERE / "_internal"
+if str(INTERNAL_DIR) not in sys.path:
+    sys.path.insert(0, str(INTERNAL_DIR))
+import _media_engine  # noqa: E402
 SFX_DIR = SKILL_ROOT / "assets" / "sfx"
 SFX_MANIFEST = SFX_DIR / "manifest.json"
 
@@ -97,6 +102,119 @@ def db_to_lin(db: float) -> float:
 
 def lin_to_db(lin: float) -> float:
     return 20.0 * math.log10(max(lin, 1e-12))
+
+
+_MAX_SFX_CACHE = 128
+_MAX_FULL_MEDIA_CACHE = 8
+_MAX_SEG_MEDIA_CACHE = 32
+_RAW_SFX_CACHE = _media_engine.ThreadSafeLRU(_MAX_SFX_CACHE)
+_FILTERED_SFX_CACHE = _media_engine.ThreadSafeLRU(_MAX_SFX_CACHE)
+_CLIP_SFX_CACHE = _media_engine.ThreadSafeLRU(_MAX_SFX_CACHE)
+_FULL_MEDIA_AUDIO_CACHE = _media_engine.ThreadSafeLRU(_MAX_FULL_MEDIA_CACHE)
+_SEG_MEDIA_AUDIO_CACHE = _media_engine.ThreadSafeLRU(_MAX_SEG_MEDIA_CACHE)
+
+
+def clear_caches() -> None:
+    """Clear process-level decoded SFX and media audio caches (primarily for testing)."""
+    for cache in (
+        _RAW_SFX_CACHE,
+        _FILTERED_SFX_CACHE,
+        _CLIP_SFX_CACHE,
+        _FULL_MEDIA_AUDIO_CACHE,
+        _SEG_MEDIA_AUDIO_CACHE,
+    ):
+        cache.clear()
+
+
+def _rbj_highpass(f0: float, q: float = 0.70710678) -> np.ndarray:
+    w0 = 2.0 * math.pi * f0 / SR
+    cw = math.cos(w0)
+    alpha = math.sin(w0) / (2.0 * q)
+    b0 = (1.0 + cw) / 2.0
+    b1 = -(1.0 + cw)
+    b2 = (1.0 + cw) / 2.0
+    a0 = 1.0 + alpha
+    a1 = -2.0 * cw
+    a2 = 1.0 - alpha
+    return np.array([[b0 / a0, b1 / a0, b2 / a0, 1.0, a1 / a0, a2 / a0]], dtype=np.float64)
+
+
+def _rbj_lowpass(f0: float, q: float = 0.70710678) -> np.ndarray:
+    w0 = 2.0 * math.pi * f0 / SR
+    cw = math.cos(w0)
+    alpha = math.sin(w0) / (2.0 * q)
+    b0 = (1.0 - cw) / 2.0
+    b1 = 1.0 - cw
+    b2 = (1.0 - cw) / 2.0
+    a0 = 1.0 + alpha
+    a1 = -2.0 * cw
+    a2 = 1.0 - alpha
+    return np.array([[b0 / a0, b1 / a0, b2 / a0, 1.0, a1 / a0, a2 / a0]], dtype=np.float64)
+
+
+def _rbj_peaking(f0: float, q: float, gain_db: float) -> np.ndarray:
+    amp = 10.0 ** (gain_db / 40.0)
+    w0 = 2.0 * math.pi * f0 / SR
+    cw = math.cos(w0)
+    alpha = math.sin(w0) / (2.0 * q)
+    b0 = 1.0 + alpha * amp
+    b1 = -2.0 * cw
+    b2 = 1.0 - alpha * amp
+    a0 = 1.0 + alpha / amp
+    a1 = -2.0 * cw
+    a2 = 1.0 - alpha / amp
+    return np.array([[b0 / a0, b1 / a0, b2 / a0, 1.0, a1 / a0, a2 / a0]], dtype=np.float64)
+
+
+def _rbj_highshelf(f0: float, gain_db: float, slope: float = 0.5) -> np.ndarray:
+    amp = 10.0 ** (gain_db / 40.0)
+    w0 = 2.0 * math.pi * f0 / SR
+    cw = math.cos(w0)
+    sw = math.sin(w0)
+    alpha = sw / 2.0 * math.sqrt((amp + 1.0 / amp) * (1.0 / slope - 1.0) + 2.0)
+    sq_a2 = 2.0 * math.sqrt(amp) * alpha
+    b0 = amp * ((amp + 1.0) + (amp - 1.0) * cw + sq_a2)
+    b1 = -2.0 * amp * ((amp - 1.0) + (amp + 1.0) * cw)
+    b2 = amp * ((amp + 1.0) + (amp - 1.0) * cw - sq_a2)
+    a0 = (amp + 1.0) - (amp - 1.0) * cw + sq_a2
+    a1 = 2.0 * ((amp - 1.0) - (amp + 1.0) * cw)
+    a2 = (amp + 1.0) - (amp - 1.0) * cw - sq_a2
+    return np.array([[b0 / a0, b1 / a0, b2 / a0, 1.0, a1 / a0, a2 / a0]], dtype=np.float64)
+
+
+_BED_SOS_BY_TIER: dict[str, np.ndarray] = {
+    "tier_a": np.vstack([
+        _rbj_highpass(80.0),
+        _rbj_peaking(1400.0, 0.85, -9.0),
+        _rbj_lowpass(2400.0),
+    ]),
+    "tier_b": np.vstack([
+        _rbj_highpass(65.0),
+        _rbj_lowpass(450.0),
+    ]),
+}
+
+
+def _apply_bed_eq(raw_seg: np.ndarray, tier: str) -> np.ndarray:
+    if len(raw_seg) == 0:
+        return raw_seg.copy()
+    sos = _BED_SOS_BY_TIER[tier]
+    return signal.sosfilt(sos, raw_seg.astype(np.float64), axis=0).astype(np.float32)
+
+
+def _decode_wav_fast(path: Path) -> np.ndarray | None:
+    """Fast stdlib WAV decoder for 48 kHz stereo 16-bit PCM files."""
+    if path.suffix.lower() != ".wav":
+        return None
+    try:
+        with wave.open(str(path), "rb") as wf:
+            if wf.getnchannels() != 2 or wf.getsampwidth() != 2 or wf.getframerate() != SR:
+                return None
+            raw = wf.readframes(wf.getnframes())
+    except (wave.Error, OSError):
+        return None
+    arr = np.frombuffer(raw, dtype="<i2").reshape(-1, 2).astype(np.float32) / 32768.0
+    return arr
 
 
 def apply_cosine_fades(buf: np.ndarray, fade_in_s: float, fade_out_s: float) -> np.ndarray:
@@ -268,6 +386,13 @@ def _run_ffmpeg(cmd: list[str], err_prefix: str = "ffmpeg failed") -> subprocess
 
 
 def has_audio_stream(path: Path) -> bool:
+    try:
+        from _probe import probe_media
+        info = probe_media(path)
+        if info.get("exists"):
+            return any(st.get("codec_type") == "audio" for st in (info.get("streams") or []))
+    except Exception:
+        pass
     proc = subprocess.run(
         [
             "ffprobe", "-v", "error", "-select_streams", "a:0",
@@ -279,6 +404,13 @@ def has_audio_stream(path: Path) -> bool:
 
 
 def probe_duration(path: Path) -> float:
+    try:
+        from _probe import probe_media
+        info = probe_media(path)
+        if info.get("duration") is not None:
+            return float(info["duration"])
+    except Exception:
+        pass
     proc = _run_ffmpeg(
         [
             "ffprobe", "-v", "error", "-show_entries", "format=duration",
@@ -493,29 +625,45 @@ def build_ambient_bed(
         },
     }
 
+    # Pre-count shared clip references so multi-cue shared sources are decoded once.
+    clip_use_counts: dict[tuple[str, int, int], int] = {}
+    resolved_clips: list[tuple[dict, str, str | None, Path | None, tuple[str, int, int] | None]] = []
     for shot in shots:
         if not isinstance(shot, dict) or shot.get("kind") not in FOOTAGE_KINDS:
             continue
         sid = str(shot.get("id") or "shot")
         override = _explicit_bed_tier(shot.get("soundBed"))
         if override == "mute":
-            summary["muted"] += 1
-            summary["shots"].append({"id": sid, "tier": "mute", "reason": "explicit"})
+            resolved_clips.append((shot, sid, override, None, None))
             continue
-
         raw_clip = shot.get("clip") or shot.get("material") or shot.get("source")
         if not isinstance(raw_clip, str) or not raw_clip.strip():
-            summary["muted"] += 1
-            summary["shots"].append({"id": sid, "tier": "mute", "reason": "no-clip"})
+            resolved_clips.append((shot, sid, "mute:no-clip", None, None))
             continue
         clip_path = _resolve_clip_path(raw_clip.strip(), sb_dir, project_root)
         if not clip_path.is_file():
             raise FileNotFoundError(f"Missing video clip for {sid}: {clip_path}")
-
         if not has_audio_stream(clip_path):
+            resolved_clips.append((shot, sid, "mute:no-audio", None, None))
+            continue
+        sig = _media_engine.file_signature(clip_path)
+        clip_use_counts[sig] = clip_use_counts.get(sig, 0) + 1
+        resolved_clips.append((shot, sid, override, clip_path, sig))
+
+    for shot, sid, override, clip_path, sig in resolved_clips:
+        if override == "mute":
+            summary["muted"] += 1
+            summary["shots"].append({"id": sid, "tier": "mute", "reason": "explicit"})
+            continue
+        if override == "mute:no-clip":
+            summary["muted"] += 1
+            summary["shots"].append({"id": sid, "tier": "mute", "reason": "no-clip"})
+            continue
+        if override == "mute:no-audio":
             summary["muted"] += 1
             summary["shots"].append({"id": sid, "tier": "mute", "reason": "no-audio-stream"})
             continue
+        assert clip_path is not None and sig is not None
 
         t0 = float(shot.get("startSec", 0.0))
         t1 = float(shot.get("endSec", t0))
@@ -524,7 +672,28 @@ def build_ambient_bed(
             continue
         ci = float(shot.get("clipIn") if shot.get("clipIn") is not None else (shot.get("in") or 0.0))
 
-        raw_seg = decode_ffmpeg(clip_path, ss=ci, dur=dur)
+        raw_seg: np.ndarray | None = None
+        if clip_use_counts.get(sig, 0) >= 2:
+            full_audio = _FULL_MEDIA_AUDIO_CACHE.get(sig)
+            if full_audio is None:
+                try:
+                    clip_dur = probe_duration(clip_path)
+                except Exception:
+                    clip_dur = 0.0
+                if 0.0 < clip_dur <= 180.0:
+                    full_audio = decode_ffmpeg(clip_path)
+                    _FULL_MEDIA_AUDIO_CACHE.put(sig, full_audio)
+            if full_audio is not None:
+                i0 = max(0, int(round(ci * SR)))
+                i1 = min(len(full_audio), i0 + int(round(dur * SR)))
+                raw_seg = full_audio[i0:i1]
+        if raw_seg is None:
+            seg_key = (sig[0], sig[1], sig[2], round(ci, 4), round(dur, 4))
+            raw_seg = _SEG_MEDIA_AUDIO_CACHE.get(seg_key)
+            if raw_seg is None:
+                raw_seg = decode_ffmpeg(clip_path, ss=ci, dur=dur)
+                _SEG_MEDIA_AUDIO_CACHE.put(seg_key, raw_seg)
+
         tier, metrics = (override, {"override": True}) if override else classify_broll_segment(raw_seg)
         if tier == "mute":
             summary["muted"] += 1
@@ -532,7 +701,7 @@ def build_ambient_bed(
             continue
 
         cfg = tier_cfg[tier]
-        seg = decode_ffmpeg(clip_path, af_filter=cfg["af"], ss=ci, dur=dur)
+        seg = _apply_bed_eq(raw_seg, tier)
         if len(seg) < 100:
             summary["muted"] += 1
             continue
@@ -578,6 +747,29 @@ def _resolve_cue_path(sound_id_or_path: str, base_dir: Path, catalog: dict[str, 
     raise FileNotFoundError(f"Missing SFX asset: {sound_id_or_path}")
 
 
+def _load_filtered_sfx_base(path: Path, lowpass_hz: int | None) -> np.ndarray:
+    sig = _media_engine.file_signature(path)
+    lp_key = int(lowpass_hz) if lowpass_hz is not None else None
+    filt_key = (sig[0], sig[1], sig[2], lp_key)
+    cached = _FILTERED_SFX_CACHE.get(filt_key)
+    if cached is not None:
+        return cached
+
+    raw = _RAW_SFX_CACHE.get(sig)
+    if raw is None:
+        fast = _decode_wav_fast(path)
+        raw = fast if fast is not None else decode_ffmpeg(path)
+        _RAW_SFX_CACHE.put(sig, raw)
+
+    sos_parts: list[np.ndarray] = []
+    if lp_key is not None:
+        sos_parts.append(_rbj_lowpass(float(lp_key)))
+    sos_parts.append(_rbj_highshelf(4500.0, -4.0, slope=0.5))
+    filtered = signal.sosfilt(np.vstack(sos_parts), raw.astype(np.float64), axis=0).astype(np.float32)
+    _FILTERED_SFX_CACHE.put(filt_key, filtered)
+    return filtered
+
+
 def load_sfx_clip(
     path: Path,
     trim_start: float = 0.0,
@@ -588,12 +780,22 @@ def load_sfx_clip(
     target_peak_db: float = -20.5,
 ) -> np.ndarray:
     """Decode built-in SFX with high-shelf sibilance softening (`4500 Hz -4 dB`) and safe peak."""
-    filters: list[str] = []
-    if lowpass_hz is not None:
-        filters.append(f"lowpass=f={int(lowpass_hz)}")
-    filters.append("highshelf=f=4500:g=-4")
-    arr = decode_ffmpeg(path, af_filter=",".join(filters))
+    sig = _media_engine.file_signature(path)
+    lp_key = int(lowpass_hz) if lowpass_hz is not None else None
+    clip_key = (
+        sig[0], sig[1], sig[2],
+        round(float(trim_start), 6),
+        None if trim_dur is None else round(float(trim_dur), 6),
+        lp_key,
+        round(float(fade_in), 6),
+        round(float(fade_out), 6),
+        round(float(target_peak_db), 4),
+    )
+    cached_clip = _CLIP_SFX_CACHE.get(clip_key)
+    if cached_clip is not None:
+        return cached_clip.copy()
 
+    arr = _load_filtered_sfx_base(path, lp_key)
     s0 = max(0, int(round(trim_start * SR)))
     s1 = min(len(arr), s0 + int(round(trim_dur * SR))) if trim_dur is not None else len(arr)
     arr = arr[s0:s1].copy()
@@ -604,7 +806,8 @@ def load_sfx_clip(
     pk = float(np.max(np.abs(arr)))
     if pk > 1e-8:
         arr *= db_to_lin(target_peak_db) / pk
-    return arr
+    _CLIP_SFX_CACHE.put(clip_key, arr)
+    return arr.copy()
 
 
 def _expand_shot_cues(shot: dict, total_sec: float) -> list[dict]:

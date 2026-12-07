@@ -41,6 +41,7 @@ Schema（`edit/cut-map.json`，路径相对项目根或绝对）：
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 from _timecode import parse_srt_file
@@ -82,20 +83,26 @@ def cuts_ms(payload: dict) -> list[tuple[int, int]]:
     for item in items:
         if not isinstance(item, (list, tuple)) or len(item) != 2:
             continue
-        out.append((int(round(float(item[0]) * 1000)),
-                    int(round(float(item[1]) * 1000))))
+        try:
+            s_val, e_val = float(item[0]), float(item[1])
+        except (TypeError, ValueError):
+            continue
+        if not (math.isfinite(s_val) and math.isfinite(e_val)):
+            continue
+        out.append((int(round(s_val * 1000)),
+                    int(round(e_val * 1000))))
     return sorted(out)
 
 
 def limit_ms(payload: dict) -> int | None:
     value = payload.get("masterDuration")
-    if value is None:
+    if value is None or isinstance(value, bool):
         return None
     try:
         seconds = float(value)
     except (TypeError, ValueError):
         return None
-    return int(round(seconds * 1000)) if seconds > 0 else None
+    return int(round(seconds * 1000)) if math.isfinite(seconds) and seconds > 0 else None
 
 
 def expected_film_duration_s(payload: dict) -> float | None:
@@ -175,6 +182,9 @@ def validate(payload: dict, project_root: Path, *, check_files: bool = True) -> 
             start, end = float(item[0]), float(item[1])
         except (TypeError, ValueError):
             problems.append(f"{CUT_MAP_NAME} cuts[{index}] 不是数字：{item!r}")
+            continue
+        if not (math.isfinite(start) and math.isfinite(end)):
+            problems.append(f"{CUT_MAP_NAME} cuts[{index}] 必须是有限数字：{item!r}")
             continue
         if not (end > start):
             problems.append(f"{CUT_MAP_NAME} cuts[{index}] end({end}) 必须大于 start({start})")
@@ -259,6 +269,12 @@ def verify_srt_pair(source: Path, film: Path, payload: dict,
                             f"剪后「{_cue_text(after)[:18]}」——二次剪只重算时间")
             continue
         want_start, want_end = remap_cue(before["startMs"], before["endMs"], cuts, limit)
+        if before["endMs"] > before["startMs"] and want_end <= want_start:
+            problems.append(
+                f"第 {index} 条字幕被剪切窗口完全吞没（剪后零时长）："
+                f"剪前 {before['startMs'] / 1000:.3f}-{before['endMs'] / 1000:.3f}s"
+                "——请删除或移出该条字幕，不应在成片中输出零时长空条")
+            continue
         if abs(after["startMs"] - want_start) > tolerance_ms or abs(after["endMs"] - want_end) > tolerance_ms:
             problems.append(
                 f"第 {index} 条时间对不上 cut-map：剪后 "

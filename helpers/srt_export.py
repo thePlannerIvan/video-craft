@@ -226,9 +226,15 @@ def _load_timeline_words(edit_dir: Path, edl_path: Path | None = None,
 
     transcript_hashes: dict[str, str] = {}
     transcript_cache: dict[str, dict] = {}
+    spoken_sources = {
+        item["source"] for item in edl["ranges"]
+        if not item.get("speechless")
+    }
     for source_name in edl["sources"]:
         transcript_path = transcripts_dir / f"{source_name}.json"
         if not transcript_path.exists():
+            if source_name not in spoken_sources:
+                continue
             _fail(f"no transcript for source {source_name}: {transcript_path}")
         transcript_hashes[source_name] = _sha256(transcript_path)
         try:
@@ -249,7 +255,8 @@ def _load_timeline_words(edit_dir: Path, edl_path: Path | None = None,
         if speed <= 0:
             _fail(f"EDL range {segment_index} has non-positive speed")
         duration = measured[segment_index] if measured else (end - start) / speed
-        segment_words = _words_in_range(transcript_cache[source_name], start, end)
+        is_speechless = bool(item.get("speechless"))
+        segment_words = [] if is_speechless else _words_in_range(transcript_cache[source_name], start, end)
         corrected_words = []
         for word in segment_words:
             correction = corrections.get((source_name, int(word["transcript_index"])))
@@ -270,6 +277,7 @@ def _load_timeline_words(edit_dir: Path, edl_path: Path | None = None,
             "output_start": round(output_offset, 6),
             "output_end": round(output_offset + duration, 6),
             "word_count": len(segment_words),
+            **({"speechless": True} if is_speechless else {}),
         }
         segments.append(segment_record)
         for word_index, word in enumerate(segment_words):
@@ -350,7 +358,8 @@ def _article_from_words(words: list[dict], segments: list[dict]) -> str:
     by_segment: dict[int, list[str]] = {}
     for word in words:
         by_segment.setdefault(int(word["segment"]), []).append(word["text"])
-    paragraphs = [_join_tokens(by_segment.get(int(segment["index"]), [])) for segment in segments]
+    spoken_segments = [s for s in segments if not s.get("speechless")]
+    paragraphs = [_join_tokens(by_segment.get(int(segment["index"]), [])) for segment in spoken_segments]
     return "\n\n".join(paragraphs).strip() + "\n"
 
 
@@ -447,12 +456,13 @@ def _match_lines(words: list[dict], segments: list[dict], line_blocks: list[list
     words_by_segment: dict[int, list[dict]] = {}
     for word in words:
         words_by_segment.setdefault(int(word["segment"]), []).append(word)
+    spoken_segments = [s for s in segments if not s.get("speechless")]
     cues: list[dict] = []
-    for segment in segments:
+    for block_idx, segment in enumerate(spoken_segments):
         segment_index = int(segment["index"])
         segment_words = words_by_segment.get(segment_index, [])
         position = 0
-        for line_index, line in enumerate(line_blocks[segment_index]):
+        for line_index, line in enumerate(line_blocks[block_idx]):
             if _content_len(line) > MAX_CONTENT_CHARS:
                 _fail(
                     f"semantic line {segment_index + 1}.{line_index + 1} has "
@@ -542,13 +552,17 @@ def apply_import_gaps(cues: list[dict]) -> int:
     fixed = 0
     for i, cue in enumerate(cues[:-1]):
         nxt = cues[i + 1]["start"]
+        if cue["start"] >= nxt:
+            raise ValueError(f"cue {i} start ({cue['start']}) >= next cue start ({nxt})")
         original = cue["end"]
         end = cue["end"] - SRT_GAP_TRIM_S
         if nxt - end < SRT_MIN_GAP_S:
             end = nxt - SRT_MIN_GAP_S
         end = max(end, min(cue["start"] + SRT_MIN_CUE_S, nxt - SRT_MIN_GAP_S))
         if end <= cue["start"]:
-            end = cue["start"] + 0.01
+            end = min(cue["start"] + 0.01, (cue["start"] + nxt) / 2.0)
+        if end > nxt:
+            end = nxt
         if abs(end - original) > 1e-9:
             cue["end"] = end
             fixed += 1
@@ -569,7 +583,8 @@ def build_article_srt(edit_dir: Path, edl_path: Path | None = None,
     words_file = _words_contract_path(edit_dir, words_path)
     _assert_lock(edit_dir, stored, article_file, words_file)
     lines_file = (lines_path or (edit_dir / LINES_NAME)).resolve()
-    line_blocks = _parse_line_blocks(lines_file, len(stored["segments"]))
+    spoken_count = sum(1 for s in stored["segments"] if not s.get("speechless"))
+    line_blocks = _parse_line_blocks(lines_file, spoken_count)
     if _match_text("\n".join(line for block in line_blocks for line in block)) != _match_text(article):
         _fail(f"{lines_file.name} does not cover the locked article exactly; re-split from the article")
     cues = _match_lines(words, stored["segments"], line_blocks)
@@ -619,7 +634,8 @@ def check_article_srt(edit_dir: Path, edl_path: Path | None = None,
     words_file = _words_contract_path(edit_dir, words_path)
     _assert_lock(edit_dir, stored, article_file, words_file)
     lines_file = (lines_path or (edit_dir / LINES_NAME)).resolve()
-    blocks = _parse_line_blocks(lines_file, len(stored["segments"]))
+    spoken_count = sum(1 for s in stored["segments"] if not s.get("speechless"))
+    blocks = _parse_line_blocks(lines_file, spoken_count)
     expected_cues = _match_lines(words, stored["segments"], blocks)
     expected_text = [_clean_text(cue["line"]) for cue in expected_cues]
     output_file = (out_path or (edit_dir / SRT_NAME)).resolve()

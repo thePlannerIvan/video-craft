@@ -5,7 +5,7 @@
 2026-11 的画框工具第一次做出来时，预览用「4:3 按高铺满、裁两侧」，渲染用
 `min(画布宽/素材宽, 带高/素材高)`（contain，整幅可见）。两份口径差一次裁切，
 预览就不再是成片的预览——而预览的全部意义是「所见即成片」。所以落位只留这一处：
-`fit_in_band()` 是唯一实现，`montage.py` 的渲染与 `frame.py` 的预览都调它。
+`fit_in_band()` 是唯一实现，供统一分镜与交付共享。
 
 口径（竖屏 1080×1920、素材带 320–1440 为例）
 ---------------------------------------------
@@ -64,30 +64,46 @@ def box_intersects(a: dict[str, Any], b: dict[str, Any]) -> bool:
 
 
 def compute_stage_box(canvas: dict[str, int], person: dict[str, int], caption: dict[str, int]) -> dict[str, int]:
-    """Compute safe main visual stage rectangle excluding personSlot and bottom captionSafe."""
-    cw, ch = int(canvas["w"]), int(canvas["h"])
-    stage_y = 0
-    stage_bottom = min(ch, int(caption["y"])) if (int(caption["h"]) > 0 and int(caption["y"]) >= ch // 2) else ch
-    stage_x, stage_w = 0, cw
+    """Compute maximal safe main visual stage rectangle strictly disjoint from personSlot & captionSafe."""
+    cw, ch = max(0, int(canvas["w"])), max(0, int(canvas["h"]))
+    ax1, ay1, ax2, ay2 = 0, 0, cw, ch
+
+    cap_w, cap_h = int(caption["w"]), int(caption["h"])
+    cap_x, cap_y = int(caption["x"]), int(caption["y"])
+    if cap_w > 0 and cap_h > 0:
+        cx1, cy1 = max(ax1, cap_x), max(ay1, cap_y)
+        cx2, cy2 = min(ax2, cap_x + cap_w), min(ay2, cap_y + cap_h)
+        if cx2 > cx1 and cy2 > cy1:
+            if (cy1 + cy2) >= ch:
+                ay2 = min(ay2, cy1)
+            else:
+                ay1 = max(ay1, cy2)
+    ay2 = max(ay1, ay2)
 
     pw, ph = int(person["w"]), int(person["h"])
     px, py = int(person["x"]), int(person["y"])
-    if pw > 0 and ph > 0 and pw < cw:
-        if ph >= stage_bottom * 0.5:
-            if px <= max(16, int(cw * 0.25)):
-                stage_x = min(cw, px + pw)
-                stage_w = max(0, cw - stage_x)
-            elif px + pw >= cw - max(16, int(cw * 0.25)):
-                stage_x = 0
-                stage_w = max(0, px)
-        elif py + ph <= stage_bottom * 0.45:
-            stage_y = min(stage_bottom, py + ph)
+    if pw > 0 and ph > 0:
+        px1 = max(ax1, px)
+        py1 = max(ay1, py)
+        px2 = min(ax2, px + pw)
+        py2 = min(ay2, py + ph)
+        if px2 > px1 and py2 > py1:
+            # Candidate maximal disjoint rectangles inside [ax1..ax2, ay1..ay2],
+            # tie-broken in order: Right > Bottom > Left > Top.
+            candidates = [
+                (px2, ay1, max(0, ax2 - px2), max(0, ay2 - ay1)),
+                (ax1, py2, max(0, ax2 - ax1), max(0, ay2 - py2)),
+                (ax1, ay1, max(0, px1 - ax1), max(0, ay2 - ay1)),
+                (ax1, ay1, max(0, ax2 - ax1), max(0, py1 - ay1)),
+            ]
+            best = max(candidates, key=lambda r: r[2] * r[3])
+            return {"x": int(best[0]), "y": int(best[1]), "w": int(best[2]), "h": int(best[3])}
 
     return {
-        "x": int(stage_x),
-        "y": int(stage_y),
-        "w": max(0, int(stage_w)),
-        "h": max(0, int(stage_bottom - stage_y)),
+        "x": int(ax1),
+        "y": int(ay1),
+        "w": max(0, int(ax2 - ax1)),
+        "h": max(0, int(ay2 - ay1)),
     }
 
 
@@ -165,7 +181,22 @@ def resolve_project_frame(project: Path | str | None = None, *, frame_tokens: di
 
     person = normalize_box(raw.get("personSlot") or raw.get("person"), person_fallback)
     caption = normalize_box(raw.get("captionSafe") or raw.get("caption"), cap_fallback)
-    stage = compute_stage_box(canvas, person, caption)
+    explicit_stage = raw.get("stageBox") if isinstance(raw.get("stageBox"), dict) else (
+        raw.get("stage") if isinstance(raw.get("stage"), dict) else None
+    )
+    if explicit_stage and all(k in explicit_stage for k in ("x", "y", "w", "h")):
+        cand_stage = normalize_box(explicit_stage, {"x": 0, "y": 0, "w": 0, "h": 0})
+        if (cand_stage["w"] > 0 and cand_stage["h"] > 0
+                and cand_stage["x"] >= 0 and cand_stage["y"] >= 0
+                and cand_stage["x"] + cand_stage["w"] <= w
+                and cand_stage["y"] + cand_stage["h"] <= h
+                and not box_intersects(cand_stage, person)
+                and not box_intersects(cand_stage, caption)):
+            stage = cand_stage
+        else:
+            stage = compute_stage_box(canvas, person, caption)
+    else:
+        stage = compute_stage_box(canvas, person, caption)
 
     return {
         "width": w,
@@ -189,8 +220,8 @@ def fit_in_band(src_w: int, src_h: int, canvas_w: int, band_h: int) -> tuple[int
     """
     if src_w <= 0 or src_h <= 0:
         raise ValueError(f"素材尺寸不合法：{src_w}×{src_h}")
-    if canvas_w <= 0 or band_h <= 0:
-        raise ValueError(f"目标区域不合法：{canvas_w}×{band_h}")
+    if canvas_w < 2 or band_h < 2:
+        raise ValueError(f"目标区域至少 2×2（需要偶数 yuv420p 编码）：{canvas_w}×{band_h}")
     scale = min(canvas_w / src_w, band_h / src_h)
     fw = max(2, int(src_w * scale) // 2 * 2)
     fh = max(2, int(src_h * scale) // 2 * 2)

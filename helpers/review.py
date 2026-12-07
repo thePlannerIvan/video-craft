@@ -18,7 +18,7 @@
 3. **运行时判据通过**（`check_review_playable.py`）：挂上哪条播放通道、时间轴真的构建了、
    时长相符、能 seek 出画面、有声音且未静音。
 
-两个"分层失败"的设计：静态契约红 → 修 composition；运行时红 → 修审阅装配/媒体通道。
+两个"分层失败"的设计：静态契约红 → 修 Remotion 工程；运行时红 → 修审阅装配/媒体通道。
 调用者不需要知道这件事由五个脚本完成。
 """
 from __future__ import annotations
@@ -84,7 +84,7 @@ def _json_tail(text: str) -> dict:
 
 
 # 时长相容性检查，不承担工程身份判定；身份由 live_stage 的路由核验证据提供。
-# 用 2s 而不是 0.5s，是因为同一份工程的 composition data-duration 与 timeline 允许有小漂移
+# 用 2s 而不是 0.5s，是因为同一份工程的 Remotion 舞台时长与 timeline 允许有小漂移
 # （V2 实测 354.85 vs 354.10 = 0.75s）；真正的"端错工程"是十几秒级（V1 367.61 vs V2 354.10）。
 SAME_PROJECT_TOLERANCE = 2.0
 # 超过这个差值就值得警告（不是错工程，但会让交付核验对不上）
@@ -100,8 +100,7 @@ def _same_project(expected: float | None, served: float | None,
 
 
 def _served_timeline_duration(stage_url: str, *, info: dict | None = None) -> float | None:
-    """从服务端元数据（Remotion）或编译服务端出来的 composition HTML 读时长。"""
-    import re
+    """从 Remotion 活舞台服务端元数据读时长。"""
     import urllib.request
     if info and info.get("engine") == "remotion":
         if isinstance(info.get("duration"), (int, float)) and info["duration"] > 0:
@@ -115,29 +114,14 @@ def _served_timeline_duration(stage_url: str, *, info: dict | None = None) -> fl
                         return float(meta["duration"])
             except Exception:
                 pass
-    if not stage_url:
-        return None
-    try:
-        with urllib.request.urlopen(stage_url, timeout=8) as resp:
-            html = resp.read().decode("utf-8", "replace")
-    except Exception:
-        return None
-    m = re.search(r'data-composition-id="[^"]*"[^>]*data-duration="([0-9.]+)"', html) \
-        or re.search(r'data-duration="([0-9.]+)"', html)
-    if not m:
-        return None
-    try:
-        return float(m.group(1))
-    except ValueError:
-        return None
+    return None
 
 
 def resolve_review_mode(project: Path, final_cut: bool = False) -> str:
     """这个工程该按哪种形态审：`recompose`（工程态）还是 `final-cut`（成片态）。
 
-    page 十步页已退休，但「没有动效源的工程」不等于「没东西可审」：蒙太奇项目
-    （`edit/montage-plan.json`）、仅含预渲染/直切视频的 `storyboard.json` 和只渲好了成片的
-    项目，审的就是那份成片；含 Remotion (`remotion/src/Root.tsx`) 或旧 `composition/index.html` 的走活舞台工程态。
+    page 十步页已退休：仅含预渲染/直切视频的 `storyboard.json` 和只渲好了成片的
+    项目，审的就是那份成片；含 Remotion (`remotion/src/Root.tsx`) 的走活舞台工程态。
     """
     import remotion_stage
     engine, _ = remotion_stage.detect_motion_engine(project)
@@ -148,10 +132,8 @@ def resolve_review_mode(project: Path, final_cut: bool = False) -> str:
     if final_cut:
         return "final-cut"
     if (project / "storyboard.json").is_file() or (project / "edit" / "storyboard.json").is_file():
-        return "recompose" if engine in ("remotion", "hyperframes") else "final-cut"
-    if (project / "edit" / "montage-plan.json").is_file():
         return "final-cut"
-    print("✗ 这个工程既没有 recompose.json / storyboard.json 也没有 edit/montage-plan.json —— "
+    print("✗ 这个工程既没有 remotion/src/Root.tsx、recompose.json 也没有 storyboard.json —— "
           "审阅页只支持活舞台工程态或成片态（final-cut）。", file=sys.stderr)
     print(f"  · 有 recompose 工程：先跑 python3 helpers/_internal/recompose_plan.py init {project}", file=sys.stderr)
     print("  · 有统一执行分镜：先跑 python3 helpers/film.py init " + str(project), file=sys.stderr)
@@ -220,33 +202,18 @@ def review(project: Path, open_surface: bool = True, live: bool = True,
     if live:
         code, out = _run([str(INTERNAL / "check_live_stage.py"), str(project)])
         if not step("活舞台契约（静态）", code == 0, out.strip().splitlines()[-1] if out.strip() else "",
-                    "remotion/src 或 composition/src：入口定义与外部运行壳需就绪"):
+                    "remotion/src：入口定义与外部运行壳需就绪"):
             if not as_json:
                 print("\n".join(out.strip().splitlines()[-8:]))
             return stop()
-        if detected_engine == "remotion":
-            if (INTERNAL / "remotion_gates.py").is_file():
-                qcode, qout = _run([str(INTERNAL / "remotion_gates.py"), str(project), "--only", "typecheck,sync", "--json"])
-                qinfo = _json_tail(qout)
-                qerrs = qinfo.get("errors") or []
-                qdetail = "；".join(str(e) for e in qerrs[:3]) or (qout.strip().splitlines()[-1] if qout.strip() else "ok")
-                qok = qcode == 0 and (qinfo.get("ok") is not False)
-                if not step("构建期静态与分镜门禁", qok, "ok" if qok else qdetail,
-                            "helpers/_internal/remotion_gates.py --only typecheck,sync"):
-                    if not as_json and qout.strip():
-                        print("\n".join(qout.strip().splitlines()[-8:]))
-                    return stop()
-        else:
-            qcode, qout = _run([str(INTERNAL / "check_visual_quality.py"), str(project), "--json"])
+        if detected_engine == "remotion" and (INTERNAL / "remotion_gates.py").is_file():
+            qcode, qout = _run([str(INTERNAL / "remotion_gates.py"), str(project), "--only", "typecheck,sync", "--json"])
             qinfo = _json_tail(qout)
             qerrs = qinfo.get("errors") or []
-            qwarns = qinfo.get("warnings") or []
-            qdetail = ("；".join(str(e.get("detail") or e.get("rule") or "") for e in qerrs[:3])
-                       or (qout.strip().splitlines()[-1] if qout.strip() else ""))
+            qdetail = "；".join(str(e) for e in qerrs[:3]) or (qout.strip().splitlines()[-1] if qout.strip() else "ok")
             qok = qcode == 0 and (qinfo.get("ok") is not False)
-            qsummary = qdetail if not qok else f"ok (warnings={len(qwarns)})"
-            if not step("构建期画面体检", qok, qsummary,
-                        "helpers/check_visual.py --only quality：修复字号/超长静止/安全区越界/滤镜坐标系/字体或 demo 异常"):
+            if not step("构建期静态与分镜门禁", qok, "ok" if qok else qdetail,
+                        "helpers/_internal/remotion_gates.py --only typecheck,sync"):
                 if not as_json and qout.strip():
                     print("\n".join(qout.strip().splitlines()[-8:]))
                 return stop()
@@ -261,11 +228,10 @@ def review(project: Path, open_surface: bool = True, live: bool = True,
             return stop()
 
         identity = info.get("identity") or {}
-        expected_root = str((detected_dir or (project / "composition")).resolve())
+        expected_root = str((detected_dir or (project / "remotion")).resolve())
         ours = (identity.get("verified") is True
                 and identity.get("projectRoot") == str(project.resolve())
-                and (identity.get("compositionRoot") == expected_root
-                     or identity.get("remotionRoot") == expected_root))
+                and identity.get("remotionRoot") == expected_root)
         if not step("工程路由身份", ours, json.dumps(identity, ensure_ascii=False),
                     "live_stage.py：重新证明当前工程的编译路由；时长相同不证明身份"):
             return stop()
@@ -300,7 +266,7 @@ def review(project: Path, open_surface: bool = True, live: bool = True,
         served = _served_timeline_duration(info.get("stageUrl", ""), info=info)
         compatible = _same_project(expect, served)
         if not step("当前工程时长", compatible is True,
-                    f"当前={expect}s，编译路由={served}s", "当前 timeline / composition data-duration；缺证据不能放行"):
+                    f"当前={expect}s，编译路由={served}s", "当前 timeline / Remotion 舞台元数据时长；缺证据不能放行"):
             return stop()
         drift = abs(served - expect)
         if not step("画面源码与时间轴一致", drift <= DRIFT_WARN,
@@ -335,7 +301,7 @@ def review(project: Path, open_surface: bool = True, live: bool = True,
         detail = f"channel={verdict.get('channel')}；" + (
             "全部通过" if playable else "；".join(f["name"] for f in fails[:3]))
     step("运行时判据（能播 / 有画面 / 有声音）", playable, detail,
-         "看上一行的 layer 提示：composition 或审阅装配")
+         "看上一行的 layer 提示：Remotion 工程或审阅装配")
     if not playable:
         if will_use_local_host and pre_existing_host is None:
             _stop_orphan_probe_host(surface)
@@ -383,7 +349,7 @@ def main(argv=None) -> int:
                         help="编译服务端口；默认自动挑空闲端口。三条片共用同一 project id，"
                              "挤在默认端口会互相顶掉（会把 A 片的画面当 B 片交出去）")
     parser.add_argument("--final-cut", action="store_true",
-                        help="成片态审阅：项目只有渲好的成片（没有 composition / recompose）")
+                        help="成片态审阅：项目只有渲好的成片（没有 Remotion / recompose）")
     args = parser.parse_args(argv)
     project = args.project.expanduser().resolve()
     build_mode = resolve_review_mode(project, final_cut=args.final_cut)

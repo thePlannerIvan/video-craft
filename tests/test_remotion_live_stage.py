@@ -142,8 +142,8 @@ class RemotionEngineRoutingAndSvgTests(unittest.TestCase):
             (hf_proj / "composition").mkdir(parents=True)
             (hf_proj / "composition" / "index.html").write_text("<div data-composition-id='main'></div>", encoding="utf-8")
             eng2, target2 = remotion_stage.detect_motion_engine(hf_proj)
-            self.assertEqual(eng2, "hyperframes")
-            self.assertEqual(target2, (hf_proj / "composition").resolve())
+            self.assertIsNone(eng2)
+            self.assertIsNone(target2)
 
     def test_import_svg_wraps_static_pages_into_remotion_without_composition(self):
         with tempfile.TemporaryDirectory() as td:
@@ -389,6 +389,236 @@ class RemotionStageHttpServerTests(unittest.TestCase):
                     proc.kill()
                     proc.wait(timeout=2)
 
+    def test_serve_singleton_pid_lock_blocks_duplicate_and_recovers_stale_lock(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            stage_dir = root / "edit" / "_engineering" / "remotion-stage"
+            rem_dir = root / "remotion"
+            (rem_dir / "public").mkdir(parents=True)
+            stage_dir.mkdir(parents=True)
+            (stage_dir / "stage.html").write_text("<html></html>", encoding="utf-8")
+            (stage_dir / "stage-meta.json").write_text(json.dumps({"ok": True}), encoding="utf-8")
+
+            p1 = remotion_stage._pick_free_port(0)
+            p2 = remotion_stage._pick_free_port(0)
+            if p2 == p1:
+                p2 = remotion_stage._pick_free_port(0)
+
+            proc1 = subprocess.Popen(
+                [
+                    sys.executable,
+                    str(INTERNAL / "remotion_stage.py"),
+                    "serve",
+                    "--stage-dir",
+                    str(stage_dir),
+                    "--remotion-dir",
+                    str(rem_dir),
+                    "--port",
+                    str(p1),
+                ],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            try:
+                deadline = time.time() + 10.0
+                meta = None
+                while time.time() < deadline:
+                    meta = remotion_stage.fetch_stage_meta(f"http://127.0.0.1:{p1}", timeout=0.5)
+                    if meta and meta.get("ok"):
+                        break
+                    time.sleep(0.05)
+                self.assertTrue(meta and meta.get("ok"), "first serve did not start")
+
+                lock_file = stage_dir / "server.lock"
+                self.assertTrue(lock_file.is_file(), "server.lock should exist while serving")
+                lock_doc = json.loads(lock_file.read_text(encoding="utf-8"))
+                self.assertEqual(int(lock_doc["pid"]), proc1.pid)
+
+                # Duplicate serve for same stage_dir must fail cleanly without killing proc1
+                dup = subprocess.run(
+                    [
+                        sys.executable,
+                        str(INTERNAL / "remotion_stage.py"),
+                        "serve",
+                        "--stage-dir",
+                        str(stage_dir),
+                        "--remotion-dir",
+                        str(rem_dir),
+                        "--port",
+                        str(p2),
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    check=False,
+                )
+                self.assertNotEqual(dup.returncode, 0, "duplicate serve should fail")
+                self.assertIn(str(proc1.pid), dup.stderr + dup.stdout)
+                self.assertIsNone(proc1.poll(), "original server should stay alive")
+
+                # Clean SIGTERM stops proc1 and removes lockfile
+                proc1.terminate()
+                rc = proc1.wait(timeout=5)
+                self.assertEqual(rc, 0)
+                self.assertFalse(lock_file.exists(), "server.lock should be removed on SIGTERM")
+            finally:
+                if proc1.poll() is None:
+                    proc1.kill()
+                    proc1.wait(timeout=2)
+
+            # Stale dead-PID lockfile must be recovered automatically
+            stale_pid = 999999
+            while remotion_stage._pid_alive(stale_pid):
+                stale_pid += 1
+            (stage_dir / "server.lock").write_text(json.dumps({"pid": stale_pid, "port": p1}), encoding="utf-8")
+
+            p3 = remotion_stage._pick_free_port(0)
+            proc3 = subprocess.Popen(
+                [
+                    sys.executable,
+                    str(INTERNAL / "remotion_stage.py"),
+                    "serve",
+                    "--stage-dir",
+                    str(stage_dir),
+                    "--remotion-dir",
+                    str(rem_dir),
+                    "--port",
+                    str(p3),
+                ],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            try:
+                deadline = time.time() + 10.0
+                meta3 = None
+                while time.time() < deadline:
+                    if proc3.poll() is not None:
+                        break
+                    meta3 = remotion_stage.fetch_stage_meta(f"http://127.0.0.1:{p3}", timeout=0.5)
+                    if meta3 and meta3.get("ok"):
+                        break
+                    time.sleep(0.05)
+                self.assertTrue(meta3 and meta3.get("ok"), "serve failed to recover stale lock")
+                lock_doc3 = json.loads((stage_dir / "server.lock").read_text(encoding="utf-8"))
+                self.assertEqual(int(lock_doc3["pid"]), proc3.pid)
+            finally:
+                proc3.terminate()
+                try:
+                    proc3.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    proc3.kill()
+                    proc3.wait(timeout=2)
+
+    def test_serve_idle_timeout_auto_exits_releases_port_and_cleans_lockfile(self):
+        self.assertEqual(remotion_stage.DEFAULT_SERVE_IDLE_TIMEOUT, 1800.0)
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            eng_dir = root / "edit" / "_engineering"
+            stage_dir = eng_dir / "remotion-stage"
+            rem_dir = root / "remotion"
+            (rem_dir / "public").mkdir(parents=True)
+            stage_dir.mkdir(parents=True)
+            (stage_dir / "stage.html").write_text("<html></html>", encoding="utf-8")
+            (stage_dir / "stage-meta.json").write_text(json.dumps({"ok": True}), encoding="utf-8")
+
+            port = remotion_stage._pick_free_port(0)
+            proc = subprocess.Popen(
+                [
+                    sys.executable,
+                    str(INTERNAL / "remotion_stage.py"),
+                    "serve",
+                    "--stage-dir",
+                    str(stage_dir),
+                    "--remotion-dir",
+                    str(rem_dir),
+                    "--port",
+                    str(port),
+                    "--idle-timeout",
+                    "0.5",
+                ],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            try:
+                deadline = time.time() + 10.0
+                meta = None
+                while time.time() < deadline:
+                    meta = remotion_stage.fetch_stage_meta(f"http://127.0.0.1:{port}", timeout=0.5)
+                    if meta and meta.get("ok"):
+                        break
+                    time.sleep(0.05)
+                self.assertTrue(meta and meta.get("ok"), "serve did not start")
+
+                # Write live-stage.json pointing to this server to verify cleanup on idle exit
+                state_file = eng_dir / "live-stage.json"
+                state_file.write_text(json.dumps({"pid": str(proc.pid), "port": port}), encoding="utf-8")
+
+                # Active requests keep server alive past 0.5s
+                for _ in range(3):
+                    time.sleep(0.25)
+                    alive_meta = remotion_stage.fetch_stage_meta(f"http://127.0.0.1:{port}", timeout=0.5)
+                    self.assertTrue(alive_meta and alive_meta.get("ok"))
+                    self.assertIsNone(proc.poll())
+
+                # Once idle for >0.5s, watchdog exits cleanly within <2s
+                rc = proc.wait(timeout=2.5)
+                self.assertEqual(rc, 0)
+                self.assertFalse((stage_dir / "server.lock").exists())
+                self.assertFalse((stage_dir / "server.pid").exists())
+                self.assertFalse(state_file.exists())
+
+                # Port must be closed (connection refused) and re-bindable with SO_REUSEADDR
+                with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe_sock:
+                    self.assertNotEqual(probe_sock.connect_ex(("127.0.0.1", port)), 0)
+                with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    sock.bind(("127.0.0.1", port))
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=2)
+
+            # Also verify VIDEO_CRAFT_SERVE_IDLE_TIMEOUT env override works without CLI flag
+            port2 = remotion_stage._pick_free_port(0)
+            env2 = dict(os.environ)
+            env2["VIDEO_CRAFT_SERVE_IDLE_TIMEOUT"] = "0.4"
+            proc2 = subprocess.Popen(
+                [
+                    sys.executable,
+                    str(INTERNAL / "remotion_stage.py"),
+                    "serve",
+                    "--stage-dir",
+                    str(stage_dir),
+                    "--remotion-dir",
+                    str(rem_dir),
+                    "--port",
+                    str(port2),
+                ],
+                env=env2,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            try:
+                deadline = time.time() + 10.0
+                meta2 = None
+                while time.time() < deadline:
+                    meta2 = remotion_stage.fetch_stage_meta(f"http://127.0.0.1:{port2}", timeout=0.5)
+                    if meta2 and meta2.get("ok"):
+                        break
+                    time.sleep(0.05)
+                self.assertTrue(meta2 and meta2.get("ok"), "env-override serve did not start")
+                rc2 = proc2.wait(timeout=2.0)
+                self.assertEqual(rc2, 0)
+                self.assertFalse((stage_dir / "server.lock").exists())
+            finally:
+                if proc2.poll() is None:
+                    proc2.kill()
+                    proc2.wait(timeout=2)
+
 
 @unittest.skipUnless(_have_playwright(), "needs playwright")
 @unittest.skipUnless(_have_ready_runtime(), "needs bootstrapped remotion external runtime")
@@ -526,18 +756,40 @@ class RemotionLiveStageBrowserProtocolTests(unittest.TestCase):
                             timeout=10000,
                         )
 
-                        # Introduce realistic small drift (0.20s behind live clock: < 0.35s, > old 0.12s) and wait for its own seeked event
+                        # Sync to a fresh 200ms stage tick, then introduce small drift (~0.16s behind live clock: < 0.35s, > old 0.12s)
                         page.evaluate(
                             """() => new Promise((resolve) => {
                               const alt = document.getElementById("review-audio-alt");
                               const snd = document.getElementById("review-soundscape-audio");
-                              const target = Math.max(0, (window.__vcLiveStage.currentMs / 1000) - 0.20);
-                              let left = 2;
-                              const done = () => { if (--left === 0) resolve(); };
-                              alt.addEventListener("seeked", done, { once: true });
-                              snd.addEventListener("seeked", done, { once: true });
-                              alt.currentTime = target;
-                              snd.currentTime = target;
+                              let seekLatency = 0;
+                              const runInject = () => {
+                                const onMsg = (ev) => {
+                                  const d = ev.data;
+                                  if (!d || d.kw !== 1 || d.type !== "time") return;
+                                  window.removeEventListener("message", onMsg);
+                                  const started = performance.now();
+                                  const desiredLag = 0.16;
+                                  const target = Math.max(0, Number(d.t) - desiredLag + Math.min(0.10, seekLatency));
+                                  let left = 2;
+                                  const done = () => {
+                                    if (--left !== 0) return;
+                                    const dt = (performance.now() - started) / 1000;
+                                    const estDrift = (Number(d.t) + dt) - alt.currentTime;
+                                    if (estDrift > 0.24 && seekLatency === 0) {
+                                      seekLatency = dt;
+                                      runInject();
+                                    } else {
+                                      resolve();
+                                    }
+                                  };
+                                  alt.addEventListener("seeked", done, { once: true });
+                                  snd.addEventListener("seeked", done, { once: true });
+                                  alt.currentTime = target;
+                                  snd.currentTime = target;
+                                };
+                                window.addEventListener("message", onMsg);
+                              };
+                              runInject();
                             })"""
                         )
 
@@ -558,7 +810,7 @@ class RemotionLiveStageBrowserProtocolTests(unittest.TestCase):
                         self.assertEqual(len(wav_requests) - wav_count_before, 0, wav_requests[wav_count_before:])
 
                         # Explicit step click (S02 starts at 3.0s) must snap immediately
-                        page.locator('.step[data-step-id="S02"]').click()
+                        page.locator('.beat-nav-item[data-step-id="S02"]').click()
                         page.wait_for_function(
                             "() => Math.abs((document.getElementById('review-audio-alt')?.currentTime || 0) - 3.0) <= 0.35"
                             " && Math.abs((document.getElementById('review-soundscape-audio')?.currentTime || 0) - 3.0) <= 0.35",
@@ -566,7 +818,7 @@ class RemotionLiveStageBrowserProtocolTests(unittest.TestCase):
                         )
 
                         # Explicit timeline scrubber click at 25% (1.5s) must snap immediately
-                        scrubber = page.locator("#timeline-scrubber-wrap")
+                        scrubber = page.locator("#nle-track")
                         box = scrubber.bounding_box()
                         self.assertIsNotNone(box)
                         page.mouse.click(box["x"] + box["width"] * 0.25, box["y"] + box["height"] / 2)

@@ -45,6 +45,12 @@ from fractions import Fraction
 import sys
 from pathlib import Path
 
+_INTERNAL_DIR = Path(__file__).resolve().parent
+_HELPERS_DIR = _INTERNAL_DIR.parent
+for _p in (str(_HELPERS_DIR), str(_INTERNAL_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
 try:
     from grade import get_preset, auto_grade_for_clip  # same directory
 except Exception:
@@ -57,6 +63,7 @@ except Exception:
 from screen_detect import is_screen_content  # same directory
 from _probe import probe_video  # same directory
 from _edl import _file_digests, prune_stale_duration_records  # same directory
+import _media_engine  # same directory
 
 
 # -------- Subtitle style (bold-overlay, proven at 1920×1080 and 1080×1920) --
@@ -140,56 +147,62 @@ TONEMAP_CHAIN = (
 
 def is_hdr_source(video: Path) -> bool:
     """Return True if the source uses a PQ or HLG transfer function."""
-    try:
-        out = subprocess.run(
-            ["ffprobe", "-v", "error", "-select_streams", "v:0",
-             "-show_entries", "stream=color_transfer",
-             "-of", "default=noprint_wrappers=1:nokey=1", str(video)],
-            capture_output=True, text=True, check=True,
-        )
-        return out.stdout.strip() in HDR_TRANSFERS
-    except subprocess.CalledProcessError:
-        return False
+    def _fetch() -> bool:
+        try:
+            out = subprocess.run(
+                ["ffprobe", "-v", "error", "-select_streams", "v:0",
+                 "-show_entries", "stream=color_transfer",
+                 "-of", "default=noprint_wrappers=1:nokey=1", str(video)],
+                capture_output=True, text=True, check=True,
+            )
+            return out.stdout.strip() in HDR_TRANSFERS
+        except subprocess.CalledProcessError:
+            return False
+
+    return bool(_media_engine.probe_cached(video, "render:hdr", _fetch))
 
 
 def is_portrait_source(video: Path) -> bool:
     """Return True if the displayed video is portrait, including rotation."""
-    try:
-        out = subprocess.run(
-            ["ffprobe", "-v", "error", "-select_streams", "v:0",
-             "-show_entries",
-             "stream=width,height:stream_side_data=rotation",
-             "-of", "json", str(video)],
-            capture_output=True, text=True, check=True,
-        )
-        streams = json.loads(out.stdout).get("streams") or []
-        if not streams:
-            return False
-        stream = streams[0]
-        w, h = int(stream["width"]), int(stream["height"])
+    def _fetch() -> bool:
+        try:
+            out = subprocess.run(
+                ["ffprobe", "-v", "error", "-select_streams", "v:0",
+                 "-show_entries",
+                 "stream=width,height:stream_side_data=rotation",
+                 "-of", "json", str(video)],
+                capture_output=True, text=True, check=True,
+            )
+            streams = json.loads(out.stdout).get("streams") or []
+            if not streams:
+                return False
+            stream = streams[0]
+            w, h = int(stream["width"]), int(stream["height"])
 
-        # ffmpeg autorotates display-matrix side data before applying filters.
-        # Swap coded dimensions for quarter-turns so the scale axis is selected
-        # from the dimensions the filter actually sees. A plain metadata tag is
-        # intentionally ignored because it does not guarantee autorotation.
-        rotation = 0
-        for side_data in stream.get("side_data_list") or []:
-            if side_data.get("rotation") is not None:
-                rotation = side_data["rotation"]
-                break
-        if int(round(float(rotation))) % 360 in (90, 270):
-            w, h = h, w
-        return h > w
-    except (
-        subprocess.CalledProcessError,
-        json.JSONDecodeError,
-        OSError,
-        OverflowError,
-        KeyError,
-        TypeError,
-        ValueError,
-    ):
-        return False
+            # ffmpeg autorotates display-matrix side data before applying filters.
+            # Swap coded dimensions for quarter-turns so the scale axis is selected
+            # from the dimensions the filter actually sees. A plain metadata tag is
+            # intentionally ignored because it does not guarantee autorotation.
+            rotation = 0
+            for side_data in stream.get("side_data_list") or []:
+                if side_data.get("rotation") is not None:
+                    rotation = side_data["rotation"]
+                    break
+            if int(round(float(rotation))) % 360 in (90, 270):
+                w, h = h, w
+            return h > w
+        except (
+            subprocess.CalledProcessError,
+            json.JSONDecodeError,
+            OSError,
+            OverflowError,
+            KeyError,
+            TypeError,
+            ValueError,
+        ):
+            return False
+
+    return bool(_media_engine.probe_cached(video, "render:portrait", _fetch))
 
 
 def parse_fps(value: str) -> str:
@@ -231,26 +244,29 @@ def probe_source_fps(video: Path) -> str | None:
     streams where the average is unavailable. Values are normalized to an exact
     rational so rates such as ``30000/1001`` survive without rounding.
     """
-    try:
-        out = subprocess.run(
-            ["ffprobe", "-v", "error", "-select_streams", "v:0",
-             "-show_entries", "stream=avg_frame_rate,r_frame_rate",
-             "-of", "json", str(video)],
-            capture_output=True, text=True, check=True,
-        )
-        streams = json.loads(out.stdout).get("streams") or []
-        if not streams:
+    def _fetch() -> str | None:
+        try:
+            out = subprocess.run(
+                ["ffprobe", "-v", "error", "-select_streams", "v:0",
+                 "-show_entries", "stream=avg_frame_rate,r_frame_rate",
+                 "-of", "json", str(video)],
+                capture_output=True, text=True, check=True,
+            )
+            streams = json.loads(out.stdout).get("streams") or []
+            if not streams:
+                return None
+            for field in ("avg_frame_rate", "r_frame_rate"):
+                value = streams[0].get(field)
+                if value and value != "0/0":
+                    try:
+                        return parse_fps(value)
+                    except argparse.ArgumentTypeError:
+                        continue
+        except (subprocess.CalledProcessError, json.JSONDecodeError, OSError):
             return None
-        for field in ("avg_frame_rate", "r_frame_rate"):
-            value = streams[0].get(field)
-            if value and value != "0/0":
-                try:
-                    return parse_fps(value)
-                except argparse.ArgumentTypeError:
-                    continue
-    except (subprocess.CalledProcessError, json.JSONDecodeError, OSError):
         return None
-    return None
+
+    return _media_engine.probe_cached(video, "render:fps", _fetch)
 
 
 def detect_fps(video: Path) -> str:
@@ -319,11 +335,14 @@ def source_has_video(path: Path) -> bool:
 
 def probe_stream_duration(path: Path, stream: str) -> float:
     """ffprobe a stream's duration in seconds (raises on failure)."""
-    out = subprocess.run(
-        ["ffprobe", "-v", "error", "-select_streams", stream,
-         "-show_entries", "stream=duration", "-of", "csv=p=0", str(path)],
-        capture_output=True, text=True, check=True).stdout.strip()
-    return float(out)
+    def _fetch() -> float:
+        out = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", stream,
+             "-show_entries", "stream=duration", "-of", "csv=p=0", str(path)],
+            capture_output=True, text=True, check=True).stdout.strip()
+        return float(out)
+
+    return float(_media_engine.probe_cached(path, f"render:stream_dur:{stream}", _fetch))
 
 
 class SegmentError(SystemExit):
@@ -413,16 +432,11 @@ def extract_segment(
     # the encoder runs at, say, 30000/1001 makes the written -t land between
     # frames and the timeline drifts by a frame per segment.
     out_rate = rate or fps or normalize_output_rate(probe_source_fps(source) or "24")
-    grid = fps_float(out_rate)
-
-    # Ask for the smallest whole-frame duration that still covers the range.
-    # It must survive being written as `-t f"{tv:.3f}"`: k/30 for k ≡ 2 (mod 3)
-    # rounds UP at the third decimal (176/30 = 5.8667 → "5.867" → 176.01
-    # frames → the encoder emits 177 and the timeline grows by one frame per
-    # such segment). Flooring to milliseconds keeps the written value inside
-    # the intended frame count. Residual sub-frame differences are absorbed by
-    # the measured timeline in segment_durations.json, never guessed.
-    tv = math.floor(math.ceil(duration * grid) / grid * 1000) / 1000
+    from _timecode import parse_rate_fraction, quantize_frames
+    rate_frac = parse_rate_fraction(out_rate)
+    grid = float(rate_frac)
+    frames = quantize_frames(duration, rate_frac)
+    tv = math.floor(float(frames / rate_frac) * 1000) / 1000
 
     # Two kinds of base. Footage is scaled and graded; a narration bed with no
     # picture gets a synthetic black canvas of the declared size instead, which is
@@ -446,23 +460,11 @@ def extract_segment(
         inputs = ["-ss", f"{seg_start:.3f}", "-i", str(source)]
         map_args: list[str] = []
     else:
-        # The declared canvas IS the output size — do not "normalise" it to a 1920
-        # long side, which silently upscaled a small canvas (216x384 became
-        # 1080x1920) and then failed the overlay size check for the honest reason.
-        # Draft is the only mode that changes it, and it scales down.
         bed_w, bed_h = canvas or (1920, 1080)
         if draft:
             ratio = 1280 / max(bed_w, bed_h)
             bed_w = (int(round(bed_w * ratio)) // 2) * 2
             bed_h = (int(round(bed_h * ratio)) // 2) * 2
-        inputs = [
-            "-f", "lavfi", "-t", f"{tv:.3f}",
-            "-i", f"color=c=black:s={bed_w}x{bed_h}:r={out_rate}",
-            "-ss", f"{seg_start:.3f}", "-i", str(source),
-        ]
-        vf = ""
-        # The bed is already the output canvas; the audio is the real content.
-        map_args = ["-map", "0:v", "-map", "1:a"]
         print(f"  narration bed: no video in {source.name}, "
               f"synthesising {bed_w}x{bed_h} black")
 
@@ -483,31 +485,51 @@ def extract_segment(
     else:
         preset, crf, tune = "fast", "20", None
 
-    enc_args = ["-c:v", "libx264", "-preset", preset, "-crf", crf]
-    if tune:
-        enc_args += ["-tune", tune]
-
+    enc_mode = "draft" if draft else ("preview" if preview else "final")
     fps_args = ["-r", out_rate]
-    cmd = [
-        "ffmpeg", "-y",
-        *inputs,
-        "-t", f"{tv:.3f}",
-        *(["-vf", vf] if vf else []),
-        *map_args,
-        "-af", af,
-        *enc_args,
-        "-pix_fmt", "yuv420p",
-        *fps_args,
-        # PCM per segment: AAC re-encode per segment makes audio tracks land
-        # off the video frame grid and the error accumulates through the concat
-        "-c:a", "pcm_s16le",
-        # Byte identity: without this the muxer writes its own Lavf version into
-        # the file, so a re-render on an upgraded ffmpeg changes the bytes that
-        # `verify_delivery.py` / `edl_sha256` compare against.
-        "-bitexact",
-        str(out_path),
-    ]
-    subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+
+    if has_video:
+        _media_engine.run_ffmpeg_encode(
+            lambda enc_args: [
+                "ffmpeg", "-y",
+                *inputs,
+                "-t", f"{tv:.3f}",
+                *(["-vf", vf] if vf else []),
+                *map_args,
+                "-af", af,
+                *enc_args,
+                *fps_args,
+                "-c:a", "pcm_s16le",
+                "-bitexact",
+                str(out_path),
+            ],
+            out_path,
+            mode=enc_mode,
+            crf=crf,
+            preset=preset,
+            tune=tune,
+            pix_fmt="yuv420p",
+        )
+    else:
+        cache_root = _media_engine.infer_cache_root(out_path) or (out_path.parent.parent / "_engineering" / ".cache")
+        tpl_path = _media_engine.ensure_solid_template(
+            cache_root, bed_w, bed_h, out_rate,
+            color="black", mode=enc_mode, crf=crf, preset=preset,
+        )
+        cmd = [
+            "ffmpeg", "-y",
+            "-stream_loop", "-1", "-i", str(tpl_path),
+            "-ss", f"{seg_start:.3f}", "-i", str(source),
+            "-t", f"{tv:.3f}",
+            "-map", "0:v", "-map", "1:a",
+            "-c:v", "copy",
+            "-frames:v", str(frames),
+            "-af", af,
+            "-c:a", "pcm_s16le",
+            "-bitexact",
+            str(out_path),
+        ]
+        subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
 
     vt = probe_stream_duration(out_path, "v:0")
     if abs(vt - tv) > 0.001:
@@ -525,7 +547,7 @@ def extract_segment(
 
 def segment_cache_key(source: Path, start: float, duration: float,
                       grade_filter: str, preview: bool, draft: bool,
-                      fps: str | None) -> str:
+                      fps: str | None, canvas: tuple[int, int] | None = None) -> str:
     """Content key for one cached segment.
 
     The cache used to be validated by duration alone, so an EDL, grade, style or
@@ -536,10 +558,10 @@ def segment_cache_key(source: Path, start: float, duration: float,
     """
     try:
         st = source.stat()
-        src_sig = f"{source.resolve()}:{st.st_size}:{int(st.st_mtime)}"
+        src_sig = f"{source.resolve()}:{st.st_size}:{int(st.st_mtime_ns)}"
     except OSError:
         src_sig = str(source)
-    payload = f"{src_sig}|{start:.3f}|{duration:.3f}|{grade_filter}|{preview}|{draft}|{fps}"
+    payload = f"{src_sig}|{start:.3f}|{duration:.3f}|{grade_filter}|{preview}|{draft}|{fps}|{canvas}"
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
@@ -618,15 +640,16 @@ def extract_all_segments(
     if is_auto:
         print("  (auto-grade per segment: analyzing each range)")
     grid = fps_float(out_rate)
+    cache_root = edit_dir / "_engineering" / ".cache"
+
+    # Prepare segment descriptors and check local + isolated content-addressed caches first.
+    items: list[dict] = []
     for i, r in enumerate(ranges):
         src_name = r["source"]
         src_path = resolve_path(sources[src_name], edit_dir)
         start = float(r["start"])
         end = float(r["end"])
         duration = end - start
-        # This extractor reads source/start/end only. `render_cut` owns speed and
-        # mute. Report the gap instead of silently producing a different film than
-        # duration_plan projected (v3 audit: projection applied speed, render did not).
         speed = float(r.get("speed", 1.0) or 1.0)
         if speed != 1.0 or r.get("mute"):
             detail = []
@@ -641,33 +664,68 @@ def extract_all_segments(
             print(f"  ! {msg}（--allow-range-flags 已放行）")
         tv = math.floor(math.ceil(duration * grid) / grid * 1000) / 1000
         out_path = clips_dir / f"seg_{i:02d}_{src_name}.mp4"
+        seg_filter = (
+            auto_grade_for_clip(src_path, start=start, duration=duration, verbose=False)[0]
+            if is_auto else resolved
+        )
+        key = segment_cache_key(src_path, start, duration, seg_filter or "", preview, draft, out_rate, canvas=canvas)
+        items.append({
+            "index": i,
+            "src_name": src_name,
+            "src_path": src_path,
+            "start": start,
+            "end": end,
+            "duration": duration,
+            "tv": tv,
+            "out_path": out_path,
+            "seg_filter": seg_filter,
+            "key": key,
+            "note": r.get("beat") or r.get("note") or "",
+            "vt": None,
+        })
 
-        seg_filter = ""
-        if is_auto:
-            seg_filter, _stats = auto_grade_for_clip(src_path, start=start, duration=duration, verbose=False)
-        else:
-            seg_filter = resolved
-        key = segment_cache_key(src_path, start, duration, seg_filter or "", preview, draft, out_rate)
-
+    pending: list[dict] = []
+    for item in items:
+        out_path = item["out_path"]
+        tv = item["tv"]
+        key = item["key"]
+        i = item["index"]
         if use_cache and out_path.exists() and cache_manifest.get(out_path.name) == key:
             try:
-                pv = check_segment(out_path, tv, grid)
-                seg_paths.append(out_path)
-                vts.append(pv)
+                item["vt"] = check_segment(out_path, tv, grid)
                 continue
             except SegmentError as exc:
                 print(f"  [{i:02d}] cached segment unusable — re-extracting ({exc})")
 
-        note = r.get("beat") or r.get("note") or ""
+        isolated_seg = _media_engine.segment_cache_path(cache_root, key)
+        if use_cache and isolated_seg.is_file():
+            try:
+                pv = check_segment(isolated_seg, tv, grid)
+                _media_engine.atomic_store_file(isolated_seg, out_path)
+                item["vt"] = pv
+                cache_manifest[out_path.name] = key
+                continue
+            except (SegmentError, OSError):
+                isolated_seg.unlink(missing_ok=True)
+        pending.append(item)
+
+    def _run_one(item: dict) -> tuple[int, float]:
+        i = item["index"]
+        src_name = item["src_name"]
+        src_path = item["src_path"]
+        start = item["start"]
+        end = item["end"]
+        duration = item["duration"]
+        tv = item["tv"]
+        out_path = item["out_path"]
+        seg_filter = item["seg_filter"]
+        key = item["key"]
+        note = item["note"]
+
         print(f"  [{i:02d}] {src_name}  {start:7.2f}-{end:7.2f}  ({duration:5.2f}s)  {note}")
         if is_auto:
             print(f"        grade: {seg_filter or '(none)'}")
         vt = None
-        # Cloud-synced project folders stall the ffmpeg muxer intermittently
-        # ("Operation timed out", exit 196); the identical command usually
-        # succeeds on a retry. GOTCHA #5 prescribes 4 tries with 1.5s x n
-        # backoff — two tries with no wait was not enough on 2026-10-17, where
-        # one segment failed twice and killed the whole render.
         attempts = SEGMENT_ATTEMPTS
         for attempt in range(1, attempts + 1):
             try:
@@ -676,7 +734,6 @@ def extract_all_segments(
                 vt = check_segment(out_path, tv, grid)
                 break
             except (SegmentError, subprocess.CalledProcessError) as exc:
-                # A partial file would be re-judged "cached" by size/key later.
                 out_path.unlink(missing_ok=True)
                 if attempt == attempts:
                     raise SegmentError(
@@ -689,9 +746,20 @@ def extract_all_segments(
                 print(f"  [{i:02d}] retry {attempt}/{attempts - 1} in {delay:.1f}s "
                       f"— {exc}")
                 time.sleep(delay)
-        cache_manifest[out_path.name] = key
-        seg_paths.append(out_path)
-        vts.append(vt)
+        assert vt is not None
+        if out_path.is_file() and out_path.stat().st_size > 0:
+            try:
+                _media_engine.atomic_store_file(out_path, _media_engine.segment_cache_path(cache_root, key))
+            except OSError:
+                pass
+        return i, vt
+
+    for idx, vt in _media_engine.render_tasks_concurrent(pending, _run_one, max_workers=_media_engine.DEFAULT_MAX_WORKERS):
+        items[idx]["vt"] = vt
+        cache_manifest[items[idx]["out_path"].name] = items[idx]["key"]
+
+    seg_paths = [item["out_path"] for item in items]
+    vts = [float(item["vt"]) for item in items]
 
     (clips_dir / "manifest.json").write_text(
         json.dumps(cache_manifest, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -714,7 +782,7 @@ def extract_all_segments(
     if not isinstance(blob, dict):
         blob = {}
     resolved_edl = edl_path or ((edit_dir / "edl.json") if (edit_dir / "edl.json").is_file() else None)
-    current_digest, legacy_digest = _file_digests(resolved_edl) if resolved_edl else (None, None)
+    current_digest, legacy_v1_digest, legacy_digest = _file_digests(resolved_edl) if resolved_edl else (None, None, None)
     blob[clips_tag] = {
         "durations": [round(v, 6) for v in vts],
         "total_s": round(sum(vts), 6),
@@ -722,7 +790,7 @@ def extract_all_segments(
         "fps": grid,
     }
     pruned = prune_stale_duration_records(
-        blob, current_digest, accepted_digests=(current_digest, legacy_digest)
+        blob, current_digest, accepted_digests=(current_digest, legacy_v1_digest, legacy_digest)
     )
     if pruned:
         print(f"  · 已清理过期 EDL 时长记录：{', '.join(pruned)}")
@@ -890,6 +958,55 @@ def apply_loudnorm_two_pass(
 # -------- Final compositing (Rule 1 + Rule 4) -------------------------------
 
 
+def _rate_value(raw: str | None) -> float | None:
+    if not raw or raw == "0/0":
+        return None
+    try:
+        return float(Fraction(str(raw)))
+    except (ValueError, ZeroDivisionError):
+        return None
+
+
+def _verify_overlay_layer(
+    path: Path,
+    *,
+    kind: str = "alpha",
+    declared_duration: float | None = None,
+    expected_fps: float | None = None,
+    expected_size: tuple[int, int] | None = None,
+    duration_tolerance: float = 0.05,
+) -> list[str]:
+    from _probe import alpha_range, pix_fmt_has_alpha
+    info = probe_video(path)
+    name = path.name
+    if not info["exists"]:
+        return [f"{name}: 文件不存在（{path}）"]
+    if not info["has_video"]:
+        return [f"{name}: 没有视频流"]
+    hard: list[str] = []
+    if kind == "alpha":
+        if not pix_fmt_has_alpha(info["pix_fmt"]):
+            hard.append(f"{name}: 声明为 alpha 层，但像素格式是 {info['pix_fmt']}，没有 alpha 通道")
+        else:
+            rng = alpha_range(path)
+            if rng is not None and rng[0] >= 250:
+                hard.append(f"{name}: alpha 通道全不透明（{rng}）")
+    elif kind != "opaque":
+        hard.append(f"{name}: 未知的 kind={kind!r}（应为 alpha 或 opaque）")
+    if declared_duration is not None and info["duration"] is not None:
+        drift = abs(info["duration"] - declared_duration)
+        if drift > duration_tolerance:
+            hard.append(f"{name}: 实际时长 {info['duration']:.3f}s 与声明 {declared_duration:.3f}s 相差 {drift:.3f}s")
+    if expected_fps is not None:
+        observed = _rate_value(info["avg_frame_rate"]) or _rate_value(info["r_frame_rate"])
+        if observed is not None and abs(observed - expected_fps) > 0.01:
+            hard.append(f"{name}: 帧率 {observed:g} 与底片 {expected_fps:g} 不一致")
+    if expected_size is not None and info["width"] and info["height"]:
+        if (info["width"], info["height"]) != tuple(expected_size):
+            hard.append(f"{name}: 尺寸 {info['width']}x{info['height']} 与画布 {expected_size[0]}x{expected_size[1]} 不一致")
+    return hard
+
+
 def build_final_composite(
     base_path: Path,
     overlays: list[dict],
@@ -916,7 +1033,6 @@ def build_final_composite(
     has_subs = subtitles_path is not None and subtitles_path.exists()
 
     if has_overlays:
-        import check_overlay  # lazy: check_overlay imports render at call time
         base_info = probe_video(base_path)
         base_fps = None
         for field in ("avg_frame_rate", "r_frame_rate"):
@@ -931,18 +1047,16 @@ def build_final_composite(
             if base_info["width"] and base_info["height"] else None
         problems: list[str] = []
         for ov in overlays:
-            hard, _warn = check_overlay.verify_overlay(
+            problems.extend(_verify_overlay_layer(
                 resolve_path(ov["file"], edit_dir),
                 kind=str(ov.get("kind", "alpha")),
                 declared_duration=ov.get("duration"),
                 expected_fps=base_fps,
                 expected_size=expected_size,
-            )
-            problems.extend(hard)
+            ))
         if problems:
             raise SystemExit(
-                "拒绝合成——覆盖层不满足接口约定（先跑 helpers/_internal/check_overlay.py 看全貌）：\n  "
-                + "\n  ".join(problems))
+                "拒绝合成——覆盖层不满足接口约定：\n  " + "\n  ".join(problems))
 
     if not has_overlays and not has_subs:
         # Nothing to do — just rename/copy base to final name

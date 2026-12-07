@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Unified visual preflight and build quality gate for video-craft.
 
-Aggregates composition/stage contract checks (`check_live_stage`), GSAP motion
-target checks (`check_motion_targets`), on-screen text hygiene (`check_screen_text`),
-and render environment checks (`check_render_env`) behind a single entrypoint.
+Aggregates Remotion stage contract checks (`check_live_stage`), Remotion build gates
+(`remotion_gates`), build quality checks (`check_visual_quality`), and on-screen text
+hygiene (`check_screen_text`) behind a single entrypoint.
 """
 from __future__ import annotations
 
@@ -45,20 +45,17 @@ def _parse_json_tail(text: str) -> dict | None:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         prog="check_visual.py",
-        description="Unified visual build quality gate (live-stage + motion-targets + screen-text + render-env)",
+        description="Unified Remotion visual build quality gate",
     )
-    ap.add_argument("target", help="Project directory (or composition dir for --only render-env)")
-    ap.add_argument("--composition", default=None, help="Optional composition subdirectory name")
+    ap.add_argument("target", help="Project directory")
+    ap.add_argument("--composition", default=None, help="Optional Remotion subdirectory name")
     ap.add_argument(
         "--only",
         choices=(
             "all",
             "live-stage",
-            "motion-targets",
             "screen-text",
             "quality",
-            "render-env",
-            "fidelity",
             "typecheck",
             "sync",
             "stills",
@@ -66,11 +63,8 @@ def main(argv: list[str] | None = None) -> int:
         default="all",
         help="Run a single check instead of the full preflight bundle",
     )
-    ap.add_argument("--strict-transform", action="store_true", help="Treat static transform conflicts as errors")
     ap.add_argument("--max-static-s", type=float, default=8.0, help="Static segment error threshold (seconds)")
     ap.add_argument("--max-stills", type=int, default=None, help="Max stills to extract (used with --only stills)")
-    ap.add_argument("--video", default=None, help="Rendered video path (used with --only fidelity)")
-    ap.add_argument("--samples", type=int, default=12, help="Sample frame count for fidelity check")
     ap.add_argument("--json", action="store_true", help="Emit machine-readable JSON report")
     args = ap.parse_args(argv)
 
@@ -90,36 +84,9 @@ def main(argv: list[str] | None = None) -> int:
         sys.stderr.write(err)
         return code
 
-    if args.only == "render-env":
-        comp = target / (args.composition or "composition") if (target / (args.composition or "composition")).is_dir() else target
-        cmd_args = [str(comp)] + (["--json"] if args.json else [])
-        code, out, err = _run_tool("check_render_env.py", cmd_args)
-        sys.stdout.write(out)
-        sys.stderr.write(err)
-        return code
-
-    if args.only == "fidelity":
-        if not args.video:
-            print("--only fidelity requires --video <mp4>", file=sys.stderr)
-            return 2
-        cmd_args = [str(target), "--video", str(args.video), "--samples", str(args.samples)]
-        if args.json:
-            cmd_args.append("--json")
-        code, out, err = _run_tool("check_render_fidelity.py", cmd_args)
-        sys.stdout.write(out)
-        sys.stderr.write(err)
-        return code
-
     if args.only == "live-stage":
         cmd_args = [str(target)] + (["--composition", args.composition] if args.composition else []) + (["--json"] if args.json else [])
         code, out, err = _run_tool("check_live_stage.py", cmd_args)
-        sys.stdout.write(out)
-        sys.stderr.write(err)
-        return code
-
-    if args.only == "motion-targets":
-        cmd_args = [str(target)] + (["--strict-transform"] if args.strict_transform else []) + (["--json"] if args.json else [])
-        code, out, err = _run_tool("check_motion_targets.py", cmd_args)
         sys.stdout.write(out)
         sys.stderr.write(err)
         return code
@@ -143,7 +110,6 @@ def main(argv: list[str] | None = None) -> int:
         sys.stderr.write(err)
         return code
 
-    # Full bundle (`--only all`): route by motion engine
     import remotion_stage  # noqa: E402
 
     engine, rem_dir = remotion_stage.detect_motion_engine(target, explicit_composition=args.composition)
@@ -151,14 +117,6 @@ def main(argv: list[str] | None = None) -> int:
     worst = 0
     if engine == "remotion" and rem_dir is not None:
         vq_args = [str(target), "--composition", str(rem_dir), "--max-static-s", str(args.max_static_s), "--json"]
-    else:
-        vq_args = (
-            [str(target)]
-            + (["--composition", args.composition] if args.composition else [])
-            + ["--max-static-s", str(args.max_static_s), "--json"]
-        )
-
-    if engine == "remotion":
         code, out, err = _run_tool("check_live_stage.py", [str(target), "--json"])
         checks.append({"check": "live-stage", "ok": code == 0, "code": code, "report": _parse_json_tail(out) or out.strip()})
         worst = max(worst, code)
@@ -174,31 +132,15 @@ def main(argv: list[str] | None = None) -> int:
         code, out, err = _run_tool("check_visual_quality.py", vq_args)
         checks.append({"check": "quality", "ok": code == 0, "code": code, "report": _parse_json_tail(out) or out.strip()})
         worst = max(worst, code)
-
-        code, out, err = _run_tool("check_screen_text.py", [str(target), "--json"])
-        checks.append({"check": "screen-text", "ok": code == 0, "code": code, "report": _parse_json_tail(out) or out.strip()})
+    elif (target / "storyboard.json").is_file() or (target / "edit" / "storyboard.json").is_file():
+        vq_args = [str(target), "--max-static-s", str(args.max_static_s), "--json"]
+        code, out, err = _run_tool("check_visual_quality.py", vq_args)
+        checks.append({"check": "quality", "ok": code == 0, "code": code, "report": _parse_json_tail(out) or out.strip()})
         worst = max(worst, code)
-    else:
-        comp_dir = target / (args.composition or "composition")
-        ls_args = [str(target)] + (["--composition", args.composition] if args.composition else []) + ["--json"]
-        if comp_dir.is_dir():
-            code, out, err = _run_tool("check_live_stage.py", ls_args)
-            checks.append({"check": "live-stage", "ok": code == 0, "code": code, "report": _parse_json_tail(out) or out.strip()})
-            worst = max(worst, code)
 
-            mt_args = [str(target)] + (["--strict-transform"] if args.strict_transform else []) + ["--json"]
-            code, out, err = _run_tool("check_motion_targets.py", mt_args)
-            checks.append({"check": "motion-targets", "ok": code == 0, "code": code, "report": _parse_json_tail(out) or out.strip()})
-            worst = max(worst, code)
-
-        if comp_dir.is_dir() or (target / "visual-plan.json").is_file():
-            code, out, err = _run_tool("check_visual_quality.py", vq_args)
-            checks.append({"check": "quality", "ok": code == 0, "code": code, "report": _parse_json_tail(out) or out.strip()})
-            worst = max(worst, code)
-
-        code, out, err = _run_tool("check_screen_text.py", [str(target), "--json"])
-        checks.append({"check": "screen-text", "ok": code == 0, "code": code, "report": _parse_json_tail(out) or out.strip()})
-        worst = max(worst, code)
+    code, out, err = _run_tool("check_screen_text.py", [str(target), "--json"])
+    checks.append({"check": "screen-text", "ok": code == 0, "code": code, "report": _parse_json_tail(out) or out.strip()})
+    worst = max(worst, code)
 
     overall_ok = worst == 0
     if args.json:

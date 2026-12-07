@@ -73,7 +73,7 @@ v3 起 Remotion 4 成为默认主动效引擎，以下仅作用于冻结 HyperFr
 - #63 studio 会缓存 composition —— 改了源，你要硬刷新它 ｜ 已归档/冻结兼容（`hyperframes preview` 缓存与 `live_stage.py`）
 - #70 首次渲染的 compile 是冷启动（约 25 分钟），会被误判成「这台机器渲不动」 ｜ 已归档/冻结兼容（HyperFrames 暖缓存与 `check_render_env.py` 并发预算）
 - #74 `hyperframes check` 全绿 ≠ 审阅页能播：内联脚本在 srcdoc 里永不执行 ｜ 已归档/冻结兼容（`check_live_stage.py` 与外置 `src/*.js`）
-- #79 渲染退出 0、check 全绿，画面却从第 78 秒起整段没画：多 worker 截图丢内容 ｜ 已归档/冻结兼容（`--workers 1` 与 `check_render_fidelity.py`）
+- #79 渲染退出 0、check 全绿，画面却从第 78 秒起整段没画：多 worker 截图丢内容 ｜ 已归档/冻结兼容（单 worker 渲染与帧一致性核验）
 
 ### GOTCHAS 迁移索引（2026-11-27 · 40→10 清淤：已淘汰旧路线与旧引擎，6 条）
 
@@ -113,8 +113,8 @@ v3 起 Remotion 4 成为默认主动效引擎，以下仅作用于冻结 HyperFr
 - #73 交付副本与流水线产物是两份判据相反的东西（字幕空隙） ｜ 已由门禁接管（`helpers/srt_export.py` 与 `helpers/_internal/export_deliverables.py` 导入空隙转换）
 - #75 「确认前不要渲染」写在文档里，渲染命令什么都不检查 ｜ 已由门禁接管（`helpers/_internal/render_gate.py` 双轨授权与 `tests/test_render_gate.py`）
 - #78 成片后剪停顿，字幕按剪点顺移：坐标空间混用 → 最多偏 3.2 秒 ｜ 已由门禁接管（`helpers/_internal/_cutmap.py` 与 `verify_delivery.py` `cut-map.json` 校验）
-- #80 「素材入点」与「EDL 源时间」是两个坐标，混用一个就渲染出空镜 ｜ 已由门禁接管（`helpers/montage.py plan` 入点越界拦截与 `tests/test_montage.py`）
-- #81 退出 0 + 文件大小正常，68% 的镜头却是空画面：显示检查必须看像素 ｜ 已由门禁接管（`helpers/_internal/check_montage.py` 逐镜像素与底图差异校验）
+- #80 「素材入点」与「EDL 源时间」是两个坐标，混用一个就渲染出空镜 ｜ 已由门禁接管（`helpers/film.py verify` 入点越界拦截与 `tests/test_unified_storyboard.py`）
+- #81 退出 0 + 文件大小正常，68% 的镜头却是空画面：显示检查必须看像素 ｜ 已由门禁接管（`helpers/_internal/check_visual_quality.py` 像素与分镜校验）
 
 ### GOTCHAS 合并索引（2026-11-27 · 40→10 清淤：同根合并，4 条）
 

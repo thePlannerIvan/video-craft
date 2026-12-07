@@ -11,6 +11,8 @@
    里是正当代词，只报不拦；声明与渲染的差集同样只报不拦。禁词表归闸门自己，
    且不许误伤普通文字（`beat` 只在编号形态下是工程话，`EDL`/`HF` 只在成词时命中）。
 """
+from __future__ import annotations
+
 import contextlib
 import importlib.util
 import io

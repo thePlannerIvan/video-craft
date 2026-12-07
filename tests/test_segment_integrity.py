@@ -23,6 +23,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import render as r
 
@@ -188,6 +189,196 @@ class SegmentIntegrityTests(unittest.TestCase):
             self.extract(self.edl(seconds=1.0))
         self.assertTrue(seen.get("called"), "the total guard never ran")
         self.assertFalse((self.edit / "segment_durations.json").exists())
+
+    # ④ media engine: probe cache, HW encode fallback, concurrent isolated cache & 1s-GOP black copy ---
+
+    def test_probe_cache_memory_and_isolated_disk_invalidation(self):
+        from unittest.mock import patch
+        import _media_engine
+        import _probe
+
+        cache_root = self.edit / "_engineering" / ".cache"
+        _media_engine.probe_cache_clear()
+
+        with patch.object(_media_engine, "run_ffprobe_json", wraps=_media_engine.run_ffprobe_json) as spy:
+            info1 = _probe.probe_media(self.source, cache_root=cache_root)
+            self.assertTrue(info1["exists"])
+            self.assertAlmostEqual(info1["duration"], 4.0, delta=0.1)
+            self.assertEqual(spy.call_count, 1)
+
+            # Second call hits in-memory LRU
+            info2 = _probe.probe_media(self.source, cache_root=cache_root)
+            self.assertEqual(info2, info1)
+            self.assertEqual(spy.call_count, 1)
+
+            # Clear in-memory LRU -> third call hits isolated disk cache under _engineering/.cache/probe/
+            _media_engine.probe_cache_clear()
+            probe_files = list((cache_root / "probe").glob("*.json"))
+            self.assertTrue(probe_files, "Expected isolated disk probe cache file")
+            info3 = _probe.probe_media(self.source, cache_root=cache_root)
+            self.assertEqual(info3, info1)
+            self.assertEqual(spy.call_count, 1)
+
+            # Mutating source file invalidates cache and re-probes new duration
+            run(["ffmpeg", "-y",
+                 "-f", "lavfi", "-i", "testsrc=size=320x240:rate=30:duration=2",
+                 "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+                 "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "ultrafast",
+                 "-c:a", "pcm_s16le", "-shortest", str(self.source)])
+            info4 = _probe.probe_media(self.source, cache_root=cache_root)
+            self.assertAlmostEqual(info4["duration"], 2.0, delta=0.1)
+            self.assertEqual(spy.call_count, 2)
+
+        # Never pollute project root
+        self.assertFalse((self.root / "probe").exists())
+
+    def test_hw_encode_preview_uses_videotoolbox_without_crf_and_falls_back_to_libx264(self):
+        import _media_engine
+        import _probe
+
+        hw_args = _media_engine.build_video_encode_args(mode="preview", use_hw=True)
+        self.assertIn("h264_videotoolbox", hw_args)
+        self.assertIn("-q:v", hw_args)
+        self.assertIn("-pix_fmt", hw_args)
+        self.assertIn("yuv420p", hw_args)
+        self.assertNotIn("-crf", hw_args)
+
+        sw_args = _media_engine.build_video_encode_args(mode="final", use_hw=False)
+        self.assertIn("libx264", sw_args)
+        self.assertIn("-crf", sw_args)
+
+        # Simulate HW failure -> automatic fallback to libx264 produces valid MP4
+        out_fb = self.root / "fallback_preview.mp4"
+        seen_cmds: list[list[str]] = []
+        real_run = subprocess.run
+
+        def flaky_hw_runner(cmd, **kwargs):
+            seen_cmds.append(list(cmd))
+            if "h264_videotoolbox" in cmd:
+                return subprocess.CompletedProcess(cmd, 1, stdout=b"", stderr=b"vt unavailable")
+            return real_run(cmd, **kwargs)
+
+        with patch.object(_media_engine, "has_videotoolbox_h264", return_value=True):
+            proc, used_codec = _media_engine.run_ffmpeg_encode(
+                lambda enc_args: [
+                    "ffmpeg", "-y", "-v", "error", "-i", str(self.source), "-t", "0.5",
+                    *enc_args, "-an", str(out_fb),
+                ],
+                out_fb,
+                mode="preview",
+                runner=flaky_hw_runner,
+            )
+        self.assertEqual(proc.returncode, 0)
+        self.assertEqual(used_codec, "libx264")
+        self.assertEqual(len(seen_cmds), 2)
+        self.assertIn("h264_videotoolbox", seen_cmds[0])
+        self.assertIn("libx264", seen_cmds[1])
+        self.assertTrue(_probe.probe_video(out_fb)["has_video"])
+
+        # Real HW encode check when supported on host
+        if _media_engine.has_videotoolbox_h264():
+            out_hw = self.root / "hw_preview.mp4"
+            proc_hw, used_hw = _media_engine.run_ffmpeg_encode(
+                lambda enc_args: [
+                    "ffmpeg", "-y", "-v", "error", "-i", str(self.source), "-t", "0.5",
+                    *enc_args, "-an", str(out_hw),
+                ],
+                out_hw,
+                mode="preview",
+            )
+            self.assertEqual(proc_hw.returncode, 0)
+            self.assertEqual(used_hw, "h264_videotoolbox")
+            self.assertTrue(_probe.probe_video(out_hw)["has_video"])
+
+    def test_encode_profile_and_thread_safe_lru(self):
+        import _media_engine
+
+        prof = _media_engine.EncodeProfile(mode="preview", crf="18", preset="medium", tune="stillimage")
+        self.assertTrue(prof.hw_eligible)
+        sw = _media_engine.build_video_encode_args(profile=prof, use_hw=False)
+        self.assertEqual(sw[:6], ["-c:v", "libx264", "-preset", "medium", "-crf", "18"])
+        self.assertIn("-tune", sw)
+
+        final_prof = _media_engine.EncodeProfile(mode="final")
+        self.assertFalse(final_prof.hw_eligible)
+
+        lru = _media_engine.ThreadSafeLRU(max_items=2)
+        lru.put("a", 1)
+        lru.put("b", 2)
+        self.assertEqual(lru.get("a"), 1)
+        lru.put("c", 3)
+        self.assertIsNone(lru.get("b"))
+        self.assertEqual(lru.get("a"), 1)
+        self.assertEqual(lru.get("c"), 3)
+        sig = _media_engine.file_signature(self.source)
+        self.assertEqual(sig[0], str(self.source.resolve()))
+        self.assertGreater(sig[2], 0)
+
+    def test_concurrent_segment_extraction_isolated_cache_and_black_template_copy(self):
+        cache_root = self.edit / "_engineering" / ".cache"
+        edl_4 = {
+            "version": 1,
+            "sources": {"S1": str(self.source)},
+            "ranges": [
+                {"source": "S1", "start": 0.0, "end": 0.6},
+                {"source": "S1", "start": 0.8, "end": 1.4},
+                {"source": "S1", "start": 1.6, "end": 2.2},
+                {"source": "S1", "start": 2.4, "end": 3.0},
+            ],
+            "grade": "none",
+        }
+        edl_path = self.edit / "edl-4.json"
+        edl_path.write_text(json.dumps(edl_4), encoding="utf-8")
+
+        paths1, vts1 = r.extract_all_segments(
+            edl_4, self.edit, preview=True, clips_tag="p1", use_cache=True, edl_path=edl_path,
+        )
+        self.assertEqual(len(paths1), 4)
+        self.assertAlmostEqual(sum(vts1), 2.4, delta=0.15)
+        cached_segs = list((cache_root / "segments").glob("*/segment.mp4"))
+        self.assertEqual(len(cached_segs), 4)
+
+        # Render under a new clips_tag="p2": must hit isolated _engineering/.cache/segments without re-extracting
+        with patch.object(
+            r, "extract_segment", side_effect=lambda *a, **kw: self.fail("expected isolated segment cache hit"),
+        ):
+            paths2, vts2 = r.extract_all_segments(
+                edl_4, self.edit, preview=True, clips_tag="p2", use_cache=True, edl_path=edl_path,
+            )
+        self.assertEqual(len(paths2), 4)
+        self.assertEqual([round(v, 3) for v in vts2], [round(v, 3) for v in vts1])
+
+        # Deleting isolated cache is safe and rebuilds cleanly
+        shutil.rmtree(cache_root)
+        shutil.rmtree(self.edit / "clips_p2")
+        paths3, _ = r.extract_all_segments(
+            edl_4, self.edit, preview=True, clips_tag="p2", use_cache=True, edl_path=edl_path,
+        )
+        self.assertEqual(len(paths3), 4)
+        self.assertTrue(list((cache_root / "segments").glob("*/segment.mp4")))
+
+        # Audio-only narration bed uses cached 1s-GOP black template and stream-copy
+        audio_src = self.root / "bed.wav"
+        run(["ffmpeg", "-y", "-f", "lavfi", "-i", "sine=frequency=220:duration=2.0",
+             "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", str(audio_src)])
+        bed_edl = {
+            "version": 1,
+            "fps": "30",
+            "canvas": [640, 360],
+            "sources": {"A": str(audio_src)},
+            "ranges": [
+                {"source": "A", "start": 0.0, "end": 0.8},
+                {"source": "A", "start": 1.0, "end": 1.8},
+            ],
+        }
+        bed_edl_path = self.edit / "edl-bed.json"
+        bed_edl_path.write_text(json.dumps(bed_edl), encoding="utf-8")
+        bed_paths, bed_vts = r.extract_all_segments(
+            bed_edl, self.edit, preview=False, clips_tag="bed", use_cache=True, edl_path=bed_edl_path,
+        )
+        self.assertEqual(len(bed_paths), 2)
+        self.assertAlmostEqual(sum(bed_vts), 1.6, delta=0.1)
+        self.assertTrue(list((cache_root / "templates").glob("solid_*.mp4")))
 
 
 if __name__ == "__main__":

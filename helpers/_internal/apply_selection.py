@@ -38,7 +38,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _words import load_words, words_inside  # noqa: E402
+from _words import load_words, normalize, words_inside  # noqa: E402
 
 if any(a in ("-h", "--help") for a in sys.argv[1:]):
     print(__doc__)
@@ -123,7 +123,7 @@ def align_gap_edges(src, ivs):
         if w0 is not None and (w0["end"] - w0["start"]) <= 0.5:
             cur = w0
             for w in words:
-                if w["start"] > cur["end"]:
+                if w["start"] > cur["end"] + 0.05:
                     break
                 if w["start"] <= cur["end"] + 0.05 and (w["end"] - w["start"]) <= 0.5:
                     cur = w if w["end"] > cur["end"] else cur
@@ -133,7 +133,7 @@ def align_gap_edges(src, ivs):
         if w0 is not None and (w0["end"] - w0["start"]) <= 0.5:
             cur = w0
             for w in reversed(words):
-                if w["end"] < cur["start"]:
+                if w["end"] < cur["start"] - 0.05:
                     break
                 if w["end"] >= cur["start"] - 0.05 and (w["end"] - w["start"]) <= 0.5:
                     cur = w if w["start"] < cur["start"] else cur
@@ -177,52 +177,87 @@ for r in ranges:
         new_ranges.append(r)
         continue
     cursor = s
+    word_cut_set = {(round(a, 3), round(b, 3)) for a, b in snap_word_edges(r["source"], [
+        (float(x["start"]), float(x["end"])) for x in valid_words if x.get("src") == r["source"]
+    ])}
     for a, b in cuts:
+        is_word_cut = (round(a, 3), round(b, 3)) in word_cut_set
         if a > cursor + 0.05:
             sub = dict(r, start=cursor, end=min(a, e))
+            if is_word_cut:
+                sub["edgeKindEnd"] = "word-splice"
             if sub["end"] - sub["start"] >= MIN_SUBSEG:
                 sub["reason"] = (sub.get("reason", "") + " | 用户选择修剪").strip(" |")
                 new_ranges.append(sub)
+        if is_word_cut and b > cursor:
+            next_edge_kind = "word-splice"
+        else:
+            next_edge_kind = None
         cursor = max(cursor, b)
         if cursor >= e:
             break
     if cursor < e - 0.05:
         sub = dict(r, start=cursor, end=e)
+        if any(abs(cursor - b) <= 0.02 and (round(a, 3), round(b, 3)) in word_cut_set for a, b in cuts):
+            sub["edgeKindStart"] = "word-splice"
         if sub["end"] - sub["start"] >= MIN_SUBSEG:
             sub["reason"] = (sub.get("reason", "") + " | 用户选择修剪").strip(" |")
             new_ranges.append(sub)
 
 old_dur = sum(r["end"] - r["start"] for r in ranges)
 
-# restore: un-delete selected spans — add them back as kept ranges, then merge
+# restore: un-delete selected spans — merge in-place or insert without reordering narrative hook ranges
 restore_spans = selections.get("restore", [])
 if restore_spans:
     for rec in restore_spans:
-        new_ranges.append({"source": rec["src"],
-                           "start": round(rec["start"] - 0.05, 2),
-                           "end": round(rec["end"] + 0.05, 2),
-                           "reason": "用户恢复"})
-    new_ranges.sort(key=lambda r: (r["source"], r["start"]))
-    merged_ranges = []
-    for r in new_ranges:
-        if merged_ranges and r["source"] == merged_ranges[-1]["source"] \
-                and r["start"] <= merged_ranges[-1]["end"] + 0.12:
-            merged_ranges[-1]["end"] = max(merged_ranges[-1]["end"], r["end"])
+        src = rec["src"]
+        rs = max(0.0, round(float(rec["start"]) - 0.05, 2))
+        re_ = round(float(rec["end"]) + 0.05, 2)
+        if re_ <= rs:
+            continue
+        # Find any existing same-source ranges touching/within MERGE_TOL (0.02s)
+        touching = [
+            idx for idx, existing in enumerate(new_ranges)
+            if existing.get("source") == src
+            and float(existing["start"]) <= re_ + MERGE_TOL
+            and rs <= float(existing["end"]) + MERGE_TOL
+        ]
+        if touching:
+            first_i = touching[0]
+            merged_start = min([rs] + [float(new_ranges[i]["start"]) for i in touching])
+            merged_end = max([re_] + [float(new_ranges[i]["end"]) for i in touching])
+            merged_item = dict(new_ranges[first_i], start=merged_start, end=merged_end)
+            for idx in reversed(touching[1:]):
+                new_ranges.pop(idx)
+            new_ranges[first_i] = merged_item
         else:
-            merged_ranges.append(dict(r))
-    new_ranges = merged_ranges
+            insert_at = len(new_ranges)
+            for idx, existing in enumerate(new_ranges):
+                if existing.get("source") == src and float(existing["start"]) > rs:
+                    insert_at = idx
+                    break
+            new_ranges.insert(insert_at, {"source": src, "start": rs, "end": re_, "reason": "用户恢复"})
 
-# Drop sub-ranges that contain no complete word: cutting between two adjacent
-# deleted words leaves pure-silence slivers (0.36-0.84s in practice) that add
-# cut points and 10ms fades without carrying speech.
+# Drop sub-ranges that contain no complete content word: cutting between two adjacent
+# deleted words leaves pure-silence or punctuation-only slivers (0.36-0.84s in practice).
+# Speechless visual-only slots or sources without transcripts are preserved intact.
 fragments = []
 kept_ranges = []
-_words_cache: dict[str, list[dict]] = {}
+_words_cache = {}
 for r in new_ranges:
+    if r.get("speechless"):
+        kept_ranges.append(r)
+        continue
     src = r["source"]
     if src not in _words_cache:
-        _words_cache[src] = load_words(EDIT, src)
-    if words_inside(_words_cache[src], float(r["start"]), float(r["end"])):
+        t_path = EDIT / "transcripts" / f"{src}.json"
+        _words_cache[src] = load_words(EDIT, src) if t_path.is_file() else None
+    src_words = _words_cache[src]
+    if src_words is None:
+        kept_ranges.append(r)
+        continue
+    inside = words_inside(src_words, float(r["start"]), float(r["end"]))
+    if any(normalize(w["text"]) for w in inside):
         kept_ranges.append(r)
     else:
         fragments.append(r)

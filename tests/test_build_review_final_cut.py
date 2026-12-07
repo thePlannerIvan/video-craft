@@ -1,14 +1,10 @@
 #!/usr/bin/env python3
 """成片态审阅（final-cut）的合法入口。
 
-蒙太奇片做完只有 `edit/edl.json` + `edit/montage-plan.json` + 一份渲好的成片，
-没有 composition。旧行为把它判成 `page`（已退休的旧十步页），只能加 `--allow-page`
-硬开——文档说 page 退休了，但 montage 项目没有替代入口。这里钉住四条：
-
-1. 有 `montage-plan.json` → 不带 `--allow-page` 也退 0，`buildMode == "final-cut"`；
-2. 没有 `montage-plan.json`、也不给 `--final-cut` → 仍退 2（page 拒绝不变）；
-3. 没有 `montage-plan.json` 但显式 `--final-cut` → 退 0，`buildMode == "final-cut"`；
-4. `--allow-page` 对旧 page 项目仍能构建（回归）。
+仅含成片、没有 Remotion / recompose 的项目：
+1. 没有 `storyboard.json` / `recompose.json`、也不给 `--final-cut` → 仍退 2（page 拒绝不变）；
+2. 没有上述工程文件但显式 `--final-cut` → 退 0，`buildMode == "final-cut"`；
+3. `--allow-page` 对旧 page 项目仍能构建（回归）。
 
 成片用 ffmpeg 生成 2 秒小视频，不连网、不跑渲染与浏览器。
 """
@@ -73,13 +69,6 @@ class FinalCutBuildModeTests(unittest.TestCase):
     def tearDown(self) -> None:
         self._case.cleanup()
 
-    # ── 夹具 ────────────────────────────────────────────────────────────
-    def add_montage_plan(self) -> None:
-        (self.project / "edit" / "montage-plan.json").write_text(
-            json.dumps({"version": "montage-plan/1", "shots": [
-                {"seq": 1, "cutStart": 0.0, "dur": 2.0},
-            ]}, ensure_ascii=False), encoding="utf-8")
-
     def build(self, *args: str) -> subprocess.CompletedProcess:
         return subprocess.run(
             [sys.executable, str(BUILD_REVIEW), str(self.project), *args],
@@ -90,19 +79,6 @@ class FinalCutBuildModeTests(unittest.TestCase):
         return json.loads(path.read_text(encoding="utf-8"))
 
     # ── 用例 ────────────────────────────────────────────────────────────
-    def test_montage_plan_gets_final_cut_without_allow_page(self) -> None:
-        """蒙太奇项目：成片态是合法审阅形态，不该再要 --allow-page。"""
-        self.add_montage_plan()
-        proc = self.build()
-        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        data = self.review_data()
-        self.assertEqual(data["buildMode"], "final-cut")
-        self.assertIs(data["media"]["layersBaked"], True)
-        self.assertIn(data["mode"], {"composite", "speaker_only"})
-        # 页面顶部要能看出这是成片态、没有工程态，别让作者当成工程快照。
-        html = (self.project / "review" / "index.html").read_text(encoding="utf-8")
-        self.assertIn("成片态·无工程态", html)
-
     def test_no_montage_plan_still_rejected_as_page(self) -> None:
         """没有 montage 计划、也没声明 --final-cut：page 拒绝逻辑保持原样。"""
         proc = self.build()
@@ -117,12 +93,17 @@ class FinalCutBuildModeTests(unittest.TestCase):
         data = self.review_data()
         self.assertEqual(data["buildMode"], "final-cut")
         self.assertIs(data["media"]["layersBaked"], True)
+        self.assertTrue(data.get("liveSourceHash"))
+        self.assertIn("cutWorkbenchRel", data["media"])
+        index_html = (self.project / "review" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("WORKBENCH_TOKENS_BEGIN", index_html)
+        self.assertNotIn("final-cut-badge", index_html)
+        self.assertNotIn("成片态·无工程态", index_html)
 
-    def test_allow_page_keeps_old_projects_working(self) -> None:
-        """--allow-page 仍能构建旧 page 十步页（回归不能破）。"""
+    def test_allow_page_flag_is_retired(self) -> None:
+        """--allow-page 旧十步页开关已随 v3.2 退役。"""
         proc = self.build("--allow-page")
-        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertEqual(self.review_data()["buildMode"], "page")
+        self.assertNotEqual(proc.returncode, 0)
 
 
 if __name__ == "__main__":
@@ -149,12 +130,7 @@ class ReviewEntryModeTests(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def test_montage_project_resolves_to_final_cut(self) -> None:
-        (self.root / "edit" / "montage-plan.json").write_text("{}", encoding="utf-8")
-        self.assertEqual(self.review.resolve_review_mode(self.root), "final-cut")
-
     def test_recompose_project_still_wins(self) -> None:
-        (self.root / "edit" / "montage-plan.json").write_text("{}", encoding="utf-8")
         (self.root / "recompose.json").write_text("{}", encoding="utf-8")
         self.assertEqual(self.review.resolve_review_mode(self.root), "recompose")
 

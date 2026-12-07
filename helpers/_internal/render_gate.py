@@ -44,10 +44,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 SURFACE_REL = "review/review-surface.json"
 SUBMISSIONS_REL = "review/review-submissions.json"
+APPROVALS_REL = "review/approvals.json"
 REVIEW_DATA_REL = "review/review_data.json"
 FEEDBACK_DIR = "feedback"
 ENGINEERING_REL = "edit/_engineering"
 SUBMISSIONS_CONTRACT_VERSION = "video-craft-review-submissions/1.0.0"
+APPROVALS_CONTRACT_VERSION = "video-craft-review-approvals/1.0.0"
 SUBMISSIONS_SURFACE = "video-craft/visual"
 DEFAULT_APPROVAL_NOTE = "作者在对话中明确授权导出"
 _PLACEHOLDER_APPROVAL_NOTES = frozenset({
@@ -160,34 +162,26 @@ def submissions_path(project: Path) -> Path:
     return project / SUBMISSIONS_REL
 
 
-def load_records(project: Path) -> tuple[list[dict], list[str]]:
-    """(提交记录, 来源说明). 提交文件与 feedback/*.jsonl 都读。"""
+def approvals_path(project: Path) -> Path:
+    """出片授权独立台账（review/approvals.json），与审阅意见物理分离。"""
+    return project / APPROVALS_REL
+
+
+def load_approvals(project: Path) -> tuple[list[dict], list[str]]:
+    """只读取 review/approvals.json 中的显式出片授权记录（纯反馈永不放行）。"""
     records: list[dict] = []
     sources: list[str] = []
-    path = submissions_path(project)
+    path = approvals_path(project)
     doc = read_json(path)
     if isinstance(doc, dict) and isinstance(doc.get("records"), list):
         records.extend(r for r in doc["records"] if isinstance(r, dict))
         sources.append(str(path.relative_to(project)) if path.is_relative_to(project) else str(path))
-    for extra in sorted((project / FEEDBACK_DIR).glob("*.jsonl")):
-        try:
-            lines = extra.read_text(encoding="utf-8").splitlines()
-        except OSError:
-            continue
-        before = len(records)
-        for line in lines:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                item = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(item, dict):
-                records.append(item)
-        if len(records) > before:
-            sources.append(str(extra.relative_to(project)))
     return records, sources
+
+
+def load_records(project: Path) -> tuple[list[dict], list[str]]:
+    """兼容查询：返回当前出片授权记录；审阅意见不再作为授权依据。"""
+    return load_approvals(project)
 
 
 def manifest_drift(project: Path, manifest) -> list[str]:
@@ -196,19 +190,11 @@ def manifest_drift(project: Path, manifest) -> list[str]:
     if not isinstance(manifest, list) or not manifest:
         return ['缺 sourceManifest；旧审阅请重新 build_review.py 并核对新版本']
     from state_fingerprint import sha256, source_paths
-    bindings = [item['montageInputs'] for item in manifest if isinstance(item, dict) and 'montageInputs' in item]
-    from recompose_plan import enabled as recompose_enabled
-    if bindings or ((project / 'edit/montage-plan.json').is_file() and not recompose_enabled(project)):
-        from montage import input_digest, Fail
-        try:
-            if bindings != [input_digest(project / 'edit')]:
-                drift.append('蒙太奇镜头表或已用素材与审阅不符；重新构建审阅')
-        except (OSError, ValueError, KeyError, TypeError, Fail):
-            drift.append('蒙太奇计划或已用素材缺失，无法核对审阅版本')
     known = {str(x.get('path')) for x in manifest if isinstance(x, dict)}
     critical = [key for key in source_paths(project, include_review=False)
-                if key.startswith('composition/') or key.startswith('remotion/src/')]
-    critical += [key for key in ('edit/edl.json', 'edit/subtitles.srt', 'timeline/timeline.json',
+                if key.startswith('remotion/src/')]
+    critical += [key for key in ('frame.json', 'material/frame/tokens.json', 'edit/edl.json',
+                                  'edit/cut-map.json', 'edit/subtitles.srt', 'timeline/timeline.json',
                                   'edit/timeline/timeline.json') if (project / key).is_file()]
     for key in critical:
         if key not in known: drift.append(f'{key}（缺关键来源记录；重新 build_review.py）')
@@ -285,7 +271,7 @@ def evaluate(project: Path, out: Path | None, engineering: bool) -> dict:
     report["snapshot"] = snapshot
 
     drift = manifest_drift(project, data.get("sourceManifest"))
-    records, sources = load_records(project)
+    records, sources = load_approvals(project)
     report["submissions"] = len(records)
     report["sources"] = sources
     covering = [r for r in records if str(r.get("snapshot") or "") == snapshot]
@@ -294,6 +280,31 @@ def evaluate(project: Path, out: Path | None, engineering: bool) -> dict:
     from state_fingerprint import source_digest
     live_hash = source_digest(project)
     report["liveSourceHash"] = live_hash
+
+    sub_path = submissions_path(project)
+    sub_doc = read_json(sub_path)
+    sub_approval = sub_doc.get("approval") if isinstance(sub_doc, dict) else None
+    env_err = ""
+    if isinstance(sub_approval, dict):
+        env_ok, env_entry, env_err = validate_browser_approval_envelope(
+            project, sub_approval, data=data, live_hash=live_hash, drift=drift,
+        )
+        if env_ok and env_entry is not None:
+            already_recorded = any(
+                r.get("kind") == "browser-approval"
+                and str(r.get("snapshot") or "") == env_entry["snapshot"]
+                and str(r.get("liveSourceHash") or "") == env_entry["liveSourceHash"]
+                and str(r.get("note") or "") == env_entry["note"]
+                for r in covering
+            )
+            if not already_recorded:
+                covering.append(env_entry)
+                report["covering"] = len(covering)
+                report["submissions"] = len(records) + 1
+                sub_src = str(sub_path.relative_to(project)) if sub_path.is_relative_to(project) else str(sub_path)
+                if sub_src not in sources:
+                    sources.append(sub_src)
+
     chat_covering = [
         r for r in covering
         if r.get("kind") == "chat-approval" or r.get("source") == "chat"
@@ -301,6 +312,11 @@ def evaluate(project: Path, out: Path | None, engineering: bool) -> dict:
     chat_covers_live = any(
         r.get("liveSourceHash") == live_hash for r in chat_covering
     ) or (not drift and any(not r.get("liveSourceHash") for r in chat_covering))
+    browser_covering = [r for r in covering if r not in chat_covering]
+    browser_covers_live = (not drift) and any(
+        (not r.get("liveSourceHash") or r.get("liveSourceHash") == live_hash)
+        for r in browser_covering
+    )
 
     if drift and not chat_covers_live:
         report["reasons"].append(
@@ -309,18 +325,28 @@ def evaluate(project: Path, out: Path | None, engineering: bool) -> dict:
         report["notes"].append(
             "重新 build_review.py 让人看过新一版，或按当前对话作者明确授权加 --approve-in-chat 导出")
 
-    if not records:
-        report["reasons"].append(
-            "没有任何人工提交：先把这一版交给人审（review_open），"
-            "人提交后再渲染")
+    if not records and not covering:
+        if isinstance(sub_approval, dict) and sub_approval.get("approved") is True and env_err and not drift:
+            report["reasons"].append(
+                f"{env_err}（纯反馈意见不解锁导出；请重新在审阅页确认或使用 --approve-in-chat）"
+            )
+        else:
+            report["reasons"].append(
+                "没有任何出片授权记录（review/approvals.json 为空，纯反馈意见不解锁导出）："
+                "请在审阅页确认可导出，或在对话明确授权后传入 --approve-in-chat")
     elif not covering:
         seen = sorted({str(r.get("snapshot") or "（未记录）") for r in records})
         report["reasons"].append(
-            "有提交，但没有一条覆盖当前快照 "
-            f"{snapshot}。已有提交对应的快照：{'、'.join(seen[:5])}"
+            "有出片授权，但没有一条覆盖当前快照 "
+            f"{snapshot}。已有授权对应的快照：{'、'.join(seen[:5])}"
             + ("…" if len(seen) > 5 else ""))
         report["notes"].append(
-            "提交只证明人看过它自己那一版；改过源之后必须重建审阅并重新提交")
+            "授权只证明人看过它自己那一版；改过源之后必须重建审阅或重新授权")
+    elif not chat_covers_live and not browser_covers_live:
+        if not drift:
+            report["reasons"].append(
+                "浏览器出片授权对应的源码哈希已过期（请重新在审阅页确认可导出，或传入 --approve-in-chat）"
+            )
     else:
         chat_count = len(chat_covering)
         if chat_count:
@@ -329,10 +355,10 @@ def evaluate(project: Path, out: Path | None, engineering: bool) -> dict:
                     f"会话出片授权已覆盖最新源码指纹 {live_hash[:12]}（审阅快照后有对话指令修改，共 {chat_count} 条授权，最近 {_latest(covering)}）")
             else:
                 report["notes"].append(
-                    f"{len(covering)} 条提交/会话授权覆盖当前快照（含 {chat_count} 条会话授权，最近 {_latest(covering)}）")
+                    f"{len(covering)} 条出片授权覆盖当前快照（含 {chat_count} 条会话授权，最近 {_latest(covering)}）")
         else:
             report["notes"].append(
-                f"{len(covering)} 条人工提交覆盖当前快照（最近 {_latest(covering)}）")
+                f"{len(covering)} 条浏览器出片授权覆盖当前快照（最近 {_latest(covering)}）")
 
     report["ok"] = not report["reasons"]
     return report
@@ -353,6 +379,168 @@ def _write_json_atomic(path: Path, doc: dict) -> None:
         raise
 
 
+def _append_approval_entry(project: Path, entry: dict) -> dict:
+    target = approvals_path(project)
+    existing = read_json(target)
+    if target.is_file() and not isinstance(existing, dict):
+        try:
+            raw = target.read_text(encoding="utf-8")
+        except OSError:
+            raw = ""
+        if raw.strip():
+            report = evaluate(project, None, False)
+            report["ok"] = False
+            report["reasons"].append(f"出片授权记录文件损坏且非空，已拒绝覆盖：{target}")
+            return report
+
+    doc = dict(existing) if isinstance(existing, dict) else {}
+    if not doc.get("contract_version"):
+        doc["contract_version"] = APPROVALS_CONTRACT_VERSION
+    if not doc.get("surface"):
+        doc["surface"] = SUBMISSIONS_SURFACE
+    records = list(doc.get("records")) if isinstance(doc.get("records"), list) else []
+    records.append(entry)
+    doc["records"] = records
+    doc["updated_at"] = entry["createdAt"]
+    _write_json_atomic(target, doc)
+    return evaluate(project, None, False)
+
+
+def validate_browser_approval_envelope(
+    project: Path,
+    approval: object,
+    *,
+    data: dict | None = None,
+    live_hash: str | None = None,
+    drift: list[str] | None = None,
+) -> tuple[bool, dict | None, str]:
+    """Validate a top-level `approval` envelope from review-submissions.json."""
+    if not isinstance(approval, dict):
+        return False, None, "授权载荷格式无效"
+    if approval.get("approved") is not True:
+        return False, None, "未开启导出确认（approved != true）"
+    kind = str(approval.get("kind") or "").strip()
+    if kind != "browser-approval":
+        return False, None, f"不支持的授权类型：{kind or '（缺失）'}"
+
+    review_data = data if isinstance(data, dict) else read_json(project / REVIEW_DATA_REL)
+    snapshot = str(review_data.get("snapshot") or "").strip() if isinstance(review_data, dict) else ""
+    if not snapshot:
+        return False, None, "缺少审阅快照（review/review_data.json）"
+
+    snap_hash = str(approval.get("snapshotHash") or approval.get("snapshot") or "").strip()
+    if not snap_hash or snap_hash != snapshot:
+        return False, None, f"浏览器授权快照不匹配（收到 {snap_hash or '空'}，当前 {snapshot}）"
+
+    active_drift = manifest_drift(project, review_data.get("sourceManifest")) if drift is None else drift
+    if active_drift:
+        return False, None, "审阅快照之后源又改过：" + "、".join(active_drift[:4])
+
+    if live_hash is None:
+        from state_fingerprint import source_digest
+        live_hash = source_digest(project)
+
+    env_live = str(approval.get("liveSourceHash") or "").strip()
+    if env_live and env_live != live_hash:
+        return False, None, f"浏览器授权源码哈希不匹配（收到 {env_live[:12]}，当前 {live_hash[:12]}）"
+
+    note_text = str(approval.get("note") or "").strip() or "网页快捷确认可导出"
+    created_at = str(approval.get("createdAt") or "").strip() or datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    entry = {
+        "phase": "approval",
+        "kind": "browser-approval",
+        "source": "browser",
+        "createdAt": created_at,
+        "snapshot": snapshot,
+        "snapshotHash": snap_hash,
+        "liveSourceHash": env_live or live_hash,
+        "driftedFromReview": False,
+        "note": note_text,
+    }
+    return True, entry, ""
+
+
+def sync_browser_approval_envelope(
+    project: Path,
+    approval: object,
+    *,
+    dry_run: bool = False,
+) -> dict:
+    """Validate and idempotently record top-level browser approval into review/approvals.json."""
+    project = Path(project)
+    if not isinstance(approval, dict) or approval.get("approved") is not True:
+        return {"status": "ignored", "recorded": False}
+
+    ok, entry, err = validate_browser_approval_envelope(project, approval)
+    if not ok or entry is None:
+        return {"status": "skipped", "recorded": False, "reason": err}
+
+    existing_records, _ = load_approvals(project)
+    already = any(
+        r.get("kind") == "browser-approval"
+        and str(r.get("snapshot") or "") == entry["snapshot"]
+        and str(r.get("liveSourceHash") or "") == entry["liveSourceHash"]
+        and str(r.get("note") or "") == entry["note"]
+        for r in existing_records
+    )
+    if already:
+        return {
+            "status": "already-recorded",
+            "recorded": False,
+            "snapshot": entry["snapshot"],
+            "liveSourceHash": entry["liveSourceHash"],
+            "note": entry["note"],
+        }
+
+    if dry_run:
+        return {
+            "status": "would-record",
+            "recorded": False,
+            "snapshot": entry["snapshot"],
+            "liveSourceHash": entry["liveSourceHash"],
+            "note": entry["note"],
+        }
+
+    report = _append_approval_entry(project, entry)
+    if not report.get("ok"):
+        return {
+            "status": "error",
+            "recorded": False,
+            "reason": "；".join(report.get("reasons") or ["写入授权账本失败"]),
+        }
+    return {
+        "status": "recorded",
+        "recorded": True,
+        "snapshot": entry["snapshot"],
+        "liveSourceHash": entry["liveSourceHash"],
+        "note": entry["note"],
+    }
+
+
+def record_browser_approval(project: Path, note: str | None = None) -> dict:
+    """Record an explicit browser export approval into review/approvals.json."""
+    project = Path(project)
+    data = read_json(project / REVIEW_DATA_REL)
+    if not isinstance(data, dict) or not str(data.get("snapshot") or "").strip():
+        return evaluate(project, None, False)
+    snapshot = str(data.get("snapshot") or "").strip()
+    drift = manifest_drift(project, data.get("sourceManifest"))
+    from state_fingerprint import source_digest
+    live_hash = source_digest(project)
+    now = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    entry = {
+        "phase": "approval",
+        "kind": "browser-approval",
+        "source": "browser",
+        "createdAt": now,
+        "snapshot": snapshot,
+        "liveSourceHash": live_hash,
+        "driftedFromReview": bool(drift),
+        "note": (str(note).strip() if note else "作者在审阅页确认可导出"),
+    }
+    return _append_approval_entry(project, entry)
+
+
 def record_chat_approval(project: Path, note: str | None = None) -> dict:
     """Record an explicit in-chat export approval with live source fingerprint audit."""
     project = Path(project)
@@ -368,27 +556,6 @@ def record_chat_approval(project: Path, note: str | None = None) -> dict:
     drift = manifest_drift(project, data.get("sourceManifest"))
     from state_fingerprint import source_digest
     live_hash = source_digest(project)
-
-    target = submissions_path(project)
-    existing = read_json(target)
-    if target.is_file() and not isinstance(existing, dict):
-        try:
-            raw = target.read_text(encoding="utf-8")
-        except OSError:
-            raw = ""
-        if raw.strip():
-            report = evaluate(project, None, False)
-            report["ok"] = False
-            report["reasons"].append(f"提交记录文件损坏且非空，已拒绝覆盖：{target}")
-            return report
-
-    doc = dict(existing) if isinstance(existing, dict) else {}
-    if not doc.get("contract_version"):
-        doc["contract_version"] = SUBMISSIONS_CONTRACT_VERSION
-    if not doc.get("surface"):
-        doc["surface"] = SUBMISSIONS_SURFACE
-    records = list(doc.get("records")) if isinstance(doc.get("records"), list) else []
-
     now = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
     entry = {
         "phase": "approval",
@@ -402,11 +569,7 @@ def record_chat_approval(project: Path, note: str | None = None) -> dict:
     }
     if drift:
         entry["driftSummary"] = drift[:8]
-    records.append(entry)
-    doc["records"] = records
-    doc["updated_at"] = now
-    _write_json_atomic(target, doc)
-    return evaluate(project, None, False)
+    return _append_approval_entry(project, entry)
 
 
 def print_report(report: dict) -> None:

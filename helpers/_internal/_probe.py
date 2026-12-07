@@ -1,16 +1,12 @@
 #!/usr/bin/env python3
-"""Shared ffprobe/ffmpeg probes for overlay verification.
-
-Kept in its own module rather than inside render.py so that `check_overlay.py`
-and `render.py` can both use one implementation without importing each other;
-render.py imports check_overlay lazily at composite time (see its docstring),
-and check_overlay must therefore not import render.
-"""
+"""Shared ffprobe/ffmpeg probes for media and overlay verification."""
 from __future__ import annotations
 
 import json
 import subprocess
 from pathlib import Path
+
+import _media_engine
 
 # A pixel format carries alpha when its name says so. ffmpeg's naming is
 # consistent here: yuva*/rgba/argb/bgra/abgr all have a fourth alpha component,
@@ -26,16 +22,17 @@ def pix_fmt_has_alpha(pix_fmt: str | None) -> bool:
     return any(tok in fmt for tok in _ALPHA_TOKENS)
 
 
-def _ffprobe_json(path: Path, entries: str, stream: str | None = "v:0") -> dict:
-    cmd = ["ffprobe", "-v", "error"]
-    if stream is not None:
-        cmd += ["-select_streams", stream]
-    cmd += ["-show_entries", entries, "-of", "json", str(path)]
-    out = subprocess.run(cmd, capture_output=True, text=True, check=True)
-    return json.loads(out.stdout)
+def _ffprobe_json(
+    path: Path,
+    entries: str,
+    stream: str | None = "v:0",
+    *,
+    cache_root: Path | None = None,
+) -> dict:
+    return _media_engine.probe_json(path, entries, stream=stream, cache_root=cache_root)
 
 
-def probe_media(path: Path) -> dict:
+def probe_media(path: Path, *, cache_root: Path | None = None) -> dict:
     """路径的“格式 + 全部流”探测，一个实现；缺字段给 None，不抛异常。
 
     返回 `{"exists", "duration", "size", "streams": [...]}`，每条的流字段是
@@ -50,8 +47,10 @@ def probe_media(path: Path) -> dict:
         data = _ffprobe_json(
             path,
             "format=duration,size"
-            ":stream=codec_type,codec_name,width,height,channels,r_frame_rate,duration",
-            stream=None)
+            ":stream=codec_type,codec_name,width,height,channels,sample_rate,r_frame_rate,duration",
+            stream=None,
+            cache_root=cache_root,
+        )
     except (subprocess.CalledProcessError, json.JSONDecodeError, OSError):
         return info
     fmt = data.get("format") or {}
@@ -62,11 +61,11 @@ def probe_media(path: Path) -> dict:
     for st in data.get("streams") or []:
         info["streams"].append({key: st.get(key) for key in
                                 ("codec_type", "codec_name", "width", "height",
-                                 "channels", "r_frame_rate", "duration")})
+                                 "channels", "sample_rate", "r_frame_rate", "duration")})
     return info
 
 
-def probe_video(path: Path) -> dict:
+def probe_video(path: Path, *, cache_root: Path | None = None) -> dict:
     """One probe for everything the overlay contract needs.
 
     Returns keys: exists, has_video, pix_fmt, width, height, duration,
@@ -83,8 +82,9 @@ def probe_video(path: Path) -> dict:
     try:
         data = _ffprobe_json(
             path,
-            "stream=pix_fmt,width,height,avg_frame_rate,r_frame_rate,nb_frames"
+            "stream=pix_fmt,width,height,avg_frame_rate,r_frame_rate,nb_frames,duration"
             ":format=duration",
+            cache_root=cache_root,
         )
     except (subprocess.CalledProcessError, json.JSONDecodeError, OSError):
         return info
@@ -103,13 +103,10 @@ def probe_video(path: Path) -> dict:
     for key in ("duration",):
         if fmt.get(key) is not None:
             info["duration"] = float(fmt[key])
-    if info["duration"] is None:
+    if info["duration"] is None and st.get("duration") is not None:
         try:
-            dur = _ffprobe_json(path, "stream=duration")
-            st_dur = (dur.get("streams") or [{}])[0].get("duration")
-            info["duration"] = float(st_dur) if st_dur else None
-        except (subprocess.CalledProcessError, json.JSONDecodeError, OSError,
-                TypeError, ValueError):
+            info["duration"] = float(st["duration"])
+        except (TypeError, ValueError):
             pass
     return info
 

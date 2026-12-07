@@ -5,7 +5,7 @@
 ## 1. 转写与听辨铁律
 
 - **词级时间锚点首选 `transcribe_seedasr.py`**（豆包流式语音识别 2.0 SAUC，需根 `.env` 的 `DOUBAO_APP_ID` / `DOUBAO_ACCESS_TOKEN` 与 `node ws`，见 [install.md](../install.md)）。
-- **备选与交叉校验 `helpers/_internal/transcribe.py`**：`--backend auto` 仅在存在 `ELEVENLABS_API_KEY` 时运行 Scribe，缺失凭据、配额不足或返回 401 时直接报错并建议改用 `transcribe_seedasr.py` 或显式 `--backend mlx`，**从不自动回退至 `--backend ark`**；`--backend ark` 仅限显式非 ASR 调用，严禁将其用于词级时间戳（[GOTCHAS.md](../GOTCHAS.md) #1）。
+- **备选与交叉校验 `helpers/_internal/transcribe.py`**：`--backend auto` 仅在存在 `ELEVENLABS_API_KEY` 时运行 Scribe，缺失凭据、配额不足或返回 401 时直接报错并建议改用 `transcribe_seedasr.py` 或显式 `--backend mlx`；**`--backend ark` 已物理移除**，严禁将任何通用多模态模型用于词级时间戳（[GOTCHAS.md](../GOTCHAS.md) #1）。
 - 出现 >1.5s 的粗粒度整句 token 先跑 `refine_transcript.py`；多音轨先核对 `--audio-track`（0-based）。
 - **两引擎分歧信号（#2）**：删重要词或确认专名前用第二个后端复核同一窗口；两版拼写与时间戳不一致时**回到音频听辨**，以真实人声为准。
 
@@ -63,10 +63,10 @@ python3 "<craft>/helpers/_internal/check_caption_breaks.py" "<edit>/subtitles.sr
 
 ## 4. 双轨音频分离：Voice Polish（人声润色）与 Visual Soundscape（画面声景）
 
-- **声音彻底分轨**：**Voice Polish**（`helpers/audio_mix.py`）专注纯净人声，专归 `人物成片.mp4`；**Visual Soundscape**（`helpers/sound_design.py`）负责动效起伏音效与经筛分闪避的素材原声底噪，专归 `画面成片.mp4` 与独立 `画面音效轨.wav`（无声景需求时画面成片合法保持 0 音轨）。两轨物理隔离，保持默认人声链路纯净。
-- **Voice Polish 唯一权威入口（`helpers/audio_mix.py`，参数与预设细则见 `audio_mix.py --help`）**：
+- **声音彻底分轨**：**Voice Polish**（`helpers/audio_mix.py`）专注纯净人声，专归 `人物成片.mp4`；**Visual Soundscape**（`helpers/sound_design.py`）负责动效起伏音效与经筛分闪避的素材原声底噪，默认仅无损封装进 `画面成片.mp4`（仅在显式传 `--export-soundscape-wav` 时额外导出独立 `画面音效轨.wav`；无声景需求时画面成片合法保持 0 音轨）。两轨物理隔离，保持默认人声链路纯净。
+- **Voice Polish 唯一权威入口（`helpers/audio_mix.py`，已物理移除 `--sfx`，参数与预设细则见 `audio_mix.py --help`）**：
   - 先按需用 `helpers/_internal/audio_diag.py <媒体> --json` 检出电平、削波、底噪与停顿重吸气声；
-  - 直接向 `audio_mix.py` 传入原始干声，默认 `podcast-warm` 预设自动完成播客暖声均衡/压缩与双遍响度归一（`-14.0 LUFS / -1.5 dBTP`，48kHz 立体声），并默认开启 `--debreath`（基于 `p50` 自适应门限与气流倾角筛选保护轻读尾音与清辅音，仅衰减 `≥140ms` 真实吸气停顿且保证 `0.000s` 漂移与语音段 RMS 变化 `≤0.1 dB`；已有词级时间轴时可加 `--words <caption_words.json>` 硬保护全部已出字区间，可用 `--no-debreath` 对照关闭）；
+  - 直接向 `audio_mix.py` 传入原始干声，默认 `podcast-warm` 预设自动完成播客暖声均衡/压缩与双遍响度归一（`-14.0 LUFS / -1.5 dBTP`，48kHz 立体声），并默认开启向量化 `--debreath`（基于 `p50` 自适应门限与气流倾角筛选保护轻读尾音与清辅音，仅衰减 `≥140ms` 真实吸气停顿且保证 `0.000s` 漂移与语音段 RMS 变化 `≤0.1 dB`；已有词级时间轴时可加 `--words <caption_words.json>` 硬保护全部已出字区间，可用 `--no-debreath` 对照关闭）；
   - 支持 `--ab "起始,时长"` 做单轨与停顿除吸气 A/B 盲听对照，以及 `--dry` / `--raw-voice` 导出纯干声；
   - **兼容入口 `helpers/audio_fix.py`**：仅用于独立单轨声学诊断与历史兼容；处理终混时直接把原始干声交给 `audio_mix.py`（仅在输入确已由 `audio_fix.py` 预加工时加 `--voice-preset none` 防二次压限）。
 - **Visual Soundscape 唯一权威入口（`helpers/sound_design.py`，参数细则见 `sound_design.py --help`）**：
@@ -74,4 +74,4 @@ python3 "<craft>/helpers/_internal/check_caption_breaks.py" "<edit>/subtitles.sr
     - **动效起伏音效层**：直接消费 `storyboard.json` 中的 `motion` / `model` / `card-deck` 卡点，从内置 `assets/sfx/` 取经验证 CC0 音效完成「推起 → 落点 → 揭示」配音；
     - **素材原声底噪自动筛分与闪避**：自动提取并三档筛分 `footage` 片段原声（干净配乐/环境音避让人声频段、疑带轻对白仅留暖低频垫、清晰对白或杂噪静音），以人声母带作侧链键控动态闪避；通过 `--broll-bed on|off` 切换底噪，`--preview-variants` 产出审阅期开关对照轨；
   - **内置确定性响度门禁（`sound_design.py verify`）**：独立声景母带落在 `-37.0..-30.0 LUFS`（`TP ≤ -13.5 dBTP`），模拟「人声母带 + 声景母带」合播落在 `-14.2..-13.4 LUFS`（`TP ≤ -1.0 dBTP`），越界直接退 1 拦截。
-- 使用已预混音频进 `render.py` 时传 `--no-loudnorm`（输出命名用成品级或工程态路径，避开内部保留名 `base*.mp4`，#84）；交付响度验收统一读取交付件立体声整片 `ebur128`（#19）。Remotion 场景资产（`remotion/public/assets/`）或历史兼容 `composition/assets/` 旁白在导入前先经 `audio_mix.py` 校准。
+- 使用已预混音频进 `render.py` 时传 `--no-loudnorm`（输出命名用成品级或工程态路径，避开内部保留名 `base*.mp4`，#84）；交付响度验收统一读取交付件立体声整片 `ebur128`（#19）。Remotion 场景资产（`remotion/public/assets/`）旁白在导入前先经 `audio_mix.py` 校准。

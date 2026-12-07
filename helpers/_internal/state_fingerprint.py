@@ -73,7 +73,9 @@ def head_revisions(project: Path) -> dict[str, str]:
 def source_paths(project: Path, *, include_review: bool = True) -> dict[str, Path]:
     """Track authored files and used media, excluding render caches, lookdev approvals, and unused footage."""
     paths = {}
-    for rel in ('recompose.json', 'edit/edl.json', 'edit/segment_durations.json',
+    for rel in ('recompose.json', 'frame.json', 'material/frame/tokens.json',
+                'edit/edl.json', 'edit/segment_durations.json', 'edit/cut-map.json',
+                'edit/montage-plan.json', 'edit/shot-list.json',
                 'edit/subtitles.srt', 'edit/caption_words.json', 'edit/captions.json',
                 'timeline/timeline.json', 'timeline/choreography.json', 'edit/timeline/timeline.json',
                 'storyboard.json', 'edit/storyboard.json', 'edit/sfx-plan.json'):
@@ -88,23 +90,6 @@ def source_paths(project: Path, *, include_review: bool = True) -> dict[str, Pat
             rel_rem = p.relative_to(rem)
             if rel_rem.parts[0] in ('src', 'public') or p.name in ('package.json', 'tsconfig.json', 'remotion.config.ts'):
                 paths[p.relative_to(project).as_posix()] = p
-    comp = project / 'composition'
-    excluded = {'_render', 'renders', 'node_modules', '.hyperframes', '.git'}
-    for p in sorted(comp.rglob('*')):
-        if not p.is_file() or p.name.endswith('.sources.json') or excluded.intersection(p.relative_to(comp).parts): continue
-        if p.suffix.lower() in {'.html', '.js', '.css', '.json', '.svg'}:
-            paths[p.relative_to(project).as_posix()] = p
-            body = p.read_text(encoding='utf-8', errors='replace')
-            for raw in re.findall(r'''(?:src|href)\s*=\s*["']([^"']+)|url\(\s*["']?([^)'"\s]+)''', body):
-                ref = next((x for x in raw if x), '')
-                parsed = urlparse(ref)
-                if not ref or ref.startswith(('#', '//')) or parsed.scheme: continue
-                target = (p.parent / unquote(parsed.path)).resolve()
-                if target.is_file() and target.is_relative_to(project.resolve()):
-                    paths[target.relative_to(project.resolve()).as_posix()] = target
-    for name in ('audio.m4a', 'audio.mp3', 'audio.wav', 'person.mp4'):
-        p = comp / 'assets' / name
-        if p.is_file(): paths[p.relative_to(project).as_posix()] = p
     # Existing review/import contracts cover dynamic assets not visible in markup.
     contracts = [project / 'timeline/timeline.json']
     if include_review: contracts.append(project / 'review/review_data.json')

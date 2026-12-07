@@ -8,21 +8,28 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import importlib.util
 import json
 import math
 from pathlib import Path
 from _probe import probe_media
+from _timecode import flatten as _flatten, parse_srt_file as _parse_srt_file
 from state_fingerprint import entry
 
-ALIGNER = Path(__file__).parents[2] / 'visual/scripts/align-visual-plan.py'
-spec = importlib.util.spec_from_file_location('craft_aligner', ALIGNER)
-aligner = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(aligner)
+
+def _parse_srt_entries(path: Path) -> list[dict]:
+    return [
+        {
+            "index": i,
+            "startMs": cue["startMs"],
+            "endMs": cue["endMs"],
+            "text": _flatten(cue, " "),
+        }
+        for i, cue in enumerate(_parse_srt_file(path))
+    ]
 
 
 def resolve_alignment_path(value: str, *, alignment_dir: Path, project_root: Path) -> Path:
-    """Resolve paths emitted by align-visual-plan.py from any working directory."""
+    """Resolve paths referenced by an external SRT alignment file from any working directory."""
     candidate = Path(value)
     if candidate.is_absolute():
         return candidate.resolve()
@@ -37,7 +44,7 @@ def resolve_alignment_path(value: str, *, alignment_dir: Path, project_root: Pat
 
 def build_timeline(srt: Path, alignment: dict, *, alignment_dir: Path | None = None,
                    project_root: Path | None = None) -> dict:
-    entries = aligner.parse_srt(srt)
+    entries = _parse_srt_entries(srt)
     if not entries:
         raise ValueError('SRT 没有有效 cue')
     for i, entry in enumerate(entries):
@@ -47,7 +54,7 @@ def build_timeline(srt: Path, alignment: dict, *, alignment_dir: Path | None = N
             raise ValueError(f'cue {i} 与前一条重叠')
     digest = hashlib.sha256(json.dumps(entries, sort_keys=True).encode()).hexdigest()
     if alignment.get('timelineSource') != 'srt-import' or alignment.get('entriesHash') != digest:
-        raise ValueError('对齐不是这份 SRT 的 srt-import 版本；重新运行 align-visual-plan.py --srt')
+        raise ValueError('对齐不是这份 SRT 的 srt-import 版本；请重新生成对齐后再导入')
     if alignment.get('errors'):
         raise ValueError(f"对齐含错误：{alignment['errors']}")
     alignment_dir = Path(alignment_dir or Path.cwd()).resolve()

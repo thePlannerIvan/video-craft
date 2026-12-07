@@ -2,7 +2,7 @@
 """Recompose build mode: line-level visual budget + project config.
 
 This is an **internal build mode**, not a user-facing route. The human workflow is
-unchanged: approve the board in PPT Hell, record, then review the film. The only
+unchanged: approve the board in planners-board, record, then review the film. The only
 difference is that the approved board is a reference the agent may re-compose.
 
 Artifacts:
@@ -164,7 +164,7 @@ def init_project(project: Path, args) -> dict:
         "captionSafe": caption_safe,
         "canvas": canvas,
         "board": args.board or None,
-        "note": "board 是 PPT Hell 批准过的视觉参考；final film 允许重排。",
+        "note": "board 是 planners-board 批准过的视觉参考；final film 允许重排。",
     }
     write_json(cfg_path, cfg)
     write_json(lines_path, {
@@ -280,9 +280,9 @@ def check_project(project: Path, require_draft: bool = False) -> dict:
             problems.append(f"{key} 需要 x/y/w/h 整数")
         elif cw and ch and (box["x"] + box["w"] > cw or box["y"] + box["h"] > ch):
             problems.append(f"{key} 超出画幅 {cw}×{ch}")
-    comp = project / str(cfg.get("composition") or "")
-    if not (comp / "index.html").is_file():
-        warnings.append(f"composition 里没有 index.html：{comp}（构建前补上）")
+    rem = project / str(cfg.get("remotionDir") or "remotion")
+    if not any((rem / "src" / name).is_file() for name in ("Root.tsx", "Root.ts", "Root.jsx", "Root.js")):
+        warnings.append(f"remotion 目录缺少 Root.tsx：{rem}（构建前补上）")
     draft = project / str(cfg.get("draft") or "")
     if not draft.is_file():
         msg = f"draft 不存在：{draft}"
@@ -312,7 +312,7 @@ def main(argv=None):
     p_init = sub.add_parser("init")
     p_init.add_argument("project")
     p_init.add_argument("--draft", default="recompose/draft.mp4")
-    p_init.add_argument("--composition", default="composition")
+    p_init.add_argument("--composition", default="remotion")
     p_init.add_argument("--person-slot", default=None)
     p_init.add_argument("--caption-safe", default=None)
     p_init.add_argument("--canvas", default=None)

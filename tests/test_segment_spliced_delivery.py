@@ -95,7 +95,7 @@ class SegmentSplicedDeliveryTests(unittest.TestCase):
             (proj / "edit").mkdir(parents=True)
             (proj / "material").mkdir(parents=True)
             (proj / "recordings").mkdir(parents=True)
-            (proj / "composition" / "_render").mkdir(parents=True)
+            (proj / "remotion" / "_render").mkdir(parents=True)
 
             # Person (4.0s) & Voice Polish (4.0s)
             _make_person_video(proj / "edit" / "cut.mp4", size="720x1280", dur=4.0)
@@ -117,9 +117,9 @@ class SegmentSplicedDeliveryTests(unittest.TestCase):
                 proj / "recordings" / "app_demo.mp4", size="1920x1080", dur=2.0, color="0x38BDF8",
                 vf="drawbox=x=100:y=100:w=400:h=80:color=0x0F172A@1:t=fill",
             )
-            # Pre-rendered HyperFrames visuals.mp4 covering 4.0s (bone cream box in stage during [1.8..2.8])
+            # Pre-rendered Remotion visuals.mp4 covering 4.0s (bone cream box in stage during [1.8..2.8])
             _make_color_video(
-                proj / "composition" / "_render" / "visuals.mp4",
+                proj / "remotion" / "_render" / "visuals.mp4",
                 size="1920x1080", dur=4.0, color="0x11131A",
                 vf="drawbox=x=600:y=120:w=1100:h=600:color=0xF5EFE6@1:t=fill:enable='between(t,1.8,2.8)'",
             )
@@ -136,7 +136,7 @@ class SegmentSplicedDeliveryTests(unittest.TestCase):
                         "clip": "material/ad_clip.mp4", "clipIn": 1.0, "clipOut": 2.0,
                     },
                     {
-                        "id": "M01", "kind": "motion", "engine": "hyperframes",
+                        "id": "M01", "kind": "motion", "engine": "remotion",
                         "startSec": 1.8, "endSec": 2.8,
                     },
                     {
@@ -149,7 +149,7 @@ class SegmentSplicedDeliveryTests(unittest.TestCase):
             }
             (proj / "edit" / "storyboard.json").write_text(json.dumps(storyboard, ensure_ascii=False), encoding="utf-8")
             subprocess.run([sys.executable, str(HELPERS / "film.py"), "lookdev", str(proj), "--approve"], check=True)
-            deliver._record_visual_source(proj, proj / "composition" / "_render" / "visuals.mp4", "manual-confirmation")
+            deliver._record_visual_source(proj, proj / "remotion" / "_render" / "visuals.mp4", "manual-confirmation")
 
             proc = _run_deliver(proj)
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
@@ -157,7 +157,7 @@ class SegmentSplicedDeliveryTests(unittest.TestCase):
             self.assertTrue(report["ok"], report)
             self.assertIn("segment_splice", report)
             self.assertTrue(report["segment_splice"]["screen_text_protection"])
-            self.assertEqual(report["segment_splice"]["engine_counts"], {"ffmpeg-cut": 4, "hyperframes": 1})
+            self.assertEqual(report["segment_splice"]["engine_counts"], {"ffmpeg-cut": 4, "remotion": 1})
 
             visual_out = proj / "成品" / f"{proj.name}_画面成片.mp4"
             vv, va = deliver._streams(visual_out)
@@ -185,7 +185,7 @@ class SegmentSplicedDeliveryTests(unittest.TestCase):
             (proj / "edit").mkdir(parents=True)
             (proj / "material").mkdir(parents=True)
             (proj / "recordings").mkdir(parents=True)
-            (proj / "composition" / "_render").mkdir(parents=True)
+            (proj / "remotion" / "_render").mkdir(parents=True)
 
             _make_person_video(proj / "edit" / "cut.mp4", size="1080x1920", dur=3.0)
             _make_tone_audio(proj / "edit" / "_engineering" / "review_audio.m4a", dur=3.0, freq=330)
@@ -193,7 +193,7 @@ class SegmentSplicedDeliveryTests(unittest.TestCase):
 
             _make_color_video(proj / "material" / "broll.mp4", size="1920x1080", dur=2.0, color="0xF59E0B")
             _make_color_video(
-                proj / "composition" / "_render" / "X01.mp4", size="1080x1920", dur=1.0, color="0x11131A",
+                proj / "remotion" / "_render" / "X01.mp4", size="1080x1920", dur=1.0, color="0x11131A",
                 vf="drawbox=x=100:y=360:w=880:h=960:color=0xE2E8F0@1:t=fill",
             )
             _make_color_video(proj / "recordings" / "mobile.mp4", size="1080x1920", dur=2.0, color="0x60A5FA")
@@ -210,9 +210,9 @@ class SegmentSplicedDeliveryTests(unittest.TestCase):
                         "clip": "material/broll.mp4", "clipIn": 0.5, "clipOut": 1.5,
                     },
                     {
-                        "id": "X01", "kind": "card-deck", "engine": "hyperframes",
+                        "id": "X01", "kind": "card-deck", "engine": "remotion",
                         "startSec": 1.0, "endSec": 2.0,
-                        "renderedClip": "composition/_render/X01.mp4",
+                        "renderedClip": "remotion/_render/X01.mp4",
                     },
                     {
                         "id": "D01", "kind": "screen-demo", "engine": "ffmpeg-cut",
@@ -238,13 +238,13 @@ class SegmentSplicedDeliveryTests(unittest.TestCase):
             self.assertEqual(va, {})
             self.assertEqual(verify_delivery.black_spans(visual_out), [])
 
-    def test_visual_audio_flag_muxes_losslessly_and_coexports_wav_while_keeping_person_clean(self) -> None:
-        """--visual-audio muxes soundscape into 画面成片.mp4 (-c:v copy) & exports 画面音效轨.wav."""
+    def test_visual_audio_flag_muxes_losslessly_without_default_wav_and_exports_wav_when_opted_in(self) -> None:
+        """--visual-audio muxes soundscape into 画面成片.mp4 (-c:v copy); WAV is only emitted with --export-soundscape-wav."""
         with tempfile.TemporaryDirectory() as td:
             proj = (Path(td) / "sfx_split").resolve()
             (proj / "edit").mkdir(parents=True)
             (proj / "material").mkdir(parents=True)
-            (proj / "composition" / "_render").mkdir(parents=True)
+            (proj / "remotion" / "_render").mkdir(parents=True)
 
             _make_person_video(proj / "edit" / "cut.mp4", size="720x1280", dur=2.0)
             _make_tone_audio(proj / "edit" / "_engineering" / "review_audio.m4a", dur=2.0, freq=260)
@@ -287,10 +287,9 @@ class SegmentSplicedDeliveryTests(unittest.TestCase):
 
             self.assertTrue(visual_out.is_file())
             self.assertTrue(person_out.is_file())
-            self.assertTrue(wav_out.is_file())
+            self.assertFalse(wav_out.exists(), "default 3-piece split delivery must NOT emit standalone soundscape WAV")
             self.assertTrue(srt_out.is_file())
-            self.assertEqual(wav_out.read_bytes(), soundscape_src.read_bytes())
-            self.assertEqual(report["deliverables"].get("visual_audio"), str(wav_out))
+            self.assertEqual(set(report["deliverables"].keys()), {"person", "visuals", "subtitles"})
 
             vv, va = deliver._streams(visual_out)
             self.assertEqual((vv.get("width"), vv.get("height")), (1920, 1080))
@@ -323,21 +322,28 @@ class SegmentSplicedDeliveryTests(unittest.TestCase):
             vd_json = vd.stdout[vd.stdout.index("{"):]
             self.assertTrue(json.loads(vd_json)["ok"], vd.stdout)
 
+            # Explicit --export-soundscape-wav writes standalone 画面音效轨.wav alongside 画面成片.mp4
+            proc_wav = _run_deliver(proj, "--visual-audio", str(soundscape_src), "--export-soundscape-wav")
+            self.assertEqual(proc_wav.returncode, 0, proc_wav.stdout + proc_wav.stderr)
+            report_wav = json.loads((proj / "成品" / f"{proj.name}_核验报告.json").read_text(encoding="utf-8"))
+            self.assertTrue(wav_out.is_file())
+            self.assertEqual(wav_out.read_bytes(), soundscape_src.read_bytes())
+            self.assertEqual(report_wav["deliverables"].get("visual_audio"), str(wav_out))
+
     def test_autodetects_default_soundscape_wav_and_uses_lossless_video_copy(self) -> None:
-        """Auto-detects edit/_engineering/soundscape.wav and preserves exact video packets (-c:v copy)."""
+        """Auto-detects edit/_engineering/soundscape.wav, preserves -c:v copy, and keeps 3-piece default."""
         with tempfile.TemporaryDirectory() as td:
             proj = (Path(td) / "auto_sfx").resolve()
             (proj / "edit" / "_engineering").mkdir(parents=True)
-            (proj / "composition" / "_render").mkdir(parents=True)
-            (proj / "composition" / "assets").mkdir(parents=True)
+            (proj / "remotion" / "_render").mkdir(parents=True)
 
-            vis_src = proj / "composition" / "_render" / "visuals.mp4"
+            vis_src = proj / "remotion" / "_render" / "visuals.mp4"
             _make_color_video(
                 vis_src, size="1920x1080", dur=1.5, color="0x050607",
                 vf="drawbox=x=700:y=200:w=1000:h=500:color=0xF2EBDD@1:t=fill",
             )
             _make_person_video(proj / "edit" / "cut.mp4", size="720x1280", dur=1.5)
-            _make_tone_audio(proj / "composition" / "assets" / "audio.m4a", dur=1.5, freq=220)
+            _make_tone_audio(proj / "edit" / "_engineering" / "review_audio.m4a", dur=1.5, freq=220)
             sd_wav = proj / "edit" / "_engineering" / "soundscape.wav"
             _make_tone_audio(sd_wav, dur=1.5, freq=660, codec="pcm_s16le")
             _seed_edl(proj, 1.5)
@@ -352,9 +358,10 @@ class SegmentSplicedDeliveryTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             visual_out = proj / "成品" / f"{proj.name}_画面成片.mp4"
             wav_out = proj / "成品" / f"{proj.name}_画面音效轨.wav"
-            self.assertTrue(wav_out.is_file())
-            with wave.open(str(wav_out), "rb") as wf:
-                self.assertEqual((wf.getnchannels(), wf.getframerate()), (2, 48000))
+            self.assertFalse(wav_out.exists(), "default split delivery must not write standalone WAV")
+            _, va = deliver._streams(visual_out)
+            self.assertEqual(va.get("codec_name"), "aac")
+            self.assertEqual(va.get("channels"), 2)
 
             # Verify -c:v copy: decoded frame MD5s & packet stream hash match input visuals.mp4
             def _vstream_md5(p: Path) -> str:
@@ -396,53 +403,6 @@ class SegmentSplicedDeliveryTests(unittest.TestCase):
             self.assertEqual(deliver._streams(visual_out)[1], {})
             self.assertFalse((proj / "成品" / f"{proj.name}_画面音效轨.wav").exists())
 
-    def test_empty_pages_placeholder_dir_does_not_trigger_legacy_page_failure(self) -> None:
-        """An empty pages/ directory (0 .md/.svg/.json files) must NOT fail 原页拆解 in deliver.py."""
-        with tempfile.TemporaryDirectory() as td:
-            proj = (Path(td) / "empty_pages").resolve()
-            (proj / "edit").mkdir(parents=True)
-            (proj / "pages").mkdir(parents=True)
-            # Optional non-page placeholder file like .gitkeep still counts as 0 page files
-            (proj / "pages" / ".gitkeep").write_text("", encoding="utf-8")
-            (proj / "composition" / "_render").mkdir(parents=True)
-            (proj / "composition" / "assets").mkdir(parents=True)
-
-            # Minimal valid composition/index.html (no hyperframes.json needed)
-            (proj / "composition" / "index.html").write_text(
-                "<!doctype html><html><body>"
-                "<div id='root' data-composition-id='main' data-start='0' data-width='1920' data-height='1080' data-duration='1.5'>"
-                "<div style='width:100px;height:100px;font-size:40px'>Hi</div></div>"
-                "<script>window.__timelines = window.__timelines || {}; window.__timelines['main'] = { seek: function(){} };</script>"
-                "</body></html>",
-                encoding="utf-8",
-            )
-            (proj / "recompose").mkdir(parents=True, exist_ok=True)
-            (proj / "recompose" / "lines.json").write_text(
-                json.dumps({"beats": [{"id": "b1", "title": "Opening"}]}), encoding="utf-8"
-            )
-            vis = proj / "composition" / "_render" / "visuals.mp4"
-            _make_color_video(
-                vis, size="1920x1080", dur=1.5, color="0x050607",
-                vf="drawbox=x=700:y=200:w=1000:h=500:color=0xF2EBDD@1:t=fill",
-            )
-            _make_person_video(proj / "edit" / "cut.mp4", size="720x1280", dur=1.5)
-            _make_tone_audio(proj / "composition" / "assets" / "audio.m4a", dur=1.5)
-            (proj / "recompose.json").write_text(json.dumps({
-                "canvas": {"w": 1920, "h": 1080, "fps": 30},
-                "personSlot": {"x": 0, "y": 0, "w": 500, "h": 1080},
-                "captionSafe": {"x": 0, "y": 880, "w": 1920, "h": 200},
-            }), encoding="utf-8")
-            _seed_edl(proj, 1.5)
-            deliver._record_visual_source(proj, vis, "manual-confirmation")
-
-            proc = _run_deliver(proj)
-            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-            report = json.loads((proj / "成品" / f"{proj.name}_核验报告.json").read_text(encoding="utf-8"))
-            self.assertTrue(report["ok"], report)
-            check_names = [c["name"] for c in report["checks"]]
-            self.assertNotIn("原页拆解", check_names)
-
-
 @unittest.skipUnless(_have_media_tools(), "需要 ffmpeg/ffprobe")
 class ReviewFixesIntegrationTests(unittest.TestCase):
     def test_preflight_enforces_lookdev_verify_and_visual_quality_without_composition(self) -> None:
@@ -450,12 +410,12 @@ class ReviewFixesIntegrationTests(unittest.TestCase):
             proj = (Path(td) / "preflight_sb").resolve()
             (proj / "edit").mkdir(parents=True)
             (proj / "recordings").mkdir(parents=True)
-            (proj / "composition" / "_render").mkdir(parents=True)
+            (proj / "remotion" / "_render").mkdir(parents=True)
             _make_person_video(proj / "edit" / "cut.mp4", size="720x1280", dur=2.0)
             _make_tone_audio(proj / "edit" / "_engineering" / "review_audio.m4a", dur=2.0, freq=280)
             _make_color_video(proj / "recordings" / "app.mp4", size="1920x1080", dur=2.0, color="0x38BDF8")
             _make_color_video(
-                proj / "composition" / "_render" / "visuals.mp4", size="1920x1080", dur=2.0, color="0x11131A",
+                proj / "remotion" / "_render" / "visuals.mp4", size="1920x1080", dur=2.0, color="0x11131A",
                 vf="drawbox=x=600:y=120:w=1100:h=600:color=0xF5EFE6@1:t=fill",
             )
             _seed_edl(proj, 2.0)
@@ -472,7 +432,7 @@ class ReviewFixesIntegrationTests(unittest.TestCase):
                 "canvas": {"width": 1920, "height": 1080, "fps": 30},
                 "capabilities": ["motion", "screen-demo"],
                 "shots": [
-                    {"id": "M01", "kind": "model", "engine": "hyperframes", "startSec": 0.0, "endSec": 1.0},
+                    {"id": "M01", "kind": "model", "engine": "remotion", "startSec": 0.0, "endSec": 1.0},
                     {"id": "D01", "kind": "screen-demo", "engine": "ffmpeg-cut", "startSec": 1.0, "endSec": 2.0,
                      "demo": {"source": "recordings/app.mp4", "inSec": 0.2, "outSec": 5.0}},
                 ],
@@ -482,7 +442,7 @@ class ReviewFixesIntegrationTests(unittest.TestCase):
             rep1 = json.loads((proj / "成品" / f"{proj.name}_核验报告.json").read_text(encoding="utf-8"))
             self.assertTrue(any(c["name"] == "Look-Dev 样镜定调" and not c["ok"] for c in rep1["checks"]), rep1["checks"])
 
-            # 2) Approve Look-Dev -> still blocked by check_visual_quality DEMO_RANGE when has_comp is False
+            # 2) Approve Look-Dev -> still blocked by check_visual_quality DEMO_RANGE
             subprocess.run([sys.executable, str(HELPERS / "film.py"), "lookdev", str(proj), "--approve"], check=True)
             bad_demo = _run_deliver(proj)
             self.assertNotEqual(bad_demo.returncode, 0)
@@ -495,12 +455,12 @@ class ReviewFixesIntegrationTests(unittest.TestCase):
                 "canvas": {"width": 1920, "height": 1080, "fps": 30},
                 "capabilities": ["motion", "screen-demo"],
                 "shots": [
-                    {"id": "M01", "kind": "model", "engine": "hyperframes", "startSec": 0.0, "endSec": 1.0},
+                    {"id": "M01", "kind": "model", "engine": "remotion", "startSec": 0.0, "endSec": 1.0},
                     {"id": "D01", "kind": "screen-demo", "engine": "ffmpeg-cut", "startSec": 1.0, "endSec": 2.0,
                      "demo": {"source": "recordings/app.mp4", "inSec": 0.2, "outSec": 1.2}},
                 ],
             }), encoding="utf-8")
-            deliver._record_visual_source(proj, proj / "composition" / "_render" / "visuals.mp4", "manual-confirmation")
+            deliver._record_visual_source(proj, proj / "remotion" / "_render" / "visuals.mp4", "manual-confirmation")
             ok_run = _run_deliver(proj)
             self.assertEqual(ok_run.returncode, 0, ok_run.stdout + ok_run.stderr)
 
@@ -606,7 +566,7 @@ class ReviewFixesIntegrationTests(unittest.TestCase):
                 "sourceScript": str(script_md),
                 "timelineSource": "srt-import",
                 "entriesHash": hashlib.sha256(
-                    json.dumps(imp.aligner.parse_srt(srt_file), sort_keys=True).encode()
+                    json.dumps(imp._parse_srt_entries(srt_file), sort_keys=True).encode()
                 ).hexdigest(),
                 "beatAlignments": [{"beatId": "b1", "srtRange": [0, 0]}],
             }), encoding="utf-8")
@@ -779,6 +739,49 @@ class ReviewFixesIntegrationTests(unittest.TestCase):
             self.assertEqual(Path(report["input_identities"]["audio"]["path"]).resolve(), vp_wav.resolve())
             self.assertEqual(json.loads(tl_path.read_text(encoding="utf-8"))["timeSource"], "measured")
             self.assertTrue((proj / "成品" / "delivery.json").is_file())
+
+    def test_encode_storyboard_segment_uses_media_engine_and_checks_duration(self) -> None:
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as td:
+            proj = Path(td).resolve()
+            (proj / "material").mkdir(parents=True)
+            clip = proj / "material" / "clip.mp4"
+            _make_color_video(clip, size="640x360", dur=2.0, color="0x336699")
+            geo = {"width": 640, "height": 360, "fps": 30}
+            default_box = {"x": 0, "y": 0, "w": 640, "h": 360}
+            span = {
+                "id": "V01",
+                "kind": "footage",
+                "engine": "ffmpeg-cut",
+                "t0": 0.0,
+                "t1": 1.0,
+                "shot": {"id": "V01", "kind": "footage", "clip": "material/clip.mp4", "clipIn": 0.0, "clipOut": 1.0},
+            }
+            seg_out = proj / "seg_v01.mp4"
+            with patch.object(
+                deliver._media_engine,
+                "run_ffmpeg_encode",
+                wraps=deliver._media_engine.run_ffmpeg_encode,
+            ) as spy_enc:
+                deliver._encode_storyboard_segment(
+                    proj, proj, span, 30, geo, default_box, None, 0.0, None, None, seg_out
+                )
+            self.assertEqual(spy_enc.call_count, 1)
+            self.assertTrue(seg_out.is_file())
+
+            # Mismatched read-back duration MUST raise RuntimeError and remove bad segment
+            seg_bad = proj / "seg_bad.mp4"
+            with patch.object(
+                deliver._media_engine,
+                "run_ffprobe_json",
+                return_value={"streams": [{"duration": "0.200000"}]},
+            ):
+                with self.assertRaises(RuntimeError):
+                    deliver._encode_storyboard_segment(
+                        proj, proj, span, 30, geo, default_box, None, 0.0, None, None, seg_bad
+                    )
+            self.assertFalse(seg_bad.exists())
 
 
 if __name__ == "__main__":

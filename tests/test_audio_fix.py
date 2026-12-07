@@ -103,6 +103,25 @@ class AudioFixTests(unittest.TestCase):
         self.assertIn("twice", help_text)
         self.assertIn("--voice-preset none", help_text)
 
+    def test_ab_audition_outputs_matched_wavs_and_rejects_bad_ab(self) -> None:
+        ab_dir = self.dir / "ab_out"
+        proc = subprocess.run(
+            [sys.executable, str(HELPER), str(self.src), "--ab", "0.5,2", "--ab-out", str(ab_dir), "--json"],
+            check=True, capture_output=True, text=True,
+        )
+        info = json.loads(proc.stdout)
+        self.assertEqual(info["mode"], "ab")
+        self.assertEqual(info["voice_preset"], "podcast-warm")
+        self.assertTrue(Path(info["raw_output"]).is_file())
+        self.assertTrue(Path(info["processed_output"]).is_file())
+
+        bad = subprocess.run(
+            [sys.executable, str(HELPER), str(self.src), "--ab", "bad"],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertNotIn("Traceback", bad.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -20,8 +20,7 @@ def edl_raw_digest(edl_path: Path) -> str:
     return hashlib.sha256(Path(edl_path).read_bytes()).hexdigest()
 
 
-def edl_canonical_digest(edl_path: Path) -> str:
-    """Return path-independent canonical structural sha256 for an EDL JSON file."""
+def _canonical_digest_with_mode(edl_path: Path, *, include_beat: bool) -> str:
     path = Path(edl_path)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -53,12 +52,20 @@ def edl_canonical_digest(edl_path: Path) -> str:
             end = round(float(item["end"]), 4)
             if not (math.isfinite(start) and math.isfinite(end)):
                 return edl_raw_digest(path)
-            norm = {
+            norm: dict = {
                 "source": item.get("source"),
                 "start": start,
                 "end": end,
-                "beat": item.get("beat"),
             }
+            if include_beat:
+                norm["beat"] = item.get("beat")
+            else:
+                for key in ("mute", "speechless"):
+                    if item.get(key):
+                        norm[key] = True
+                for key in ("edgeKind", "edgeKindStart", "edgeKindEnd"):
+                    if item.get(key):
+                        norm[key] = str(item[key])
             if "speed" in item and item["speed"] is not None:
                 speed = round(float(item["speed"]), 4)
                 if not math.isfinite(speed):
@@ -75,6 +82,16 @@ def edl_canonical_digest(edl_path: Path) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+def edl_canonical_digest(edl_path: Path) -> str:
+    """Return path-independent semantic canonical structural sha256 for an EDL JSON file."""
+    return _canonical_digest_with_mode(edl_path, include_beat=False)
+
+
+def _edl_legacy_v1_canonical_digest(edl_path: Path) -> str:
+    """Previous canonical digest (included cosmetic `beat` labels) for backward compatibility."""
+    return _canonical_digest_with_mode(edl_path, include_beat=True)
+
+
 def edl_digest(edl_path: Path) -> str:
     """Return the canonical EDL identity digest."""
     return edl_canonical_digest(edl_path)
@@ -87,34 +104,33 @@ def load_edl(edit_dir: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _file_digests(edl_path: Path) -> tuple[str | None, str | None]:
-    """Return `(canonical_digest, raw_digest)` when `edl_path` exists."""
+def _file_digests(edl_path: Path) -> tuple[str | None, str | None, str | None]:
+    """Return `(canonical_digest, legacy_v1_digest, raw_digest)` when `edl_path` exists."""
     if not edl_path.exists():
-        return None, None
-    return edl_digest(edl_path), edl_raw_digest(edl_path)
+        return None, None, None
+    return edl_digest(edl_path), _edl_legacy_v1_canonical_digest(edl_path), edl_raw_digest(edl_path)
 
 
 def _match_by_digest(
     records: list[tuple[str, dict]],
     digest: str | None,
     legacy_digest: str | None,
+    legacy_v1_digest: str | None = None,
 ) -> list[tuple[str, dict]]:
-    """Prefer canonical digest matches; fall back to legacy raw-byte digest."""
-    if digest:
-        canonical = [
-            (tag, entry) for tag, entry in records if entry.get("edl_sha256") == digest
-        ]
-        if canonical:
-            return canonical
-    if legacy_digest:
-        return [
-            (tag, entry) for tag, entry in records if entry.get("edl_sha256") == legacy_digest
-        ]
+    """Prefer semantic canonical digest; fall back to v1 canonical and legacy raw-byte digest."""
+    for candidate in (digest, legacy_v1_digest, legacy_digest):
+        if candidate:
+            matched = [
+                (tag, entry) for tag, entry in records if entry.get("edl_sha256") == candidate
+            ]
+            if matched:
+                return matched
     return []
 
 
 def select_render_record(blob: dict, digest: str | None, *,
                          legacy_digest: str | None = None,
+                         legacy_v1_digest: str | None = None,
                          allow_projected: bool = False) -> tuple:
     """Pick the render record that belongs to THIS EDL.
 
@@ -141,15 +157,20 @@ def select_render_record(blob: dict, digest: str | None, *,
                and (allow_projected or not entry.get("projected"))]
     if not records:
         return None, None, "none"
-    if digest or legacy_digest:
-        matching = _match_by_digest(records, digest, legacy_digest)
+    if digest or legacy_digest or legacy_v1_digest:
+        matching = _match_by_digest(records, digest, legacy_digest, legacy_v1_digest)
         if matching:
-            tag, entry = matching[-1]
+            measured = [(t, e) for t, e in matching if not e.get("projected")]
+            tag, entry = measured[-1] if measured else matching[-1]
             return tag, entry, "projected" if entry.get("projected") else "digest"
         hashed = [(tag, entry) for tag, entry in records if entry.get("edl_sha256")]
         if hashed:
-            return hashed[-1][0], hashed[-1][1], "mismatch"
-    return records[-1][0], records[-1][1], "no-digest"
+            measured_h = [(t, e) for t, e in hashed if not e.get("projected")]
+            tag, entry = measured_h[-1] if measured_h else hashed[-1]
+            return tag, entry, "mismatch"
+    measured_all = [(t, e) for t, e in records if not e.get("projected")]
+    tag, entry = measured_all[-1] if measured_all else records[-1]
+    return tag, entry, "no-digest"
 
 
 def render_record(edit_dir: Path, *, allow_projected: bool = False) -> tuple:
@@ -163,9 +184,10 @@ def render_record(edit_dir: Path, *, allow_projected: bool = False) -> tuple:
         return None, None, "unparsable"
     if not isinstance(blob, dict):
         return None, None, "none"
-    digest, legacy_digest = _file_digests(Path(edit_dir) / "edl.json")
+    digest, legacy_v1_digest, legacy_digest = _file_digests(Path(edit_dir) / "edl.json")
     return select_render_record(
-        blob, digest, legacy_digest=legacy_digest, allow_projected=allow_projected
+        blob, digest, legacy_digest=legacy_digest, legacy_v1_digest=legacy_v1_digest,
+        allow_projected=allow_projected
     )
 
 def measured_total_ms(edit_dir: Path, edl_path: Path | None = None
@@ -185,12 +207,13 @@ def measured_total_ms(edit_dir: Path, edl_path: Path | None = None
     """
     edit_dir = Path(edit_dir)
     edl_file = Path(edl_path) if edl_path is not None else edit_dir / "edl.json"
-    digest, legacy_digest = _file_digests(edl_file)
+    digest, legacy_v1_digest, legacy_digest = _file_digests(edl_file)
     blob = _load_duration_blob(edit_dir)
     if blob is None:
         return None, "none", None
     tag, entry, how = select_render_record(
-        blob, digest, legacy_digest=legacy_digest, allow_projected=False
+        blob, digest, legacy_digest=legacy_digest, legacy_v1_digest=legacy_v1_digest,
+        allow_projected=False
     )
     if entry is None and how == "none":
         # 更老的项目把记录写成 `{输出名: [每段秒数]}`，没有 total_s 也没有指纹。
@@ -232,8 +255,8 @@ def duration_record(edit_dir: Path, count: int, edl_path: Path | None = None,
         time_source = "projected"
     edit_dir = Path(edit_dir)
     edl_file = Path(edl_path) if edl_path is not None else edit_dir / "edl.json"
-    digest, legacy_digest = _file_digests(edl_file)
-    accepted = {d for d in (digest, legacy_digest) if d}
+    digest, legacy_v1_digest, legacy_digest = _file_digests(edl_file)
+    accepted = {d for d in (digest, legacy_v1_digest, legacy_digest) if d}
     blob = _load_duration_blob(edit_dir)
     if blob is None:
         return None, None, None, "缺少有效 segment_durations.json" if time_source != "auto" else None
@@ -253,7 +276,7 @@ def duration_record(edit_dir: Path, count: int, edl_path: Path | None = None,
     def _matching(allow_projected: bool):
         records = _candidates(allow_projected)
         if accepted and not use_no_digest:
-            return _match_by_digest(records, digest, legacy_digest)
+            return _match_by_digest(records, digest, legacy_digest, legacy_v1_digest)
         if use_no_digest:
             return [(t, e) for t, e in records if not e.get("edl_sha256")]
         return records

@@ -153,17 +153,18 @@ class SkillMdStatesTheServiceAndTheEnvironment(unittest.TestCase):
 
     def test_skill_md_says_where_the_environment_lives(self):
         self.assertIn("仓库根的 `.env`", self.skill)
-        for key in ("DOUBAO_APP_ID", "DOUBAO_ACCESS_TOKEN", "ELEVENLABS_API_KEY", "ARK_API_KEY"):
+        for key in ("DOUBAO_APP_ID", "DOUBAO_ACCESS_TOKEN", "ELEVENLABS_API_KEY"):
             self.assertIn(key, self.skill)
+        self.assertIn("已物理移除 `--backend ark`", self.skill)
         self.assertIn("npm install ws", self.skill)
 
     def test_install_md_orders_seedasr_before_scribe_and_flags_ark(self):
         seedasr = self.install.index("SeedASR 2.0 (online")
         scribe = self.install.index("Scribe (ElevenLabs, `transcribe.py")
-        ark = self.install.index("Ark (`--backend ark`")
+        ark = self.install.index("`--backend ark` has been physically removed")
         self.assertLess(seedasr, scribe)
         self.assertLess(scribe, ark)
-        self.assertIn("not an ASR", self.install)
+        self.assertIn("cannot stand in for", self.install)
 
 
 if __name__ == "__main__":

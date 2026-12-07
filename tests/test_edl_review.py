@@ -24,6 +24,8 @@
 
 真项目**只读**：测试自己把它硬链接成一个工作副本（大素材不复制），在副本里改与写。
 """
+from __future__ import annotations
+
 import json
 import os
 import re
@@ -50,10 +52,10 @@ sys.path.insert(0, str(resolve_module('planners-review-core') / 'scripts' / 'lib
 import review_host            # noqa: E402
 import edl_review_surface     # noqa: E402
 
-# 只挑**正常词**：`#w-root .w` 还会命中"已剪内容"里的 `.w.cut`，拖那些走的是"恢复"那条分支。
-WORDS = "#w-root .wseg span.w:not(.cut)"
-WORKSPACE = VIDEO_CRAFT.parents[2]              # …/CodexProject（video-craft → 03-design-delivery → 02-skills-library → 根）
-REAL_PROJECTS = WORKSPACE / "05-VideoProject"
+WORDS = "#transcript-root .clip-row .tok.word"
+REAL_PROJECTS = Path(
+    os.environ.get("VIDEO_CRAFT_REAL_PROJECTS", str(VIDEO_CRAFT.parents[2] / "05-VideoProject"))
+)
 
 
 def have_playwright():
@@ -291,7 +293,7 @@ class EdlRealProjectCase(unittest.TestCase):
         """**验证第 12 条**：不只看宿主 ok —— 断言磁盘上这一页真的带着内容（词/段/时间轴数据）。"""
         text = self.page_text
         self.assertIn("const SEGS = [", text)
-        self.assertIn("id=\"w-root\"", text)
+        self.assertIn('id="transcript-root"', text)
         self.assertIn("const CUES = ", text)
         # 页面的内联数据规模：这一版是 58 段 / 2694 词那一档，至少得是"有很多"，不是空壳
         self.assertGreater(len(text), 200_000, f"页面才 {len(text)} 字节 —— 内联数据没进去？")
@@ -316,8 +318,17 @@ class EdlPageContractCase(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        source = (HELPERS / "_internal" / "edl_preview_build.py").read_text(encoding="utf-8")
-        cls.html = source[source.index('HTML = """'):source.index('"""\n\ndata = {')]
+        cls.builder_path = HELPERS / "_internal" / "edl_preview_build.py"
+        cls.builder_source = cls.builder_path.read_text(encoding="utf-8")
+        cls.template_path = VIDEO_CRAFT / "visual" / "assets" / "cut-workbench-template.html"
+        cls.html = cls.template_path.read_text(encoding="utf-8")
+
+    def test_template_is_extracted_and_builder_is_slim(self):
+        self.assertTrue(self.template_path.is_file())
+        self.assertNotIn('HTML = """', self.builder_source)
+        self.assertLess(len(self.builder_source.splitlines()), 350)
+        self.assertIn("cut-workbench-template.html", self.builder_source)
+        self.assertIn("workbench-tokens.css", self.builder_source)
 
     def test_the_injection_point_is_a_bare_marker_appearing_exactly_once(self):
         """R3：裸标记独占一行，全页只此一次（塞进 src="" 或 <script> 里都会炸）。"""
@@ -329,32 +340,31 @@ class EdlPageContractCase(unittest.TestCase):
     def test_the_page_can_always_refresh_itself_plain_html_no_js_needed(self):
         """R11：入口**无条件存在**、不在告警里、而且是纯 HTML 链接（页面自己的 JS 坏了也能用）。"""
         self.assertIn('id="page-reload"', self.html)
-        head = self.html[self.html.index('id="page-reload"') - 120:self.html.index('id="page-reload"') + 120]
+        idx = self.html.index('id="page-reload"')
+        head = self.html[max(0, idx - 120):idx + 120]
         self.assertIn("<a", head)
         self.assertIn('href=""', head)
         self.assertNotIn("onclick", head)
-        self.assertLess(self.html.index('id="page-reload"'), self.html.index('id="staleness"'))
+        self.assertLess(idx, self.html.index('id="staleness"'))
 
     def test_an_overall_opinion_has_its_own_entry_and_does_not_touch_selections(self):
-        """R10：整体一句**只走 wake、不写 selections.json**（写进去会被 apply_selection 静默忽略）。"""
+        """R10 / D2：整体一句**只走 wake、不写 selections.json**（写进去会被 apply_selection 静默忽略）。"""
+        self.assertIn('id="btn-overall-comment"', self.html)
         self.assertIn('id="ov-text"', self.html)
         self.assertIn('id="ov-send"', self.html)
         start = self.html.index('document.getElementById("ov-send")')
-        block = self.html[start:self.html.index("(async () => {", start)]
+        block = self.html[start:self.html.index("async function connectBridge()", start)]
         self.assertIn("review.wake(", block)
         self.assertNotIn("review.write(", block, "整体那一条不许写文件")
 
     def test_rendering_is_not_behind_any_await(self):
         """**渲染必须排在第一个 `await` 之前**（验证第 12/13 条的结构性那一半）。"""
-        # 内联数据 → 同步画完；桥的接线在**整页渲染之后**的 IIFE 里
         self.assertLess(self.html.index("const SEGS = __SEGS__;"), self.html.index("ReviewBridge.connect"))
-        self.assertLess(self.html.index("const SEGS = __SEGS__;"), self.html.index("(async () => {"))
-        for marker in ("SEGS.forEach", "wstats();"):
+        self.assertLess(self.html.index("const SEGS = __SEGS__;"), self.html.index("connectBridge();"))
+        for marker in ("buildTranscriptDOM();", "syncPlaybackUI();"):
             self.assertLess(self.html.index(marker), self.html.index("ReviewBridge.connect"),
                             f"{marker} 必须在接线之前")
-        # 接线之前不许有 **top-level** await（列 0 的 await）。点事件处理器（`async () => {…}`）
-        # 里面的 await 不算 —— 那些要人来点才会跑，而渲染早就同步画完了。
-        before = self.html[:self.html.index("(async () => {")]
+        before = self.html[:self.html.index("async function connectBridge()")]
         top_level = [line for line in before.splitlines() if line.startswith("await ")]
         self.assertEqual(top_level, [], "渲染前面不许有 top-level await —— 那会把整页挂在握手上")
 
@@ -367,9 +377,51 @@ class EdlPageContractCase(unittest.TestCase):
         self.assertIn("review.write(payload)", self.html)
         self.assertNotIn('fetch("/api/save"', self.html)
         self.assertIn("helpers/_internal/apply_selection.py", self.html, "门铃那句要说清下一步跑什么")
+        self.assertIn('id="btn-apply-cut"', self.html)
         self.assertIn('id="save-state"', self.html)
         self.assertIn("woke === false", self.html)
         self.assertIn("已保存修改，请回对话告知继续处理", self.html)
+
+    def test_workbench_tokens_brand_mark_radii_and_type_scale(self):
+        self.assertIn("/*__WORKBENCH_TOKENS__*/", self.html)
+        self.assertNotIn("--wb-canvas: #FFFFFF", self.html, "不应在模板里重复定义全局令牌")
+        self.assertIn('viewBox="16 16 68 68"', self.html)
+        self.assertIn("data:image/svg+xml,", self.html)
+        self.assertIn("prefers-color-scheme:dark", self.html)
+        self.assertIn("#E24B2B", self.html)
+        style_block = self.html[self.html.index("<style>"):self.html.index("</style>")]
+        self.assertNotIn("--wb-topbar-h:", style_block, "不得覆盖 workbench-tokens.css 的 --wb-topbar-h: 48px")
+        self.assertNotIn("::-webkit-scrollbar-thumb", style_block, "不得覆盖 workbench-tokens.css 的滚动条样式")
+        for private_alias in ("--wb-r-panel", "--wb-r-card", "--wb-r-ctrl"):
+            self.assertNotIn(private_alias, style_block)
+        for tok in ("var(--wb-radius-lg)", "var(--wb-radius-md)", "var(--wb-radius-sm)",
+                    "--type-mono: 11px", "--type-meta: 12px", "--type-ui: 13px",
+                    "--type-title: 14px", "--type-content: 16px"):
+            self.assertIn(tok, style_block)
+        self.assertEqual(re.findall(r"border-radius:\s*(?:999px|5px|2px|4px)\b", style_block), [])
+        font_sizes = re.findall(r"font-size:\s*([\d.]+)px", style_block)
+        for sz in font_sizes:
+            self.assertGreaterEqual(float(sz), 11.0, f"禁止 <11px 字号: {sz}px")
+            self.assertNotIn(".5", sz, f"禁止 .5px 碎字号: {sz}px")
+        self.assertNotIn("body.ds-dark-theme", style_block)
+        self.assertIn("body[data-ds-dark-theme]", style_block)
+
+        # Lightweight hygiene: zero engineering terms exposed in visible UI markup/text
+        visible_html = re.sub(r"<(script|style)\b[^>]*>.*?</\1>", "", self.html, flags=re.S | re.I)
+        visible_html = re.sub(r"<!--.*?-->", "", visible_html, flags=re.S)
+        for term in (
+            "HyperFrames", "storyboard", "recompose", "Remotion", "VIDEO CRAFT",
+            "审阅桥", "审阅宿主", "宿主", "快照", "工程态", "成片态", "Agent",
+        ):
+            self.assertNotIn(term, visible_html, f"可见模板 HTML 出现工程术语: {term}")
+
+    def test_stage_badge_and_ime_guard(self):
+        self.assertIn('id="wb-stage-badge"', self.html)
+        self.assertIn("逐字剪辑", self.html)
+        self.assertNotIn('id="link-visual-review"', self.html)
+        self.assertNotIn("wb-mode-switch", self.html)
+        self.assertIn("isComposing", self.html)
+        self.assertIn("keyCode === 229", self.html)
 
 
 # 2026-10-16 由 opt-in 改为 opt-out：这几条是唯一能抓「审阅页面写读键域不一致」
@@ -423,20 +475,14 @@ class EdlBrowserCase(unittest.TestCase):
         page = self.open_page()
         words = page.locator(WORDS).count()
         self.assertGreater(words, 500, f"逐字面板只画出 {words} 个词 —— 会不会是空壳？")
-        self.assertTrue(page.locator("#ruler").count() or page.locator("#track").count()
-                        or page.locator("canvas").count(), "时间轴没画出来")
-        self.assertTrue(page.locator("#w-save").is_visible())
+        self.assertGreater(page.locator("#slim-scrub .scrub-seg").count(), 0, "分段进度条没画出来")
+        self.assertTrue(page.locator("#btn-apply-cut").is_visible())
         self.assertTrue(page.locator("#page-reload").is_visible(), "R11：刷新入口必须一直可见")
-        self.assertTrue(page.locator("#ov-text").is_visible(), "R10：整体入口必须一直可见")
+        self.assertTrue(page.locator("#btn-overall-comment").is_visible(), "R10：整体意见入口必须一直可见")
         self.assertIn("已连接", page.inner_text("#net"))
 
     def test_the_page_still_renders_when_the_handshake_never_returns(self):
-        """**验证第 13 条（反面对照）**：`connect()` 换成**永不返回** → 页面仍须完整画出来。
-
-        video-idea 的念稿面在这里翻过车：`boot()` 把 `render()` 挂在 `await connect()` 上，
-        `try/catch` 只接得住"拒绝"、接不住"一直不返回" → 插件路径下只显示静态骨架、逐段全空、
-        **零报错**（上一轮验收只验了 `review_open` 的返回，没验页面）。
-        """
+        """**验证第 13 条（反面对照）**：`connect()` 换成**永不返回** → 页面仍须完整画出来。"""
         stub = "window.ReviewBridge = { connect: () => new Promise(() => {}), };"
         page = self.open_page(stub_bridge=stub)
         words = page.locator(WORDS).count()
@@ -444,12 +490,10 @@ class EdlBrowserCase(unittest.TestCase):
         self.assertIn("连接中", page.inner_text("#net"), "连接状态就该停在「连接中」那一档")
 
     def test_drag_select_then_save_writes_the_file_and_rings_the_bell(self):
-        """真交互：拖选一个词 → 保存 → `selections.json` 整份覆盖 + wake 落日志。"""
+        """真交互：拖选一个词 → 应用剪辑 → `selections.json` 整份覆盖 + wake 落日志。"""
         page = self.open_page()
         first = page.locator(WORDS).nth(20)
         third = page.locator(WORDS).nth(23)
-        # 必须先滚进视口：这一页 `min-width:1280px`、逐字面板在很下面，实测第 20 个词在
-        # y≈1179（视口高 720）—— 不滚的话鼠标点落在视口外，`mouseover` 根本碰不到词。
         first.scroll_into_view_if_needed()
         third.scroll_into_view_if_needed()
         box1, box2 = first.bounding_box(), third.bounding_box()
@@ -459,32 +503,28 @@ class EdlBrowserCase(unittest.TestCase):
         page.mouse.move(box2["x"] + box2["width"] / 2, box2["y"] + box2["height"] / 2, steps=6)
         page.mouse.up()
         page.wait_for_function(
-            "() => !/0 处选中/.test(document.getElementById('wstats').textContent)", timeout=8000)
-        page.click("#w-save")
+            "() => document.querySelectorAll('#transcript-root .tok.word.deleted').length > 0", timeout=8000)
+        page.click("#btn-apply-cut")
         page.wait_for_function(
-            "() => /已保存/.test(document.getElementById('w-save').textContent)", timeout=15000)
+            "() => !document.getElementById('save-state').hidden && /已保存/.test(document.getElementById('save-state').textContent)", timeout=15000)
         saved = json.loads((self.edit / "selections.json").read_text(encoding="utf-8"))
         self.assertEqual(sorted(saved), ["dir", "fixes", "pauses", "restore", "words"])
         self.assertTrue(saved["words"], "拖选之后 words 不该是空的")
-        # `dir` ＝ 页面 URL 去掉文件名（`location.pathname` 的老口径），也就是"这一页相对
-        # serve root 在哪"。真项目历史值就是 `/edit`（四个项目全是），所以要按面自己声明的
-        # entry 算出来比，不能想当然是 `/<项目名>/edit`。
         entry = json.loads((self.edit / "edl_review_surface.json").read_text(encoding="utf-8"))["entry"]
         expected = "/" + Path(entry).parent.as_posix()
-        self.assertEqual(saved["dir"], expected,
-                         "`dir` 照旧写回去（与旧服务器时代逐字节同一个口径）")
-        self.assertEqual(expected, "/edit", "真项目的历史值就是 /edit（四个项目全一致）")
+        self.assertEqual(saved["dir"], expected)
+        self.assertEqual(expected, "/edit")
         self.assertEqual(set(saved["words"][0]), {"src", "start", "end"})
-        # 门铃：wake 落在 surface 旁边那一刻的日志里
         wake_log = self.edit / review_host.WAKE_LOG_NAME
         self.assertTrue(wake_log.is_file(), "保存之后应当敲一下门铃")
         self.assertIn("apply_selection.py", wake_log.read_text(encoding="utf-8"))
 
     def test_an_overall_opinion_goes_to_the_conversation_and_leaves_the_file_alone(self):
-        """R10 的另一条通道：整体一句 → wake 里有它，`selections.json` **一个字节不变**。"""
+        """R10 / D2 的另一条通道：整体一句 → wake 里有它，`selections.json` **一个字节不变**。"""
         target = self.edit / "selections.json"
         before = target.read_bytes() if target.is_file() else None
         page = self.open_page()
+        page.click("#btn-overall-comment")
         page.fill("#ov-text", "整段节奏偏慢，这一版剪点我想重挑")
         page.click("#ov-send")
         page.wait_for_function(
@@ -500,7 +540,7 @@ class EdlBrowserCase(unittest.TestCase):
                  "set VIDEO_CRAFT_BROWSER_TESTS=0 to skip the browser cases")
 @unittest.skipUnless(have_playwright(), "needs playwright")
 class EdlMinimalUiAndDragCase(unittest.TestCase):
-    """合成多段可滚动逐字稿 + Playwright：极简零黑话 UI、跨行/视口外连续拖拽、Shift+Click 与边缘自动滚动。"""
+    """合成多段可滚动逐字稿 + Playwright：Bento Studio 交互、D2/D3、IME、多视口明暗与 impeccable 校验。"""
 
     @classmethod
     def setUpClass(cls):
@@ -508,7 +548,17 @@ class EdlMinimalUiAndDragCase(unittest.TestCase):
         cls.tmp = Path(tempfile.mkdtemp(prefix="edl-review-minimal-")).resolve()
         cls.edit = cls.tmp / "edit"
         (cls.edit / "transcripts").mkdir(parents=True)
-        (cls.tmp / "a.mp4").write_bytes(b"")
+        mp4 = cls.tmp / "a.mp4"
+        ff = shutil.which("ffmpeg")
+        if ff:
+            subprocess.run(
+                [ff, "-y", "-f", "lavfi", "-i", "color=c=black:s=320x180:d=0.5:r=25",
+                 "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-shortest",
+                 "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", str(mp4)],
+                capture_output=True, check=True,
+            )
+        else:
+            mp4.write_bytes(b"\x00" * 1024)
 
         ranges = []
         words = []
@@ -555,17 +605,30 @@ class EdlMinimalUiAndDragCase(unittest.TestCase):
             review_host.stop_host(cls.info)
             shutil.rmtree(cls.tmp, ignore_errors=True)
 
-    def open_page(self):
-        page = self.browser.new_page(viewport={"width": 1280, "height": 720})
-        self.addCleanup(page.close)
+    def open_page(self, width=1280, height=720, color_scheme="light", stub_bridge=None):
+        context = self.browser.new_context(
+            viewport={"width": width, "height": height},
+            color_scheme=color_scheme,
+        )
+        self.addCleanup(context.close)
+        page = context.new_page()
+        console_errors = []
+        page_errors = []
+        page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
+        page.on("pageerror", lambda err: page_errors.append(str(err)))
+        if stub_bridge is not None:
+            page.route("**/__review/bridge.js", lambda route: route.fulfill(
+                status=200, content_type="text/javascript", body=stub_bridge))
         page.goto(self.info["url"], wait_until="load")
         page.wait_for_selector(WORDS, timeout=20000)
+        page._test_console_errors = console_errors
+        page._test_page_errors = page_errors
         return page
 
-    def test_zero_engineering_jargon_in_visible_ui(self):
+    def test_zero_engineering_jargon_brand_mark_and_default_collapsed_drawer(self):
         page = self.open_page()
-        for dead_sel in ("#hint", "#w-hint", "#info", ".timeline-head"):
-            self.assertEqual(page.locator(dead_sel).count(), 0, f"应已移除冗余说明区 {dead_sel}")
+        for dead_sel in ("#hint", "#w-hint", "#info", ".timeline-head", "canvas"):
+            self.assertEqual(page.locator(dead_sel).count(), 0, f"应已移除冗余或假波形元素 {dead_sel}")
         visible = page.inner_text("body")
         forbidden = [
             "edl.json", "selections.json", "helpers/", "token", "Beat",
@@ -573,10 +636,22 @@ class EdlMinimalUiAndDragCase(unittest.TestCase):
         ]
         for term in forbidden:
             self.assertNotIn(term, visible, f"可见 UI 不得出现工程术语/解释废话: {term}")
-        self.assertTrue(page.locator("#w-save").is_visible())
-        self.assertTrue(page.locator("#ov-send").is_visible())
+        self.assertTrue(page.locator("svg.brand-mark[viewBox='16 16 68 68']").is_visible())
+        self.assertTrue(page.locator("#btn-apply-cut").is_visible())
+        self.assertTrue(page.locator("#btn-overall-comment").is_visible())
+        self.assertTrue(page.locator("#bento-deleted").is_hidden(), "已剪清单默认收起")
+        page.click("#btn-toggle-deleted")
+        self.assertTrue(page.locator("#bento-deleted").is_visible(), "点击图标后展开已剪清单侧滑抽屉")
+        self.assertEqual(page._test_console_errors, [])
+        self.assertEqual(page._test_page_errors, [])
 
-    def test_continuous_drag_across_gaps_lines_and_outside_viewport(self):
+    def test_handshake_never_returning_still_renders_bento_transcript(self):
+        stub = "window.ReviewBridge = { connect: () => new Promise(() => {}), };"
+        page = self.open_page(stub_bridge=stub)
+        self.assertGreater(page.locator(WORDS).count(), 100)
+        self.assertIn("连接中", page.inner_text("#net"))
+
+    def test_continuous_drag_to_cut_and_drag_to_restore_across_gaps_and_viewport(self):
         page = self.open_page()
         b1 = page.locator("#w2").bounding_box()
         b2 = page.locator("#w32").bounding_box()
@@ -584,37 +659,57 @@ class EdlMinimalUiAndDragCase(unittest.TestCase):
         self.assertIsNotNone(b2)
         self.assertGreater(b2["y"], b1["y"] + 40, "起止词应跨过多行")
 
+        # Drag to cut
         page.mouse.move(b1["x"] + b1["width"] / 2, b1["y"] + b1["height"] / 2)
         page.mouse.down()
-        # Move out of viewport left & right mid-drag before landing on #w32
         page.mouse.move(-20, b1["y"] + 24, steps=4)
         page.mouse.move(1400, b2["y"] + b2["height"] / 2, steps=4)
         page.mouse.move(b2["x"] + b2["width"] / 2, b2["y"] + b2["height"] / 2, steps=4)
         page.mouse.up()
-        # Leaving viewport afterwards must never clear the selection
         page.mouse.move(-30, -30)
 
         del_gs = page.evaluate(
-            "() => [...document.querySelectorAll('#w-root .wseg .w.del')].map(el => +el.dataset.g)"
+            "() => [...document.querySelectorAll('#transcript-root .tok.word.deleted')].map(el => +el.dataset.g)"
         )
         self.assertEqual(del_gs, list(range(2, 33)))
+        self.assertTrue(page.locator("#wb-toast.show").is_visible(), "标删后应弹出 5 秒撤销浮条")
+
+        # Drag across deleted words to restore
+        b_lo = page.locator("#w4").bounding_box()
+        b_hi = page.locator("#w10").bounding_box()
+        page.mouse.move(b_lo["x"] + b_lo["width"] / 2, b_lo["y"] + b_lo["height"] / 2)
+        page.mouse.down()
+        page.mouse.move(b_hi["x"] + b_hi["width"] / 2, b_hi["y"] + b_hi["height"] / 2, steps=4)
+        page.mouse.up()
+        del_after_restore = page.evaluate(
+            "() => [...document.querySelectorAll('#transcript-root .tok.word.deleted')].map(el => +el.dataset.g)"
+        )
+        for g in range(4, 11):
+            self.assertNotIn(g, del_after_restore)
+
+        # Undo via toast button restores them back to deleted
+        page.click("#toast-undo")
+        del_after_undo = page.evaluate(
+            "() => [...document.querySelectorAll('#transcript-root .tok.word.deleted')].map(el => +el.dataset.g)"
+        )
+        self.assertEqual(del_after_undo, list(range(2, 33)))
 
     def test_shift_click_selects_continuous_range(self):
         page = self.open_page()
         page.locator("#w4").click()
         page.locator("#w12").click(modifiers=["Shift"])
         del_gs = page.evaluate(
-            "() => [...document.querySelectorAll('#w-root .wseg .w.del')].map(el => +el.dataset.g)"
+            "() => [...document.querySelectorAll('#transcript-root .tok.word.deleted')].map(el => +el.dataset.g)"
         )
         self.assertEqual(del_gs, list(range(4, 13)))
 
     def test_drag_near_bottom_edge_auto_scrolls_and_extends_selection(self):
         page = self.open_page()
         metrics = page.evaluate("""() => {
-            const r = document.getElementById('w-root');
+            const r = document.getElementById('transcript-scroll');
             const wr = r.getBoundingClientRect();
             let bottomVis = -1;
-            for (const el of r.querySelectorAll('.wseg .w')) {
+            for (const el of r.querySelectorAll('.tok.word')) {
                 const er = el.getBoundingClientRect();
                 if (er.top >= wr.top && er.bottom <= wr.bottom) {
                     bottomVis = Math.max(bottomVis, +el.dataset.g);
@@ -626,14 +721,14 @@ class EdlMinimalUiAndDragCase(unittest.TestCase):
                 bottomVis
             };
         }""")
-        self.assertGreater(metrics["sh"], metrics["ch"] + 200, "#w-root 必须出现纵向溢出才可测边缘滚动")
+        self.assertGreater(metrics["sh"], metrics["ch"] + 200, "#transcript-scroll 必须出现纵向溢出才可测边缘滚动")
         self.assertEqual(metrics["st"], 0)
         b_start = page.locator("#w3").bounding_box()
         self.assertIsNotNone(b_start)
 
         page.mouse.move(b_start["x"] + b_start["width"] / 2, b_start["y"] + b_start["height"] / 2)
         page.mouse.down()
-        edge_x = metrics["left"] + 100
+        edge_x = metrics["left"] + 120
         edge_y = metrics["bottom"] - 14
         page.mouse.move(edge_x, edge_y, steps=8)
         for step in range(10):
@@ -642,8 +737,8 @@ class EdlMinimalUiAndDragCase(unittest.TestCase):
         page.mouse.up()
 
         after = page.evaluate("""() => {
-            const r = document.getElementById('w-root');
-            const delGs = [...r.querySelectorAll('.wseg .w.del')].map(el => +el.dataset.g);
+            const r = document.getElementById('transcript-scroll');
+            const delGs = [...r.querySelectorAll('.tok.word.deleted')].map(el => +el.dataset.g);
             return { st: r.scrollTop, delGs };
         }""")
         self.assertGreater(after["st"], 40, f"停留在底部边缘区未触发自动滚动: scrollTop={after['st']}")
@@ -653,23 +748,166 @@ class EdlMinimalUiAndDragCase(unittest.TestCase):
             f"自动滚动后选区未向下扩展超出初始可视末尾词 {metrics['bottomVis']}: got max={max(after['delGs'])}",
         )
 
-    def test_standalone_save_shows_explicit_confirmation(self):
+    def test_pause_popovers_typo_fix_ime_guard_filters_and_orientation(self):
         page = self.open_page()
-        page.wait_for_function("() => !document.getElementById('w-save').disabled", timeout=15000)
+        # Individual pause pill adjust
+        page.locator(".pause-pill").first.click()
+        self.assertTrue(page.locator("#pause-pop").is_visible())
+        page.locator("#pause-chips [data-val='0.2']").click()
+        self.assertTrue(page.locator(".pause-pill.trimmed").first.is_visible())
+
+        # Batch pause popover
+        page.click("#btn-batch-pause")
+        self.assertTrue(page.locator("#batch-pause-pop").is_visible())
+        page.locator("#batch-pause-chips [data-batch-pause='0.2']").click()
+
+        # Typo fix with IME guard: Enter while isComposing=true must NOT commit/close
+        page.click("#btn-fix-mode")
+        page.click("#w0")
+        self.assertTrue(page.locator("#fix-pop").is_visible())
+        page.fill("#fix-input", "改后词")
+        composing_handled = page.evaluate("""() => {
+            const inp = document.getElementById('fix-input');
+            const ev = new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true });
+            inp.dispatchEvent(ev);
+            return !document.getElementById('fix-pop').hidden;
+        }""")
+        self.assertTrue(composing_handled, "IME 组合态 Enter 不得误提交改字浮层")
+        page.press("#fix-input", "Enter")
+        self.assertTrue(page.locator("#fix-pop").is_hidden())
+        self.assertEqual(page.inner_text("#w0"), "改后词")
+        self.assertTrue(page.locator("#w0.fixed").count() == 1)
+
+        # Filter pills
+        page.click("#btn-fix-mode")  # exit fix mode before click/shift+click
         page.locator("#w1").click()
         page.locator("#w3").click(modifiers=["Shift"])
-        page.click("#w-save")
-        page.wait_for_function(
-            "() => /已保存/.test(document.getElementById('w-save').textContent)", timeout=15000
-        )
-        save_state = page.locator("#save-state")
-        self.assertTrue(save_state.is_visible(), "独立浏览器保存后应显示明确状态提示")
-        self.assertIn("已保存修改，请回对话告知继续处理", save_state.inner_text())
-        self.assertTrue((self.edit / "selections.json").is_file())
+        page.click(".seg-pill[data-filter='kept']")
+        self.assertGreater(page.locator("#transcript-root .tok.word.hidden-by-filter").count(), 0)
+        page.click(".seg-pill[data-filter='all']")
 
+        # 16:9 -> 9:16 orientation + speed popover
+        self.assertEqual(page.inner_text("#monitor-ratio-pill"), "16:9")
+        page.click("#btn-orientation")
+        self.assertEqual(page.inner_text("#monitor-ratio-pill"), "9:16")
+        page.click("#btn-speed")
+        self.assertTrue(page.locator("#speed-menu").is_visible())
+        opts = page.locator("#speed-menu .wb-speed-opt").all_inner_texts()
+        self.assertEqual(opts, ["0.8x", "1x", "1.25x", "1.5x", "2x"])
+        page.locator("#speed-menu .wb-speed-opt", has_text="1.5x").click()
+        self.assertEqual(page.inner_text("#btn-speed"), "1.5x")
+
+    def test_d2_apply_cut_and_overall_comment_separation(self):
+        sel_file = self.edit / "selections.json"
+        wake_log = self.edit / review_host.WAKE_LOG_NAME
+        if sel_file.exists():
+            sel_file.unlink()
+        if wake_log.exists():
+            wake_log.unlink()
+
+        page = self.open_page()
+        page.locator("#w1").click()
+        page.locator("#w3").click(modifiers=["Shift"])
+        page.click("#btn-apply-cut")
+        page.wait_for_function(
+            "() => !document.getElementById('save-state').hidden && /已保存修改，请回对话告知继续处理/.test(document.getElementById('save-state').textContent)",
+            timeout=15000,
+        )
+        self.assertTrue(sel_file.is_file())
+        saved = json.loads(sel_file.read_text(encoding="utf-8"))
+        self.assertEqual(sorted(saved), ["dir", "fixes", "pauses", "restore", "words"])
+        self.assertEqual(len(saved["words"]), 3)
+        self.assertIn("apply_selection.py", wake_log.read_text(encoding="utf-8"))
+
+        before_bytes = sel_file.read_bytes()
+        page.click("#btn-overall-comment")
+        self.assertTrue(page.locator("#overall-pop").is_visible())
         page.fill("#ov-text", "整体语速再紧凑一点")
         page.click("#ov-send")
         page.wait_for_function(
             "() => /已发送/.test(document.getElementById('ov-state').textContent)", timeout=15000
         )
         self.assertIn("已保存修改，请回对话告知继续处理", page.inner_text("#ov-state"))
+        self.assertEqual(before_bytes, sel_file.read_bytes(), "整体意见不许污染 selections.json")
+        self.assertIn("整体语速再紧凑一点", wake_log.read_text(encoding="utf-8"))
+
+    def test_topbar_stage_badge_without_cross_mode_switcher(self):
+        page = self.open_page()
+        badge = page.locator("#wb-stage-badge")
+        self.assertEqual(badge.inner_text().strip(), "逐字剪辑")
+        self.assertEqual(page.locator("#link-visual-review").count(), 0)
+        self.assertEqual(page.locator(".wb-mode-switch").count(), 0)
+
+        # Inside an <iframe> (e.g. DSH embed), stage badge renders cleanly with zero switcher links
+        host_page = self.browser.new_page()
+        self.addCleanup(host_page.close)
+        base_url = f"http://127.0.0.1:{self.info['port']}"
+        entry = json.loads((self.edit / "edl_review_surface.json").read_text(encoding="utf-8"))["entry"]
+        host_page.goto(f"{base_url}/{urllib.parse.quote(entry)}", wait_until="domcontentloaded")
+        host_page.set_content(
+            f'<iframe id="dsh-frame" src="{base_url}/{urllib.parse.quote(entry)}" style="width:1200px;height:800px"></iframe>'
+        )
+        frame = host_page.frame_locator("#dsh-frame")
+        frame.locator("#wb-stage-badge").wait_for(timeout=10000)
+        self.assertEqual(frame.locator("#wb-stage-badge").inner_text().strip(), "逐字剪辑")
+        self.assertEqual(frame.locator("#link-visual-review").count(), 0)
+
+    def test_multi_viewport_light_and_dark_no_overflow_or_clipped_popovers(self):
+        viewports = [(1440, 900), (1100, 760), (720, 860)]
+        for w, h in viewports:
+            for scheme in ("light", "dark"):
+                with self.subTest(viewport=f"{w}x{h}", scheme=scheme):
+                    page = self.open_page(width=w, height=h, color_scheme=scheme)
+                    if scheme == "dark":
+                        # Also verify DSH host dark class/attr response
+                        bg_dark = page.evaluate("() => getComputedStyle(document.body).backgroundColor")
+                        self.assertNotEqual(bg_dark, "rgb(255, 255, 255)")
+                    overflow = page.evaluate(
+                        "() => document.documentElement.scrollWidth > window.innerWidth"
+                    )
+                    self.assertFalse(overflow, f"视口 {w}x{h} ({scheme}) 存在水平溢出")
+
+                    # Check popovers stay inside viewport bounds
+                    for trigger, pop_sel in (
+                        ("#btn-speed", "#speed-menu"),
+                        ("#btn-batch-pause", "#batch-pause-pop"),
+                        ("#btn-overall-comment", "#overall-pop"),
+                    ):
+                        page.click(trigger)
+                        box = page.locator(pop_sel).bounding_box()
+                        self.assertIsNotNone(box, f"{pop_sel} 未打开")
+                        self.assertGreaterEqual(box["x"], 0, f"{pop_sel} 左边裁切")
+                        self.assertGreaterEqual(box["y"], 0, f"{pop_sel} 顶边裁切")
+                        self.assertLessEqual(box["x"] + box["width"], w + 1, f"{pop_sel} 右边裁切")
+                        self.assertLessEqual(box["y"] + box["height"], h + 1, f"{pop_sel} 底边裁切")
+                        page.keyboard.press("Escape")
+
+                    # Verify canonical --wb-topbar-h = 48px and DSH data-ds-dark-theme attribute response
+                    topbar_h = page.evaluate(
+                        "() => getComputedStyle(document.body).getPropertyValue('--wb-topbar-h').trim()"
+                    )
+                    self.assertEqual(topbar_h, "48px")
+                    if scheme == "light":
+                        page.evaluate("() => { document.body.removeAttribute('data-ds-light-theme'); document.body.setAttribute('data-ds-dark-theme', ''); }")
+                        page.wait_for_timeout(40)
+                        dsh_bg = page.evaluate("() => getComputedStyle(document.body).backgroundColor")
+                        self.assertEqual(dsh_bg, "rgb(20, 20, 22)")
+
+                    self.assertEqual(page._test_console_errors, [])
+                    self.assertEqual(page._test_page_errors, [])
+
+    def test_impeccable_detect_zero_findings(self):
+        impeccable_bin = shutil.which("impeccable")
+        if not impeccable_bin:
+            candidate = Path.home() / ".gemini" / "config" / "skills" / "impeccable" / "scripts" / "impeccable"
+            if candidate.is_file():
+                impeccable_bin = str(candidate)
+        if not impeccable_bin:
+            self.skipTest("impeccable CLI not installed")
+        res = subprocess.run(
+            [impeccable_bin, "detect", "--json", str(self.edit / "edl_preview.html")],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        findings = json.loads(res.stdout)
+        self.assertEqual(findings, [], f"impeccable detect 发现设计问题: {findings}")

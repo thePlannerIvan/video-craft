@@ -17,8 +17,61 @@
 """
 from __future__ import annotations
 
+from fractions import Fraction
+import math
 import re
 from pathlib import Path
+
+
+def parse_rate_fraction(rate: str | int | float | Fraction) -> Fraction:
+    """Parse an integer, decimal, or `num/den` frame rate into a positive exact Fraction."""
+    if isinstance(rate, Fraction):
+        frac = rate
+    elif isinstance(rate, int) and not isinstance(rate, bool):
+        frac = Fraction(rate)
+    elif isinstance(rate, float):
+        if not math.isfinite(rate):
+            raise ValueError(f"Frame rate must be finite, got {rate!r}")
+        frac = Fraction(str(rate))
+    elif isinstance(rate, str):
+        raw = rate.strip()
+        if not raw:
+            raise ValueError("Frame rate must not be empty")
+        if "/" in raw:
+            num_s, den_s = raw.split("/", 1)
+            frac = Fraction(int(num_s), int(den_s))
+        else:
+            val = float(raw)
+            if not math.isfinite(val):
+                raise ValueError(f"Frame rate must be finite, got {rate!r}")
+            frac = Fraction(str(raw))
+    else:
+        raise ValueError(f"Unsupported frame rate type: {rate!r}")
+    if frac <= 0:
+        raise ValueError(f"Frame rate must be positive, got {rate!r}")
+    return frac
+
+
+def quantize_frames(duration_s: float | int | Fraction, rate: str | int | float | Fraction) -> int:
+    """Single source of truth for ceil frame quantization using exact rational arithmetic."""
+    if isinstance(duration_s, Fraction):
+        dur_frac = duration_s
+    else:
+        val = float(duration_s)
+        if not math.isfinite(val):
+            raise ValueError(f"Duration must be finite, got {duration_s!r}")
+        dur_frac = Fraction(str(round(val, 6)))
+    if dur_frac <= 0:
+        raise ValueError(f"Duration must be positive, got {duration_s!r}")
+    rate_frac = parse_rate_fraction(rate)
+    return max(1, math.ceil(dur_frac * rate_frac))
+
+
+def quantized_duration_s(duration_s: float | int | Fraction, rate: str | int | float | Fraction) -> float:
+    """Return frame-quantized duration in seconds (rounded to 6 decimal places)."""
+    rate_frac = parse_rate_fraction(rate)
+    frames = quantize_frames(duration_s, rate_frac)
+    return round(float(Fraction(frames, 1) / rate_frac), 6)
 
 # HH:MM:SS[,.]mmm，小时 1–3 位、毫秒 1–3 位；前后允许空白
 _TIME = r"(\d{1,3}):(\d{1,2}):(\d{1,2})[,.](\d{1,3})"

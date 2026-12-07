@@ -45,17 +45,15 @@ re-run `srt_export.py --prepare --lock --build`; only delivery verification need
 a real render.
 
 Optional:
-- `<project>/timeline/grouping.json`（调用时显式指定；旧项目可能保存在 edit/timeline） — the per-beat visual decision (`visualModel` /
-  `modelStructure` / `screenIntent` / `onScreenTextRule`) that Step 2 turns into
-  `timeline.json`. This is **not** the upstream `deliverable/visual-plan.json`,
-  which is the content contract ([intake-and-frames.md](intake-and-frames.md)).
+- `<project>/timeline/grouping.json`（调用时显式指定） — the per-beat visual decision (`visualModel` /
+  `modelStructure` / `screenIntent` / `onScreenTextRule` / optional `speechless: true` visual-only slot) that Step 2 turns into `timeline.json`.
 - `edit/assets/` — images, screenshots, frames, logos, charts.
 
 **Never edit a cue's time.** Times are derived facts with the declared evidence level above.
 
 ## Step 1 — derive the cue entries
 
-派生与统计命令见 [tools.md](tools.md)「13 个核心顶层公开入口」的 `timeline_derive.py`；`--stats` / `--entries-only` 用于核听。
+派生与统计命令见 [tools.md](tools.md)「12 个核心顶层公开入口」的 `timeline_derive.py`；`--stats` / `--entries-only` 用于核听。
 
 Each entry carries the SRT-compatible contract (`index`, `startMs`, `endMs`,
 `durationMs`, `text`) **plus** what only the EDL side knows: `segment`,
@@ -108,13 +106,13 @@ Do **not** put `startMs`, `endMs` or `durationMs` in `grouping.json` — the der
 computes them. `srtIndices` is still accepted as an input alias from older files;
 the output always uses `cueIndices`.
 
-When a visual plan exists, first run the measured alignment in [intake-and-frames.md](intake-and-frames.md) and pass `--alignment` when deriving. Keep one `sourceBlueprintId` per step. One blueprint may
+When an external alignment map exists, pass `--alignment` when deriving. Keep one `sourceBlueprintId` per step. One blueprint may
 span several steps inside its beat, but a step may not combine two blueprints or
-cross into another blueprint's beat.
+cross into another blueprint's beat. Visual-only intervals (`speechless: true`) are supported as first-class timeline spine segments without requiring synthetic caption cues.
 
 ## Step 3 — build the timeline
 
-完整派生命令（`--grouping` / `--alignment` / `--output-timeline` / `--output-durations`）见 [tools.md](tools.md)「13 个核心顶层公开入口」（对齐诊断见「2. 时间预演、上游对齐与字幕核查」）。
+完整派生命令（`--grouping` / `--alignment` / `--output-timeline` / `--output-durations`）见 [tools.md](tools.md)「12 个核心顶层公开入口」（对齐诊断见「2. 时间预演、上游对齐与字幕核查」）。
 
 `timeline.json` is the project-level truth for visual steps. Per step it emits
 `startMs` / `endMs` / `durationMs` / `caption` (computed from the first and last
@@ -129,14 +127,14 @@ cue), the creative fields from `grouping.json`, and the EDL binding
 
 ## Step 4 — hand-write the Remotion scenes
 
-`motion` 动效没有代码生成器：`remotion/src/`（及历史兼容老工程 `composition/src/scenes/*.js`）由 Agent 按 `storyboard.json`（无静态参考时先过 `film.py lookdev` 轻量样镜定调）编写，
-总时长、总帧数与分段切点必须同源对齐 `timeline.json` 与 `storyboard.json`。**不要手改硬编码时间**——
+`motion` 动效没有代码生成器：`remotion/src/` 由 Agent 按 `storyboard.json`（无静态参考时先过 `film.py lookdev` 轻量样镜定调）编写，
+总时长、总帧数与分段切点必须同源对齐 `timeline.json` 与 `storyboard.json`（统一使用 `Fraction` 有理数帧格量化）。**不要手改硬编码时间**——
 改分组、重派生时间轴，再让场景从新 timeline / anchors 读数。
 
 ## checkpoint
 
 After grouping and timeline exist, when `motion` is enabled without static page references, pass the Look-Dev Gate (`film.py lookdev --verify`) with 1 representative mental-model sample first; when visual rhythm needs confirmation, review representative work **at the pixels** with `review.py` and let the user settle **the layout and the rhythm** in one pass. For frame-by-frame media preparation, follow [visual-checks.md](visual-checks.md) and label previews as engineering assets.
-风格规范已由上游 `video-manager` 与风格库定好，这里不重新选风格。 A written storyboard asks the user to imagine the thing they are being asked to approve.
+风格规范已由上游交接包或风格库定好，这里不重新选风格。 A written storyboard asks the user to imagine the thing they are being asked to approve.
 
 Before building the rest, confirm:
 
@@ -163,9 +161,9 @@ rename and the added EDL-side fields).
 
 | 坐标 | 是什么 | 例子 | 写在哪个字段 | 易错点 |
 |---|---|---|---|---|
-| **源片时间** | 源媒体（口播录音 / 母版）内部的秒数 | 口播源第 132.4 秒 = EDL 第 3 段起点；花字写「第 3 段 + 第 30 个词」就是它 | `edit/edl.json` 的 range start/end、逐字稿词时间、`montage-plan.json` 的 `sourceStart`/`sourceEnd` | 只对**口播轨**有意义；跨过剪点后与成片时间不再线性相关 |
-| **素材入点** | B-roll / 照片在**自己素材文件**内的秒数 | `N2.mp4` 第 89.0 秒起是 4 秒车队横移 → `in: 89.0` | 镜头表的 `in`；渲染从它 seek | 拿 EDL 源时间当 `in`：素材比它短，seek 到片尾外，ffmpeg 退 0 却产出空画面（GOTCHAS #80） |
-| **剪后时间** | 成片时间轴上的秒数 | 成片第 32.5 秒出现某句字幕和它的花字 | 字幕 cue 的 `startMs`/`endMs`、花字 `t`、`montage-plan.json` 的 `cutStart`/`dur`、审阅定位、`check_montage --video` 报的黑段 | 用源片时间直接排字幕/花字 → 全片错位；剪点一变旧值全部失效 |
+| **源片时间** | 源媒体（口播录音 / 母版）内部的秒数 | 口播源第 132.4 秒 = EDL 第 3 段起点 | `edit/edl.json` 的 range start/end、逐字稿词时间 | 只对**口播轨**有意义；跨过剪点后与成片时间不再线性相关 |
+| **素材入点** | B-roll / 录屏在**自己素材文件**内的秒数 | `N2.mp4` 第 89.0 秒起是 4 秒车队横移 → `inSec: 89.0` | `storyboard.json` 的 `inSec` / `demo.inSec`；渲染从它 seek | 拿 EDL 源时间当入点：素材比它短，seek 到片尾外，ffmpeg 退 0 却产出空画面（GOTCHAS #80） |
+| **剪后时间** | 成片时间轴上的秒数 | 成片第 32.5 秒出现某句字幕和它的视觉槽 | 字幕 cue 的 `startMs`/`endMs`、`storyboard.json` 的 `startSec`/`endSec`、审阅定位、`verify_delivery.py` 报的黑段 | 用源片时间直接排字幕/分镜 → 全片错位；剪点一变旧值全部失效 |
 
 换算只在「口播源 → 成片」之间成立，**素材入点不参与**：
 
@@ -181,17 +179,15 @@ rename and the added EDL-side fields).
   所以**只有在段端点不动时**，算好的剪后时间才能复用；改过 EDL 就重新换算。
 - 素材入点不参与这条等式：它只决定画面取素材的哪一段，和成片秒数没有对应关系。
 - 反向不唯一：被剪掉的源片段落没有对应的剪后时间，剪点两侧的源片时间可能落到同一个成片秒数。
-  要从剪后时间找回词或素材，查 `montage-plan.json`，不要手算。
-- 一份表里同时出现 `in` 和 `cutStart` 时，先读列名再填；同一个数字填错一列，
+  要从剪后时间找回词或素材，查 `storyboard.json` 与 `edit/caption_words.json`，不要手算。
+- 一份表里同时出现 `inSec` 和 `startSec` 时，先读列名再填；同一个数字填错一列，
   字幕和画面会一起错，而且两处错误各自都退 0。
 
 字幕的 `nominal` / `projected` / `measured` 是时间的**证据等级**，不是第四类坐标：
 它们回答「这个剪后时间有多大把握」，定义见上文「时间来源与证据等级」。
 `measured` 只是证据更强的剪后时间，仍不等于成片已实测。
 
-蒙太奇路线里 [helpers/montage.py](../helpers/montage.py) 的 `plan` 是这套换算的机器实现：
-把「段 + 词」展开成 `cutStart`，并校验 `in + dur ≤ 素材时长`。手工换算只用于核对
-`plan` 的输出，不用于产出数据；产出以 `plan` 退 0 的 `montage-plan.json` 为准。
+`storyboard.json` 分段拼合时通过 `helpers/film.py verify` 与 `deliver.py` 校验 `inSec`/`dur` ≤ 素材时长。
 
 
 ## 渲染前置：时间、画面与审阅（原 `timing-lock`）
@@ -200,10 +196,10 @@ rename and the added EDL-side fields).
 
 1. 读取当前 timeline 的来源与绑定。EDL 项目区分 `projected` 与 `measured`，交付必须完成同版实测核验；外部 SRT 保持 `srt-import` 并核真实音频；未录音 `planned` 不进入成片。
 2. 有参考页动画时 `film.py verify` 通过；拆解表与 Beat 映射完整。纯剪辑不伪造参考页来通过此检查。
-3. Remotion 工程按 [remotion-engine.md](remotion-engine.md)「5. Remotion 四道确定性质量门禁」过前置门禁；仅历史兼容 `composition/` 工程继续走 `hyperframes check` 与 `helpers/_internal/check_motion_targets.py`。
+3. Remotion 工程按 [remotion-engine.md](remotion-engine.md)「5. Remotion 四道确定性质量门禁」过前置门禁。
 4. 读取项目实际声音路径，核音轨、时长与字幕覆盖；不强制输入必须叫 `input/audio.mp3`。明确有声/无声、人物/无人物、外挂/烧录合同。
 5. `review` 运行时检查通过；满足 [review-and-delivery.md](review-and-delivery.md) 的双轨授权之一（当前快照的零漂移网页提交，或作者当轮明确导出指示传入 `--approve-in-chat --approval-note "<原话>"`）；模型读取反馈，未决项已经处理或由作者明确接受；作者指令覆盖当前出片版本。`render_gate` 放行不能替代这三个人工判断。
-6. Remotion 工程先过 `helpers/remotion_runtime.py doctor` 验证外部运行壳就绪；历史兼容 `composition/` 工程跑 `probe_env.py` 与 `check_render_env.py` 取安全并发预算，不自行扩大并发。
-7. 画面层渲染照 [review-and-delivery.md](review-and-delivery.md) Step 0–1 执行：Remotion 工程由 `deliver.py --render` 串联四道门禁并通过外部运行壳输出；历史兼容 `composition/` 工程按 `--workers 1`、停预览服务并跑 `helpers/_internal/check_render_fidelity.py` 执行。
+6. Remotion 工程先过 `helpers/remotion_runtime.py doctor` 验证外部运行壳就绪。
+7. 画面层渲染照 [review-and-delivery.md](review-and-delivery.md) Step 0–1 执行：Remotion 工程由 `deliver.py --render` 串联四道门禁并通过外部运行壳输出。
 
 时间发生变化：改来源或分组 → 重派生 `timeline` → 更新场景绑定 → 重建审阅 → 新版本人审。允许模型编写消费 timeline 的场景代码；不允许手调最终数字掩盖源不一致。

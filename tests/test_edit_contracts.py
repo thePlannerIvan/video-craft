@@ -7,6 +7,8 @@ Each test pins a failure that actually reached a render or a delivery:
   * sub-ranges left with no speech after a deletion;
   * a cleanup pass that must never touch the rebuildable minimum.
 """
+from __future__ import annotations
+
 import importlib.util
 import json
 import sys

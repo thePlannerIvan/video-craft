@@ -19,22 +19,19 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import sys
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
-from lib.planners_modules import resolve_module
 from _geometry import resolve_project_frame
+from _stage import inline_workbench_tokens
 from review_surface import write_surface, validate_surface
 import review_copy
 import review_slices
 import recompose_plan
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "visual" / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from snapshot_input import resolve_snapshot  # noqa: E402
 
 
 _FILE_DIGEST_CACHE: dict = {}
@@ -61,15 +58,8 @@ def snapshot_file(path: Path, root: Path) -> dict:
 
 
 def find_scene_files(project_root: Path, edit_dir: Path) -> dict:
-    dirs = [project_root / "visual_screens" / "_internal" / "02_svg_source",
-            project_root / "composition" / "pages",
-            project_root / "scenes", project_root / "deliverable" / "scenes",
-            project_root / "input" / "scenes", edit_dir / "scenes", project_root / "previs"]
-    pointer = project_root / ".pages"
-    if pointer.is_file():
-        pages = Path(pointer.read_text(encoding="utf-8").strip())
-        pages = pages if pages.is_absolute() else project_root / pages
-        dirs.insert(0, pages / "_internal" / "02_svg_source")
+    dirs = [project_root / "scenes", project_root / "deliverable" / "scenes",
+            project_root / "input" / "scenes", edit_dir / "scenes"]
     files = {}
     for directory in dirs:
         for path in sorted(directory.glob("*.svg")):
@@ -96,54 +86,8 @@ def resolve_project_paths(target: Path) -> tuple[Path, Path]:
     return resolve(target)
 
 
-def import_snapshot_scenes(project_root: Path) -> dict[str, dict] | None:
-    """Import an external workbench snapshot into project-local review assets.
-
-    A snapshot may live outside the video project.  The importer is still the
-    authority for validating and copying its pinned assets; this helper only
-    adapts the imported page for the review surface, whose asset bridge is
-    rooted at the video project.
-    """
-    snapshot = resolve_snapshot(project_root)
-    if not snapshot:
-        return None
-
-    # 遗留适配器只在"确实要导入旧快照"时加载：live 路径（recompose）不碰它，
-    # 也不在模块导入期把它拉进 sys.modules。
-    from import_svg_page import import_page, _inline_image_hrefs
-
-    result = {}
-    for key in snapshot.order:
-        imported = import_page(
-            key,
-            page_dir=snapshot.root / "scenes",
-            asset_root=snapshot.root,
-            project=project_root,
-        )
-        # The composition importer first rewrites source hrefs to
-        # assets/pages/<key>/..., then the review page needs a path relative to
-        # review/index.html. Keep the second substitution so svgAssets can map
-        # the exact href present in the inlined SVG to a project-local asset.
-        rendered, review_substitutions = _inline_image_hrefs(
-            imported.inlined,
-            {entry["after"]: "../composition/" + entry["after"]
-             for entry in imported.substitutions},
-        )
-        result[key] = {
-            "svg": rendered,
-            "assets": {
-                entry["after"]: entry["after"].removeprefix("../")
-                for entry in review_substitutions
-            },
-        }
-    return result
-
-
 def find_svg_scenes(project_root: Path, edit_dir: Path) -> dict[str, str]:
     """寻找并加载项目中所有的 SVG 场景。"""
-    snapshot_scenes = import_snapshot_scenes(project_root)
-    if snapshot_scenes is not None:
-        return {key: value["svg"] for key, value in snapshot_scenes.items()}
     return {key: path.read_text(encoding="utf-8")
             for key, path in find_scene_files(project_root, edit_dir).items()}
 
@@ -165,12 +109,15 @@ _MEDIA_GUESSES = {
 _AUDIO_MIX_CANDIDATES = (
     "review/proxies/audio_mix.m4a", "review/proxies/audio_mix.wav",
     "edit/audio_mix.m4a", "edit/audio_mix.wav",
-    "composition/assets/audio.m4a", "edit/_engineering/review_audio.m4a",
+    "edit/_engineering/voice_polish.wav", "edit/_engineering/voice_polish.m4a",
+    "edit/_engineering/review_audio.m4a", "edit/_engineering/review_audio.wav",
 )
 _AUDIO_DRY_CANDIDATES = (
     "review/proxies/audio_dry.m4a", "review/proxies/audio_dry.wav",
     "edit/voice_dry.m4a", "edit/voice_dry.wav",
-    "edit/raw_voice.wav", "composition/assets/audio_dry.m4a",
+    "edit/_engineering/voice_dry.wav", "edit/_engineering/voice_dry.m4a",
+    "edit/raw_voice.wav",
+    "edit/_engineering/voice_raw.wav", "edit/_engineering/voice_raw.m4a",
 )
 _SOUNDSCAPE_CANDIDATES = (
     "review/proxies/soundscape.m4a", "review/proxies/soundscape.wav",
@@ -220,33 +167,14 @@ def _resolve_media_entry(entry, project_root: Path, edit_dir: Path) -> str | Non
 LIVE_STAGE_STATE = "edit/_engineering/live-stage.json"
 
 
-def _server_alive(url: str, timeout: float = 1.5) -> bool:
-    import urllib.error
-    import urllib.request
-    try:
-        with urllib.request.urlopen(url, timeout=timeout) as resp:
-            return 200 <= resp.status < 400
-    except (urllib.error.URLError, OSError):
-        return False
-
-
 def _resolve_live_stage(project_root: Path, notes: list, *,
                         expected: bool = False) -> dict | None:
-    """The live composition stage — the engineering state, played, with no render.
-
-    `live_stage.py` already proved the address is the bare composition route (the
-    studio's own 200-for-anything SPA makes a status code worthless). What is left
-    to check here is that the server is **alive right now**: the state file very
-    easily outlives the session that wrote it, and pointing the page at a dead
-    address costs the author an iframe that never loads with no explanation.
-    """
+    """The live Remotion stage — the engineering state, played, with no render."""
     state = project_root / LIVE_STAGE_STATE
     if not state.is_file():
-        # 只有**本该有**活舞台的工程（有 composition）才值得为缺地址出声；
-        # 没有 composition 的工程本来就走静态舞台/成片，那不是降级。
         if expected:
-            notes.append(f"没有 {LIVE_STAGE_STATE} —— 拿不到活舞台地址，"
-                         "这一次审的不是当前 composition。"
+            notes.append(f"没有 {LIVE_STAGE_STATE} —— 拿不到 Remotion 活舞台地址，"
+                         "这一次审的不是当前 Remotion 工程。"
                          "要工程态审阅就先跑 helpers/_internal/live_stage.py <project>")
         return None
     try:
@@ -260,43 +188,84 @@ def _resolve_live_stage(project_root: Path, notes: list, *,
         notes.append(f"{LIVE_STAGE_STATE} 内容不完整（缺 ok/stageUrl/serverUrl）—— "
                      "这一次不进活舞台，重跑 helpers/_internal/live_stage.py <project> 可重建")
         return None
-    if doc.get("engine") == "remotion":
+    if doc.get("engine") != "remotion":
+        notes.append(f"{LIVE_STAGE_STATE} 的引擎为 {doc.get('engine')!r}，已退休；仅支持 Remotion 活舞台")
+        return None
+    meta_ok = False
+    import urllib.error
+    import urllib.request
+    try:
+        with urllib.request.urlopen(server.rstrip("/") + "/api/stage-meta", timeout=1.5) as resp:
+            meta_doc = json.loads(resp.read().decode("utf-8"))
+            meta_ok = bool(meta_doc.get("ok"))
+    except (urllib.error.URLError, OSError, ValueError):
         meta_ok = False
-        import urllib.error
-        import urllib.request
-        try:
-            with urllib.request.urlopen(server.rstrip("/") + "/api/stage-meta", timeout=1.5) as resp:
-                meta_doc = json.loads(resp.read().decode("utf-8"))
-                meta_ok = bool(meta_doc.get("ok"))
-        except (urllib.error.URLError, OSError, ValueError):
-            meta_ok = False
-        if not meta_ok:
-            notes.append(f"Remotion 活舞台服务 {server} 现在没有响应（{LIVE_STAGE_STATE} 是上一次会话留下的）"
-                         "—— 页面会退回静态舞台或合成成片。要看活舞台，"
-                         "先跑 helpers/_internal/live_stage.py <project>")
-            return None
-        return {
-            "url": url,
-            "serverUrl": server,
-            "projectId": doc.get("projectId"),
-            "engine": "remotion",
-            "remotionDir": doc.get("remotionDir") or doc.get("composition") or "remotion",
-            "compositionDir": doc.get("composition") or "remotion",
-            "duration": doc.get("duration"),
-            "durationInFrames": doc.get("durationInFrames"),
-            "fps": doc.get("fps"),
-            "width": doc.get("width"),
-            "height": doc.get("height"),
-            "sourceHash": doc.get("sourceHash"),
-        }
-    if not _server_alive(server):
-        notes.append(f"活舞台服务 {server} 现在没有响应（{LIVE_STAGE_STATE} 是上一次会话留下的）"
-                     "—— 页面会退回静态舞台或合成成片。要看活的 composition，"
+    if not meta_ok:
+        notes.append(f"Remotion 活舞台服务 {server} 现在没有响应（{LIVE_STAGE_STATE} 是上一次会话留下的）"
+                     "—— 页面会退回静态舞台或合成成片。要看活舞台，"
                      "先跑 helpers/_internal/live_stage.py <project>")
         return None
-    return {"url": url, "serverUrl": server, "projectId": doc.get("projectId"),
-            "engine": doc.get("engine") or "hyperframes",
-            "compositionDir": doc.get("composition") or "composition"}
+    return {
+        "url": url,
+        "serverUrl": server,
+        "projectId": doc.get("projectId"),
+        "engine": "remotion",
+        "remotionDir": doc.get("remotionDir") or "remotion",
+        "duration": doc.get("duration"),
+        "durationInFrames": doc.get("durationInFrames"),
+        "fps": doc.get("fps"),
+        "width": doc.get("width"),
+        "height": doc.get("height"),
+        "sourceHash": doc.get("sourceHash"),
+    }
+
+
+def _resolve_shot_stills(project_root: Path, edit_dir: Path) -> dict[str, str]:
+    """Discover per-shot Gate 3 PNG stills (preferring manifest.json, newest PNG fallback)."""
+    stills_dir = edit_dir / "_engineering" / "stills"
+    if not stills_dir.is_dir():
+        return {}
+    out: dict[str, str] = {}
+    manifest = stills_dir / "manifest.json"
+    if manifest.is_file():
+        try:
+            doc = json.loads(manifest.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            doc = None
+        if isinstance(doc, dict):
+            for item in doc.get("stills") or []:
+                if not isinstance(item, dict) or item.get("ok") is False:
+                    continue
+                sid = str(item.get("shotId") or "").strip()
+                raw_path = str(item.get("path") or "").strip()
+                if not sid or not raw_path:
+                    continue
+                cand = (project_root / raw_path).resolve()
+                if not cand.is_file():
+                    cand = (stills_dir / Path(raw_path).name).resolve()
+                if cand.is_file():
+                    try:
+                        out.setdefault(sid, cand.relative_to(project_root).as_posix())
+                    except ValueError:
+                        pass
+    by_mtime: dict[str, tuple[int, Path]] = {}
+    for png in stills_dir.glob("*.png"):
+        match = re.match(r"^([A-Za-z0-9_-]+?)_f\d+\.png$", png.name)
+        if not match:
+            continue
+        sid = match.group(1)
+        if sid in out:
+            continue
+        mtime_ns = png.stat().st_mtime_ns
+        prev = by_mtime.get(sid)
+        if prev is None or mtime_ns > prev[0]:
+            by_mtime[sid] = (mtime_ns, png)
+    for sid, (_, png) in sorted(by_mtime.items()):
+        try:
+            out[sid] = png.resolve().relative_to(project_root).as_posix()
+        except ValueError:
+            pass
+    return out
 
 
 def resolve_review_media(project_root: Path, edit_dir: Path, *,
@@ -341,8 +310,7 @@ def resolve_review_media(project_root: Path, edit_dir: Path, *,
     # 指过去只会让页面挂一个连不上的 iframe。
     import remotion_stage
     engine, _engine_dir = remotion_stage.detect_motion_engine(project_root)
-    has_composition = (project_root / "composition" / "index.html").is_file()
-    has_motion_stage = engine in ("remotion", "hyperframes") or has_composition
+    has_motion_stage = (engine == "remotion")
     media["liveStage"] = _resolve_live_stage(project_root, notes, expected=has_motion_stage)
 
     # 有动效工程却没有活舞台：降级本身可以接受，**无声**降级不行。
@@ -397,6 +365,7 @@ def resolve_review_media(project_root: Path, edit_dir: Path, *,
         active_declared, ("soundscape", "soundscapeBedOn"), _SOUNDSCAPE_CANDIDATES, project_root, edit_dir)
     media["soundscapeSfxOnly"] = _resolve_audio_slot(
         active_declared, ("soundscapeSfxOnly", "soundscapeBedOff"), _SOUNDSCAPE_SFX_ONLY_CANDIDATES, project_root, edit_dir)
+    media["shotStills"] = _resolve_shot_stills(project_root, edit_dir)
 
     # ---- 审阅副本 ----
     composite = media.get("compositeVideo")
@@ -481,67 +450,8 @@ def timeline_data_span(edit_dir: Path) -> float:
     return 0.0
 
 
-def _overlay_layers(project_root: Path, edit_dir: Path, edl_data: dict | None) -> list[dict]:
-    """The EDL's visual overlays, addressed as page-compositeable layers.
-
-    Until now an overlay was only a *feedback anchor*: `build_review` gave it a
-    `visual:<tag>` unitId so a comment could point at it, and the template never
-    read it (grep for `overlayKind` in review-page-template.html: zero hits). The
-    page showed one baked composite and nothing else.
-
-    Emitting the file + window here is what lets the page composite the layer
-    itself — the first half of "preview the animation without rendering the film".
-    A layer whose file lives outside the project cannot be reached through the
-    asset bridge and is marked so, rather than silently failing to load.
-    """
-    layers: list[dict] = []
-    for index, overlay in enumerate((edl_data or {}).get("overlays") or []):
-        raw = str(overlay.get("file") or "")
-        if not raw:
-            continue
-        path = Path(raw)
-        if not path.is_absolute():
-            path = (edit_dir / path).resolve()
-        tag = str(overlay.get("tag") or path.stem or f"overlay-{index + 1:02d}")
-        try:
-            rel = path.relative_to(project_root.resolve()).as_posix()
-            inside = True
-        except ValueError:
-            rel, inside = raw, False
-        # A browser cannot composite MOV/ProRes alpha at all, so a layer is only
-        # previewable if the same source was also exported to WebM VP9 + alpha
-        # (encode_transparent.py --codec webm). Point at that when it exists.
-        sibling = path.with_suffix(".webm")
-        preview_rel = None
-        if sibling.is_file():
-            try:
-                preview_rel = sibling.relative_to(project_root.resolve()).as_posix()
-            except ValueError:
-                preview_rel = None
-        start_ms = int(round(float(overlay.get("start_in_output",
-                                                overlay.get("start", 0))) * 1000))
-        duration_ms = int(round(float(overlay.get("duration", 0)) * 1000))
-        layers.append({
-            "unitId": f"visual:{tag}",
-            "tag": tag,
-            "file": rel,
-            "inProject": inside,
-            "startMs": start_ms,
-            "endMs": start_ms + duration_ms,
-            "durationMs": duration_ms,
-            "kind": overlay.get("kind", "alpha"),
-            "previewFile": preview_rel,
-            "browserCompositable": preview_rel is not None,
-        })
-    return sorted(layers, key=lambda x: x["startMs"])
-
-
 def build_density(project_root: Path, beats: list, captions: list) -> dict:
-    """Recompose mode: one density row per caption line, grouped by beat.
-
-    The page only shows the density drawer when this is enabled; page mode returns
-    {"enabled": False} and the template keeps its current UI unchanged.
-    """
+    """Recompose mode: one density row per caption line, grouped by beat."""
     if not recompose_plan.enabled(project_root):
         return {"enabled": False, "mode": "page"}
     lines_doc = recompose_plan.read_json(project_root / recompose_plan.LINES_REL, {}) or {}
@@ -565,8 +475,6 @@ def build_density(project_root: Path, beats: list, captions: list) -> dict:
     for beat in beats:
         bid = str(beat.get("id") or "")
         rows = by_beat.get(bid) or []
-        # timeline.json 的章节不携带 startMs / endMs（它们只在 steps 上），
-        # 所以这里必须从 steps 推；直接读章级字段会让每个 beat 的区间恒为 0:00–0:00。
         steps = beat.get("steps") or []
         starts = [int(st.get("startMs") or 0) for st in steps]
         ends = [int(st.get("endMs") or 0) for st in steps]
@@ -594,27 +502,15 @@ def build_density(project_root: Path, beats: list, captions: list) -> dict:
 
 
 def resolve_build_mode(project_root: Path, *, final_cut: bool = False) -> str:
-    """审阅页用哪种构建模式。顺序即优先级，不要调换。
-
-    recompose 是工程态审阅（逐句调整）；final-cut 是成片态审阅（只有渲好的成片，
-    没有工程快照）；page 是已退休的旧十步页。判定：
-      1. `recompose.json` 在 → recompose；
-      2. 否则 `<project>/edit/montage-plan.json` 在 → final-cut：蒙太奇片只有成片，
-         成片态就是它合法的审阅形态，不该再要求 --allow-page；
-      3. 否则命令行显式给了 `--final-cut` → final-cut：只有成片、没有蒙太奇计划的
-         项目勾不出来，只能由调用者声明；
-      4. 其余 → page（旧十步页已退休，仍由 `--allow-page` 显式放行）。
-    """
+    """审阅页用哪种构建模式：recompose（活舞台工程态）、final-cut（成片态）或 retired page。"""
     import remotion_stage
     engine, _engine_dir = remotion_stage.detect_motion_engine(project_root)
     if recompose_plan.enabled(project_root):
         return "recompose"
     if (project_root / "storyboard.json").is_file() or (project_root / "edit" / "storyboard.json").is_file():
-        return "recompose" if engine in ("remotion", "hyperframes") else "final-cut"
+        return "recompose" if engine == "remotion" else "final-cut"
     if engine == "remotion":
         return "recompose"
-    if (project_root / "edit" / "montage-plan.json").is_file():
-        return "final-cut"
     if final_cut:
         return "final-cut"
     return "page"
@@ -689,10 +585,7 @@ def build_review_data(project_root: Path, edit_dir: Path, requested_mode: str = 
                     pass
 
     # 4. 查找 SVG 场景
-    workbench_snapshot = resolve_snapshot(project_root)
-    snapshot_scenes = import_snapshot_scenes(project_root) if workbench_snapshot else None
-    svg_map = ({key: value["svg"] for key, value in snapshot_scenes.items()}
-               if snapshot_scenes is not None else find_svg_scenes(project_root, edit_dir))
+    svg_map = find_svg_scenes(project_root, edit_dir)
 
     # 5. 查找媒体文件
     review_dir = project_root / "review"
@@ -700,7 +593,7 @@ def build_review_data(project_root: Path, edit_dir: Path, requested_mode: str = 
 
     media, media_notes = resolve_review_media(
         project_root, edit_dir, allow_review_copy=allow_review_copy)
-    media["layers"] = _overlay_layers(project_root, edit_dir, edl_data)
+    media["layers"] = []
     # 成片态审的是渲好的成片：视觉层已经烘进去，页面不能再叠一遍（叠了就是重影）。
     # 声明了未烘焙底片（baseVideo）的项目本来就不是成片态，这里只纠正显式的 final-cut。
     if build_mode == "final-cut" and not media.get("layersBaked", True):
@@ -799,42 +692,6 @@ def build_review_data(project_root: Path, edit_dir: Path, requested_mode: str = 
         }
         media_notes.append(f"已加载统一执行分镜 {storyboard_rel}（{len(shots)} 镜，{len(demo_proxies)} 个演示代理）")
 
-    plan_file = project_root / "visual-plan.json"
-    if sb_file is None and plan_file.is_file():
-        try:
-            plan_doc = json.loads(plan_file.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            plan_doc = {}
-        segs = plan_doc.get("segments") or []
-        tier_counts: dict[str, int] = {}
-        for seg in segs:
-            if not isinstance(seg, dict):
-                continue
-            tier = seg.get("tier") or "logic-diagram"
-            tier_counts[tier] = tier_counts.get(tier, 0) + 1
-            if tier == "demo-footage" and isinstance(seg.get("demo"), dict):
-                proxy_raw = seg["demo"].get("proxy")
-                if proxy_raw:
-                    p_cand = Path(str(proxy_raw))
-                    p_abs = (p_cand if p_cand.is_absolute() else (project_root / p_cand)).resolve()
-                    if p_abs.is_file():
-                        rel_proxy = os.path.relpath(p_abs, project_root).replace(os.sep, "/")
-                        demo_proxies.append({
-                            "id": seg.get("id"),
-                            "beatId": seg.get("beatId"),
-                            "startMs": seg.get("startMs"),
-                            "endMs": seg.get("endMs"),
-                            "proxy": rel_proxy,
-                            "url": rel_proxy,
-                            "box": seg["demo"].get("box"),
-                            "speed": seg["demo"].get("speed", 1.0),
-                        })
-        visual_plan_summary = {
-            "version": plan_doc.get("version", 2),
-            "tiers": tier_counts,
-            "segments": segs,
-        }
-        media_notes.append(f"已加载四档视觉分拍表 visual-plan.json（{len(segs)} 段，{len(demo_proxies)} 个演示代理）")
     for note in media_notes:
         print(f"    · {note}")
 
@@ -936,23 +793,12 @@ def build_review_data(project_root: Path, edit_dir: Path, requested_mode: str = 
     for path in [timeline_path, *edl_paths, *srt_paths, *cap_json_paths]:
         if path and path.is_file():
             watched.append(path)
-    scene_files = find_scene_files(project_root, edit_dir) if not workbench_snapshot else {}
-    if workbench_snapshot:
-        # The source SVGs may be outside project_root.  Their identity and
-        # provenance remain bound by workbenchSnapshot; only copied assets are
-        # watched here because those are the bytes this review page serves.
-        for key in workbench_snapshot.order:
-            scene_assets[key] = dict(snapshot_scenes[key]["assets"])
-            watched.extend(project_root / rel for rel in scene_assets[key].values())
+    scene_files = find_scene_files(project_root, edit_dir)
     for key, path in scene_files.items():
         try:
             path.relative_to(project_root)
         except ValueError:
-            raise ValueError(
-                f"SVG 在审阅目录之外：{path}；审阅页只供应项目内资产。"
-                "把页面搬进项目，或在项目根写 `.snapshot` 指针登记外部 workbench 快照"
-                "（visual/scripts/snapshot_input.py 会复制页面与素材）。"
-                "page 路线的 import_svg_page.py --emit 已随路线归档，不能再导入")
+            raise ValueError(f"SVG 在审阅目录之外：{path}；审阅页只供应项目内资产。")
         watched.append(path)
         scene_assets[key] = {}
         tree = ET.fromstring(svg_map[key])
@@ -974,15 +820,11 @@ def build_review_data(project_root: Path, edit_dir: Path, requested_mode: str = 
     for rel in [speaker_video_rel, preview_video_rel, composite_video_rel, guide_audio_rel,
                 audio_mix_rel, audio_dry_rel, soundscape_rel, soundscape_sfx_only_rel,
                 *(dp["proxy"] for dp in demo_proxies),
-                storyboard_rel,
-                ("visual-plan.json" if storyboard_rel is None and visual_plan_summary is not None else None)]:
+                storyboard_rel]:
         if rel:
             watched.append(project_root / rel)
     watched = sorted(set(watched))
     manifest = [snapshot_file(path, project_root) for path in watched]
-    if build_mode == 'final-cut' and (edit_dir / 'montage-plan.json').is_file() and composite_video_rel:
-        from montage import input_digest
-        next(item for item in manifest if item['path'] == composite_video_rel)['montageInputs'] = input_digest(edit_dir)
     snapshot = hashlib.sha256(json.dumps(manifest, sort_keys=True).encode()).hexdigest()
     # 将 EDL 覆盖层也挂回同一条时间脊柱。overlay 本身有自己的稳定 tag，
     # 同时记录它落在哪个口播段，供页面定位和 Agent 返修时核对上下文。
@@ -1063,11 +905,13 @@ def build_review_data(project_root: Path, edit_dir: Path, requested_mode: str = 
             "liveStage": media.get("liveStage"),
             "transcriptSurface": (os.path.relpath(edit_dir / "edl_review_surface.json", project_root)
                                   if transcript_rel else None),
+            "cutWorkbenchRel": transcript_rel,
             "guideAudio": guide_audio_rel,
             "layers": media.get("layers") or [],
             "layersBaked": media.get("layersBaked", True),
             "slices": media.get("slices"),
             "hostAdvice": media.get("hostAdvice"),
+            "shotStills": media.get("shotStills") or {},
             "demoProxies": demo_proxies,
             "audioTracks": {
                 "mix": audio_mix_rel,
@@ -1104,7 +948,7 @@ def build_review_data(project_root: Path, edit_dir: Path, requested_mode: str = 
         "beats": beats,
         "captions": captions,
         "svgs": svg_map,
-        "workbenchSnapshot": workbench_snapshot.binding() if workbench_snapshot else None,
+        "workbenchSnapshot": None,
         "edl": edl_data or {},
         "buildMode": build_mode,
         "frameGeometry": resolve_project_frame(project_root),
@@ -1113,46 +957,6 @@ def build_review_data(project_root: Path, edit_dir: Path, requested_mode: str = 
     return review_data
 
 
-def player_bundle():
-    """Use the installed CLI's matching official player, inline for opaque hosts."""
-    import hashlib
-    import shutil
-    executable = shutil.which("hyperframes")
-    if not executable:
-        raise ValueError("Live preview requires the installed HyperFrames CLI/player")
-    package = Path(executable).resolve().parent.parent
-    bundle = package / "dist/hyperframes-player.global.js"
-    metadata = json.loads((package / "package.json").read_text(encoding="utf-8"))
-    source = bundle.read_text(encoding="utf-8")
-    if "hyperframes-player" not in source:
-        raise ValueError("Invalid HyperFrames player bundle")
-    return source, {"version": metadata["version"], "sha256": hashlib.sha256(source.encode()).hexdigest()}
-
-
-# The live stage's asset budget. `review-page-template.html` turns every entry in
-# `liveStage.composition.assets` into a base64 data URL inside the player's srcdoc
-# (a parent's `blob:null` URL is unusable from the player's own opaque-origin
-# iframe, so that conversion is forced). The map's TOTAL size — not the
-# composition's — is therefore what the review page must chew through before
-# `hyperframes-player` reports ready, against an 8-second watchdog.
-#
-# Measured 2026-10-15 on a 313s project: 19.0 MB of media became a 25.4 MB srcdoc,
-# the watchdog fired, and the stage showed "预览暂时无法连接。请确认预览服务正在运行"
-# while the page's data, bridge and sidebars all worked — the message blamed a
-# service that was fine. Fitted with review copies the same project is 6.5 MB and
-# loads. Anything over the per-asset budget becomes a review copy: same duration,
-# same native pixels, higher CRF; audio sidecars drop to mono.
-LIVE_STAGE_ASSET_MB = 4.0
-# Ceiling for the whole map, so many small assets cannot add up to the same jam.
-LIVE_STAGE_TOTAL_MB = 12.0
-LIVE_STAGE_PROXY_DIR = "review/proxies"
-
-# Above this, a media entry stops being a page asset and becomes a hazard. The
-# review host hands whole files to the page: measured 1.19 GB (a talking-head
-# master named as `speakerVideo`) would be read by the host process, transferred
-# by structured clone and held as a Blob — three copies of 1.19 GB, unconditionally,
-# because the page attaches that element on init regardless of which stage the
-# reviewer is looking at. The visual review has no use for the master anyway.
 MEDIA_WARN_MB = 200.0
 
 
@@ -1185,212 +989,12 @@ def audit_media_sizes(project_root: Path, media: dict, scene_assets: dict) -> di
     return sizes
 
 
-MEDIA_TAG_RE = re.compile(r"<(video|audio)\b([^>]*)>", re.S | re.I)
-ASSET_TOKEN_RE = re.compile(r"__VC_ASSET_\d+__")
-
-
-def silent_asset_tokens(html: str) -> set[str]:
-    """Tokens the composition plays muted, so a review copy may drop their audio.
-
-    The transport rewrites media src to `__VC_ASSET_n__` tokens, so the compiled
-    HTML is where "is this video muted?" is still visible. On the 2026-10-21 XHS
-    master the person track carried its own copy of the narration (191 kbps,
-    5.9MB) while the composition also had a separate `<audio>` element — the
-    duplicate alone exceeded the 4MB live-stage budget. A token used by an
-    `<audio>` element is never treated as silent.
-    """
-    silent: set[str] = set()
-    audible: set[str] = set()
-    for tag, attrs in MEDIA_TAG_RE.findall(html or ""):
-        token = ASSET_TOKEN_RE.search(attrs)
-        if not token:
-            continue
-        name = token.group(0)
-        if tag.lower() == "audio":
-            audible.add(name)
-            continue
-        has_audio = re.search(r"data-has-audio\s*=\s*[\"'](true|false)[\"']", attrs, re.I)
-        if re.search(r"\bmuted\b", attrs, re.I) or (has_audio and has_audio.group(1).lower() == "false"):
-            silent.add(name)
-    return silent - audible
-
-
-def fit_live_stage_assets(project_root: Path, review_data: dict) -> None:
-    """Swap over-budget live-stage assets for review copies, in place.
-
-    Mutates `liveStage.composition.assets`, appends to `mediaNotes`, and registers
-    each proxy in `sourceManifest`. That last part is not bookkeeping: the review
-    host serves what the surface watches, so a proxy that is not in the manifest
-    is a 404 on the page even though the file sits right there — which turns a
-    size problem into a "media unreadable" problem.
-    """
-    import review_copy
-
-    live = review_data.get("media", {}).get("liveStage") or {}
-    composition = live.get("composition") or {}
-    assets = composition.get("assets") or {}
-    if not assets:
-        return
-    notes = review_data.setdefault("mediaNotes", [])
-    silent_tokens = silent_asset_tokens(composition.get("html") or "")
-    project_root = project_root.resolve()
-    proxy_dir = project_root / LIVE_STAGE_PROXY_DIR
-    known = {item["path"] for item in review_data.get("sourceManifest", [])}
-    budget_bytes = LIVE_STAGE_ASSET_MB * 1_000_000
-    total = 0
-    fittings = []
-
-    for token, rel in list(assets.items()):
-        src = project_root / rel
-        if not src.is_file():
-            continue
-        if src.stat().st_size > budget_bytes:
-            proxy_dir.mkdir(parents=True, exist_ok=True)
-            out = proxy_dir / (src.stem + ".review" + src.suffix)
-            # Reuse a fresh proxy: re-encoding an 11 MB screen track on every
-            # rebuild would make iterating on the composition slower than the
-            # render it exists to avoid.
-            # mtime + size are not enough: a muxer timeout leaves a truncated
-            # file that looks fresh forever, and the page then plays the film
-            # with no sound and no error (2026-10-17, the author heard a silent
-            # review). Decodability is the property that matters.
-            src_duration = review_copy.media_duration(src) or 0.0
-            record = None
-            source_shape = review_copy.media_size(src)
-            keep_audio = token not in silent_tokens
-            # Best effort: if even the floor of the ladder cannot fit, the result
-            # is still the smallest copy this tool can make. Without accepting it,
-            # every rebuild would re-encode for minutes and still land over budget
-            # (2026-10-21: 368s 720x1280 master → 4.9MB at 0.35x, 4MB budget).
-            out_shape = review_copy.media_size(out) if out.is_file() else None
-            floor = (review_copy.scaled_size(source_shape[0], source_shape[1],
-                                             review_copy.DOWNSCALE_STEPS[-1])
-                     if source_shape else None)
-            best_effort = bool(out_shape and floor and out_shape == tuple(floor)
-                               and (keep_audio or not review_copy.has_audio(out)))
-            fresh = (out.is_file() and out.stat().st_mtime >= src.stat().st_mtime
-                     and (out.stat().st_size <= budget_bytes or best_effort)
-                     and review_copy.is_fresh_copy(out, src_duration))
-            if out.is_file() and not fresh and out.stat().st_mtime >= src.stat().st_mtime:
-                print(f"  ⚠ 审阅副本 {out.name} 已过期/不可读，重建")
-            if not fresh:
-                try:
-                    # gop=None on purpose: nothing slices this copy, and forcing a
-                    # keyframe per second took the same CRF 29 encode from 2.6 MB
-                    # to 10.0 MB. `review_slices` output keeps the default gop.
-                    # A composition-muted video does not need its audio: it is
-                    # usually a duplicate of the narration already carried by an
-                    # <audio> element, and at 191 kbps that duplicate alone fits
-                    # no 4MB budget.
-                    record = review_copy.make(src, out, max_mb=LIVE_STAGE_ASSET_MB,
-                                              gop=None,
-                                              keep_audio=keep_audio)
-                except SystemExit as exc:
-                    # A half-written copy must not survive: the next build would
-                    # call it fresh by mtime and hand it over again.
-                    out.unlink(missing_ok=True)
-                    notes.append(f"活舞台资产 {rel} 压不进预算，保持原样：{exc}")
-                    total += src.stat().st_size
-                    continue
-            if record is None or record.get("action") == "made":
-                new_rel = out.resolve().relative_to(project_root).as_posix()
-                assets[token] = new_rel
-                src = out
-                fittings.append((rel, new_rel, src.stat().st_size, record,
-                                 source_shape))
-                if new_rel not in known:
-                    review_data["sourceManifest"].append(
-                        snapshot_file(out, project_root))
-                    known.add(new_rel)
-        total += src.stat().st_size
-
-    composition["assetBytes"] = total
-    # The page scales its watchdog off this instead of a fixed 8s, which was only
-    # ever right for a small map.
-    live["budgetMs"] = int(25000 + max(0.0, total / 1e6 - 4.0) * 1500)
-
-    if fittings:
-        for old, new, size, record, source_shape in fittings:
-            # `record` is None when a fresh proxy from an earlier build was reused;
-            # in that case read the shape back off the file so the note still says
-            # whether the picture was stepped down (the page shows these verbatim).
-            if record and record.get("scaled"):
-                out_shape = (record.get("width"), record.get("height"))
-            else:
-                out_shape = review_copy.media_size(project_root / new)
-            was_scaled = bool(source_shape and out_shape
-                              and tuple(out_shape) != tuple(source_shape))
-            if was_scaled:
-                note = (f"活舞台资产 {Path(old).name} → 审阅副本 "
-                        f"{size / 1e6:.1f}MB（{new}，时长不变；原生 "
-                        f"{source_shape[0]}×{source_shape[1]} → {out_shape[0]}×{out_shape[1]}，"
-                        f"原生像素压不进 {LIVE_STAGE_ASSET_MB:.0f}MB 预算才降分辨率）")
-            else:
-                note = (f"活舞台资产 {Path(old).name} → 审阅副本 "
-                        f"{size / 1e6:.1f}MB（{new}，时长与原生像素不变）")
-            if record and record.get("audioDropped"):
-                note += "；composition 里这条 video 是 muted，副本已去音轨"
-            under = size <= LIVE_STAGE_ASSET_MB * 1_000_000
-            if not under:
-                note += (f"；⚠ 仍超 {LIVE_STAGE_ASSET_MB:.0f}MB 单件预算，页面仍会整份搬"
-                         "（考虑 review_slices.py 只取当前窗口）")
-            notes.append(note)
-    if total > LIVE_STAGE_TOTAL_MB * 1_000_000:
-        notes.append(f"活舞台资产合计仍有 {total / 1e6:.1f}MB > "
-                     f"{LIVE_STAGE_TOTAL_MB:.0f}MB：审阅页首次加载会明显变慢，"
-                     f"考虑减少同屏资产或先切片")
-
-
-FINAL_CUT_BADGE_LABEL = "成片态·无工程态"
-
-
-def final_cut_badge_script(label: str = FINAL_CUT_BADGE_LABEL) -> str:
-    """给 final-cut 页面的形态徽标补一句「成片态·无工程态」。
-
-    模板只按媒体形态（composite / speaker_only）打徽标，不认识 final-cut；而成片态
-    项目没有工程快照，作者不该以为自己在看工程态。这里不改模板，只在构建成片态
-    页面时注入这条最小脚本（只标形态，不改布局与播放）。
-    """
-    label_js = json.dumps(label, ensure_ascii=False)
-    return (
-        '<script id="final-cut-badge">\n'
-        '(function () {\n'
-        f'  var LABEL = {label_js};\n'
-        '  function paint() {\n'
-        '    var chip = document.getElementById("stage-mode-chip");\n'
-        '    if (chip && chip.textContent !== LABEL) {\n'
-        '      chip.textContent = LABEL;\n'
-        '      chip.title = "成片态审阅：没有工程状态，改一句要改源再重渲";\n'
-        '    }\n'
-        '    var badge = document.getElementById("mode-badge");\n'
-        '    if (badge && badge.textContent.indexOf(LABEL) === -1) {\n'
-        '      badge.textContent = (badge.textContent || "成片") + " · " + LABEL;\n'
-        '    }\n'
-        '  }\n'
-        '  function watch() {\n'
-        '    paint();\n'
-        '    ["stage-mode-chip", "mode-badge"].forEach(function (id) {\n'
-        '      var el = document.getElementById(id);\n'
-        '      if (el) new MutationObserver(paint).observe(\n'
-        '        el, { childList: true, characterData: true, subtree: true });\n'
-        '    });\n'
-        '  }\n'
-        '  if (document.readyState === "loading") {\n'
-        '    document.addEventListener("DOMContentLoaded", watch);\n'
-        '  } else {\n'
-        '    watch();\n'
-        '  }\n'
-        '})();\n'
-        '</script>\n'
-    )
-
-
 def write_review_files(project_root: Path, review_data: dict) -> tuple[Path, Path]:
     """生成 review/review_data.json 与 review/index.html。"""
     review_dir = project_root / "review"
     review_dir.mkdir(parents=True, exist_ok=True)
 
-    from state_fingerprint import source_paths
+    from state_fingerprint import source_digest, source_paths
     existing_sources = {item['path'] for item in review_data['sourceManifest']}
     for path in source_paths(project_root, include_review=False).values():
         if path.is_relative_to(project_root):
@@ -1400,59 +1004,28 @@ def write_review_files(project_root: Path, review_data: dict) -> tuple[Path, Pat
                 existing_sources.add(rel)
     review_data['snapshot'] = hashlib.sha256(json.dumps(review_data['sourceManifest'], sort_keys=True).encode()).hexdigest()
 
-    player_script = ""
     live = review_data.get("media", {}).get("liveStage")
     if live and live.get("engine") == "remotion":
         src_hash = str(live.get("sourceHash") or "")
         if src_hash:
             review_data["snapshot"] = hashlib.sha256((review_data["snapshot"] + src_hash).encode()).hexdigest()[:20]
-    elif live:
-        # Report capabilities where the compile actually happens; a font dump or a
-        # missing libass shows up here first, and only this call site can see it.
-        try:
-            import probe_env
-            for note in probe_env.build(project_root).get("notes", []):
-                print(f"  ! [probe] {note}")
-        except Exception:  # noqa: BLE001 - probe must never block review
-            pass
-        from live_preview import compile_preview
-        live["composition"] = compile_preview(
-            project_root, live["url"],
-            composition_dir=project_root / live.get("compositionDir", "composition"))
-        # Budget the map before it reaches the page: an over-budget map is an
-        # 8-second watchdog expiry that reports itself as a dead preview service.
-        fit_live_stage_assets(project_root, review_data)
-        review_data["snapshot"] = hashlib.sha256((review_data["snapshot"] + live["composition"]["sourceHash"]).encode()).hexdigest()[:20]
-        existing = {item["path"] for item in review_data["sourceManifest"]}
-        for path in sorted((project_root / live.get("compositionDir", "composition")).rglob("*")):
-            if path.is_file() and not path.name.endswith('.sources.json') and not any(part in {"node_modules", ".hyperframes", "renders", "_render", ".git"} for part in path.parts):
-                rel = path.relative_to(project_root).as_posix()
-                if rel not in existing and (path.suffix in {".html", ".js", ".css", ".json"} or rel in live["composition"]["assets"].values()):
-                    review_data["sourceManifest"].append(snapshot_file(path, project_root))
-        source, provenance = player_bundle()
-        review_data["media"]["liveStage"]["player"] = provenance
-        # An HTML parser ends script blocks even inside JavaScript string literals.
-        source = source.replace("</script", "<\\/script")
-        player_script = '<script id="hyperframes-player-runtime">' + source + '</script>\n'
+    review_data["liveSourceHash"] = source_digest(project_root)
 
     # 1. 写入 review_data.json
     data_path = review_dir / "review_data.json"
     data_path.write_text(json.dumps(review_data, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    # 2. 拷贝模板并注入 review/index.html
+    # 2. 拷贝模板并注入 workbench-tokens.css 与 review_data
     skill_root = Path(__file__).resolve().parents[2]
     template_path = skill_root / "visual" / "assets" / "review-page-template.html"
+    tokens_path = skill_root / "assets" / "workbench-tokens.css"
     index_path = review_dir / "index.html"
 
-    template_content = template_path.read_text(encoding="utf-8")
-    core = resolve_module("planners-review-core")
-    sys.path.insert(0, str(core / "scripts"))
-    from inline_review_tokens import inline, check
-    tokens = (core / "assets" / "dsh-tokens.css").read_text(encoding="utf-8")
-    template_content, _ = inline(template_content, tokens)
-    check(template_content, tokens)
-    
-    # 注入内联审阅数据（确保在 file:// 协议与审阅宿主下均能秒级加载，且保留 {{REVIEW_BRIDGE}} 独立行）
+    template_content = inline_workbench_tokens(
+        template_path.read_text(encoding="utf-8"),
+        tokens_path.read_text(encoding="utf-8"),
+    )
+
     inline_script = (
         "\n  <script id=\"inlined-review-data\">\n"
         f"    window.__REVIEW_DATA__ = {json.dumps(review_data, ensure_ascii=False).replace('<', chr(92) + 'u003c')};\n"
@@ -1463,10 +1036,7 @@ def write_review_files(project_root: Path, review_data: dict) -> tuple[Path, Pat
         "  </script>\n"
     )
     if "</head>" in template_content:
-        final_cut_badge = (final_cut_badge_script()
-                           if review_data.get("buildMode") == "final-cut" else "")
-        template_content = template_content.replace(
-            "</head>", f"{inline_script}{player_script}{final_cut_badge}</head>", 1)
+        template_content = template_content.replace("</head>", f"{inline_script}</head>", 1)
 
     index_path.write_text(template_content, encoding="utf-8")
 
@@ -1487,11 +1057,9 @@ def main():
     parser.add_argument("--mode", choices=["auto", "composite", "speaker_only", "animation_only"],
                         default="auto", help="审阅模式（默认 auto 自动识别）")
     parser.add_argument("--allow-static", action="store_true",
-                        help="允许在没有活舞台时仍构建（默认拒绝：有 composition 却审成片是流程错误）")
-    parser.add_argument("--allow-page", action="store_true",
-                        help="仅旧项目/测试：允许构建已退休的 page 十步审阅页")
+                        help="允许在没有活舞台时仍构建（默认拒绝：有 Remotion 工程却审成片是流程错误）")
     parser.add_argument("--final-cut", action="store_true",
-                        help="只有渲好的成片、没有 montage-plan.json 的项目：按成片态构建审阅页")
+                        help="只有渲好的成片的项目：按成片态构建审阅页")
     args = parser.parse_args()
 
     project_root, edit_dir = resolve_project_paths(Path(args.project))
@@ -1508,18 +1076,15 @@ def main():
                              allow_review_copy=not args.no_review_copy,
                              slices=args.slices, final_cut=args.final_cut)
 
-    if data["buildMode"] == "page" and not args.allow_page:
-        print("✗ 旧十步审阅页（page 模式）已退休。审阅页只保留 recompose 布局：", file=sys.stderr)
-        print("  左侧大预览 + 横向 Beat + 右侧逐句调整/历史反馈。", file=sys.stderr)
-        print(f"  先跑：python3 helpers/_internal/recompose_plan.py init {project_root}", file=sys.stderr)
+    if data["buildMode"] == "page":
+        print("✗ 旧十步审阅页（page 模式）已退休。审阅页仅支持活舞台工程态或成片态（--final-cut）。", file=sys.stderr)
         sys.exit(2)
 
     # 有 composition 却没有活舞台 = 审的不是当前合成。静默退回成片态是流程错误：
     # 作者会对着一个“看起来正常”的页面提意见。默认拒绝，只留显式降级。
     import remotion_stage
     engine, _engine_dir = remotion_stage.detect_motion_engine(project_root)
-    has_composition = engine in ("remotion", "hyperframes") or (project_root / "composition" / "index.html").is_file()
-    if has_composition and not data["media"].get("liveStage") and not args.allow_static:
+    if engine == "remotion" and not data["media"].get("liveStage") and not args.allow_static:
         print("✗ 这个工程有动效源，但活舞台没有就绪——这一版审的不是工程态。", file=sys.stderr)
         print("  先跑：python3 helpers/review.py <项目>（或先 helpers/_internal/live_stage.py <项目> 再重建）", file=sys.stderr)
         print("  确实只要静态页/成片态时，显式加 --allow-static。", file=sys.stderr)

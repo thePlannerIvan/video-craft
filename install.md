@@ -29,41 +29,40 @@ And one thing must be true about the current agent:
 ## Install prompt contract
 
 - Do everything yourself. Only ask the user for things you cannot generate — **their own** transcription-service credentials, and confirmation before `brew install`. A credential goes into `<skill>/.env` only: never into a document, an example, a chat reply, a runtime copy checked into git, or a commit.
-- Runtime skill directories have exactly one owner, and it depends on who you are. A **standalone user** installs with the Skills CLI; the runtime copy it writes **is** the install, because there is no library checkout to drift from. A **monorepo developer** syncs with `publish_skills.py` and never hand-copies or hand-links the Codex / Claude Code / Antigravity directories. Don't mix the two tracks, and don't create a second copy in either.
+- Runtime skill directories should have a single canonical copy so edits never drift. Install via the Skills CLI (`npx skills add`) or point a single source checkout cleanly via symlink for agents that support it (Claude Code, Codex, Antigravity, DSH). Don't create stray duplicate copies of the skill folder.
 - DSH is always a link, not a copy: `~/.dsh/skills/video-craft` points at the source directory you actually edit, so changes take effect immediately.
 - The skill references helpers by bare name (`transcribe.py`, `render.py`). That works because SKILL.md and `helpers/` ship together — keep them as siblings when you register the skill.
 - After install, verify by running one real command against one real file. Don't declare success on file-existence checks alone.
 
 ## Steps
 
-### 1. Put the skill on a stable path (pick your track)
+### 1. Put the skill and its review core on a stable path
 
-**Track A · standalone (installed from GitHub) — one way only**
+**Option A · Skills CLI install (recommended — one command per repo)**
 
 ```bash
-npx skills add https://github.com/thePlannerIvan/video-craft --skill video-craft
+npx skills add https://github.com/thePlannerIvan/planners-review-core --skill planners-review-core -y
+npx skills add https://github.com/thePlannerIvan/video-craft --skill video-craft -y
 ```
 
-It prints where it wrote the skill. For a standalone user that runtime directory
-(`~/.claude/skills/video-craft` or `~/.codex/skills/video-craft`) **is the install**:
-there is no `02-skills-library` checkout here, so nothing can drift from a source.
-Re-run the same command to update. Then point `CRAFT_SRC` at that directory:
+It prints where it wrote each skill (for example `~/.claude/skills/video-craft` or `~/.codex/skills/video-craft`). Point `CRAFT_SRC` at the installed `video-craft` directory:
 
 ```bash
 CRAFT_SRC="${CRAFT_SRC:-$HOME/.claude/skills/video-craft}"
 CATEGORY_PY="${CATEGORY_PY:-python3}"
 ```
 
-**Track B · monorepo checkout**
+**Option B · Source clone checkout**
 
 ```bash
-# The canonical source is your skills library checkout; nothing here assumes a machine layout.
-CRAFT_SRC="${CRAFT_SRC:-<path-to-your-skills-library>/video-craft}"
-# The Python 3.9+ interpreter your environment uses.
+# Clone both siblings under the same parent directory (or set PLANNERS_MODULES_HOME):
+git clone https://github.com/thePlannerIvan/planners-review-core.git
+git clone https://github.com/thePlannerIvan/video-craft.git
+CRAFT_SRC="${CRAFT_SRC:-$(pwd)/video-craft}"
 CATEGORY_PY="${CATEGORY_PY:-python3}"
 ```
 
-If the repo is already there, `git pull --ff-only` and continue.
+If updating an existing clone, run `git -C "$CRAFT_SRC" pull --ff-only` and continue.
 
 Both tracks — fail with the exact fix rather than continuing on a path that is not there:
 
@@ -75,25 +74,12 @@ cd "$CRAFT_SRC"
 
 ### 2. Python
 
-**Track A (standalone):** use any Python 3.9+ you already have (`python3`). This Skill's
-own deps are listed in `pyproject.toml` (`requests`, `librosa`, `matplotlib`, `pillow`,
-`numpy`); install them into that interpreter if a helper asks for one:
+Use any Python 3.9+ interpreter (`python3`, or an active virtualenv). This Skill's runtime dependencies are declared in `pyproject.toml` (`requests`, `librosa`, `matplotlib`, `pillow`, `numpy`, plus `playwright` if running browser verification suites):
 
 ```bash
 "$CATEGORY_PY" -V                     # must be 3.9+
 "$CATEGORY_PY" -m pip install -e "$CRAFT_SRC"
 ```
-
-**Track B (monorepo):** there is nothing to create — the category shares one interpreter:
-
-```bash
-"$CATEGORY_PY" -V                     # Python 3.9.6
-```
-
-It is a `--system-site-packages` venv built from `/usr/bin/python3`, offline-ready,
-and it already carries `pptx` / `lxml` / `PIL` / `playwright` / `numpy`. Run helpers
-and tests with it: `"$CATEGORY_PY" helpers/_internal/render.py ...`. Install this Skill's deps
-into it the same way: `"$CATEGORY_PY" -m pip install -e .`.
 
 ### 3. Install ffmpeg + initialize External Runtime Shell (Remotion 4)
 
@@ -125,50 +111,31 @@ If `brew` / `apt` / `pacman` requires a sudo prompt, tell the user the exact com
 
 ### 4. Register the skill with the current agent
 
-**Track A (standalone):** the Skills CLI already wrote the Claude Code / Codex copies it
-detected — that is the registration, and it is legitimate because that copy *is* the
-install. Two more platforms are links, not extra copies:
+If you installed via `npx skills add` (Option A), the Skills CLI already registered Claude Code / Codex / Cursor skills it detected. If you cloned from source (Option B), register or symlink the whole `video-craft` and `planners-review-core` directories cleanly (never symlink just `SKILL.md` — `helpers/` must sit next to it):
 
-- **Antigravity** — symlink to the Claude copy, the same shape the library publisher uses:
+- **Claude Code / Codex** — install with `npx skills add` above, or symlink into `~/.claude/skills/` / `~/.codex/skills/`:
+
+    ```bash
+    ln -sfn "$CRAFT_SRC" ~/.claude/skills/video-craft
+    ```
+
+- **Antigravity** — symlink to your canonical `video-craft` (and `planners-review-core`) directory:
 
     ```bash
     mkdir -p ~/.gemini/config/skills
-    ln -sfn ~/.claude/skills/video-craft ~/.gemini/config/skills/video-craft
+    ln -sfn "$CRAFT_SRC" ~/.gemini/config/skills/video-craft
     ```
 
-    If you only run Codex, point it at `~/.codex/skills/video-craft` instead.
-
-- **DSH** — link the directory you actually run and edit; changes take effect immediately,
-  no runtime copy is published:
+- **DSH (DeepSeek Harness)** — link the directory you actually run so changes take effect immediately:
 
     ```bash
     mkdir -p ~/.dsh/skills
     ln -sfn "$CRAFT_SRC" ~/.dsh/skills/video-craft
     ```
 
-**Track B (monorepo):** `publish_skills.py` is the only runtime entry point:
+- **Module discovery check** — `helpers/_internal/lib/planners_modules.py` resolves `planners-review-core` read-only from `$PLANNERS_MODULES_HOME`, sibling skill directories, `~/.planners-modules/`, or `~/.agents|~/.codex|~/.claude|~/.gemini/config/skills`. Run `python3 "$CRAFT_SRC"/helpers/_internal/lib/planners_modules.py --check` to verify it resolves without error.
 
-```bash
-cd "$(dirname "$(dirname "$CRAFT_SRC")")"   # → 02-skills-library
-python3 publish_skills.py --dry-run
-python3 publish_skills.py --target all
-```
-
-It writes the Codex and Claude Code copies and points Antigravity at the Claude copy.
-Do **not** hand-copy or hand-link those three directories here — that is exactly the drift
-the publisher exists to prevent. DSH still uses a link to the source you edit:
-
-```bash
-mkdir -p ~/.dsh/skills
-ln -sfn "$CRAFT_SRC" ~/.dsh/skills/video-craft
-```
-
-**Another agent (Hermes / Openclaw / …):** use that agent's own installer if it has one.
-Otherwise register the whole directory (`SKILL.md` + `helpers/` as siblings) the way that
-agent expects, or add a `CLAUDE.md`-equivalent import pointing at `"$CRAFT_SRC"/SKILL.md`.
-In Track B, the three directories the publisher owns (Codex / Claude Code / Antigravity)
-still go through `publish_skills.py`; for an agent it doesn't cover, register it once and
-treat that as the agent's own install — never copy it into the publisher-owned three.
+**Another agent (Hermes / Openclaw / …):** use that agent's own installer if it has one, or register the whole directory (`SKILL.md` + `helpers/` as siblings).
 
 If you can't tell which agent you're in, ask the user once: "which agent am I running under
 — Claude Code, Codex, Antigravity, DSH, or something else?" Then pick the right target.
@@ -182,9 +149,8 @@ Word-level timing is the spine of cutting, captions, and delivery, so the defaul
 | 1 | **SeedASR 2.0 (online, `transcribe_seedasr.py`)** | `DOUBAO_APP_ID` + `DOUBAO_ACCESS_TOKEN` in `.env` — 火山引擎 **语音技术** console, old-style AppID/token pair — plus Node 22 and `ws` in the copy you run | **preferred**: the word-level source |
 | 2 | Scribe (ElevenLabs, `transcribe.py --backend scribe`) | `ELEVENLABS_API_KEY` | optional second engine for cross-checking (its tokens merge — GOTCHAS #2) |
 | 3 | mlx-whisper (local, `mlx_transcribe.py`) | `pip install -e '.[mlx]'` | offline last resort |
-| — | Ark (`--backend ark`, doubao-seed-2.0-lite) | `ARK_API_KEY` (火山方舟 console) | **not an ASR**: a generic multimodal model that drifts 0.5–2 s, garbles fast Chinese, and hallucinates in silence. Never use it for word-level timing |
 
-`transcribe.py --backend auto` runs Scribe only when `ELEVENLABS_API_KEY` is present and fails clearly when missing or unauthorized (it never falls back to `ark` or `mlx`). Use `--backend ark` only for explicit non-ASR opt-in, or `--backend mlx` for explicit offline fallback. Word-level transcription always goes through `transcribe_seedasr.py`. The SeedASR pair and the Ark key are **different accounts** — an Ark key cannot stand in for the speech-console pair.
+`transcribe.py --backend auto` runs Scribe only when `ELEVENLABS_API_KEY` is present and fails clearly when missing or unauthorized (it never falls back to `mlx` or any multimodal LLM — `--backend ark` has been physically removed). Use `--backend mlx` only for explicit offline fallback. Word-level transcription always goes through `transcribe_seedasr.py`. The SeedASR pair and an Ark LLM key are **different accounts** — an Ark key cannot stand in for the speech-console pair.
 
 Check what the user already has before asking for anything:
 
@@ -254,23 +220,23 @@ Full transcription test is optional at install time — SeedASR and Scribe both 
 
 Tell the user, in one short message:
 
-- Where the skill is installed (`$CRAFT_SRC`; Track A: the runtime directory the Skills CLI wrote; Track B: the library source plus the publisher's copies/symlinks).
+- Where the skill is installed (`$CRAFT_SRC`).
 - That they should `cd` into their footage folder and start their agent there (e.g. `claude`).
 - That a good first message is: *"edit these into a launch video"* or *"inventory these takes and propose a strategy."*
 - That a round ends at a **playable review page in the side panel plus a to-do list**, not a film: outputs land in `<videos_dir>/edit/` (review material, including `edit/_engineering/`), while `成品/` is the deliverable and only gets written on their explicit "render it" instruction after a human submission covers the current snapshot. The skill repo stays clean.
 
 ## Keeping the skill current
 
-- **Track A:** re-run the Skills CLI command; if it changed the install path, re-run step 4's links. `pyproject.toml` changes → re-run the pip install from step 2.
-- **Track B:** update the library checkout and publish — `python3 publish_skills.py --target all` from `02-skills-library`; the copies and the Antigravity symlink pick it up. DSH links to the source and needs nothing. `pyproject.toml` changes → re-run `"$CATEGORY_PY" -m pip install -e "$CRAFT_SRC"` after pulling.
+- **Installed via Skills CLI:** re-run the two `npx skills add` commands from step 1 (`planners-review-core` and `video-craft`); `pyproject.toml` changes → re-run `"$CATEGORY_PY" -m pip install -e "$CRAFT_SRC"`.
+- **Cloned from git:** run `git -C "$CRAFT_SRC" pull --ff-only`, and re-run `"$CATEGORY_PY" -m pip install -e "$CRAFT_SRC"` if `pyproject.toml` changed.
 
 ## Cold-start reminders
 
-- Register the **whole directory**, not just `SKILL.md`. The helpers need to sit next to it. In Track B that means the publisher, not a hand-copied duplicate.
+- Register the **whole directory**, not just `SKILL.md`. The helpers and `planners-review-core` need to resolve cleanly.
 - If `.env` exists but the key is empty, treat it the same as missing — don't assume existence means validity.
 - `ffmpeg` from static builds works fine. Any modern (≥ 4.x) build is enough for the cut/render path, **but check for libass before promising burned subtitles**: `ffmpeg -filters | grep -c subtitles` must be ≥ 1. Homebrew's default `ffmpeg` on this machine ships WITHOUT `--enable-libass`, so the `subtitles`/`ass` filters do not exist and `render.py` without `--no-subtitles` fails with "No such filter: 'subtitles'". The independent-SRT delivery path (`--no-subtitles` + `srt_export.py`) is unaffected — and is the recommended Chinese-caption path anyway. If burned subtitles are truly required, install a libass-enabled build (`brew install ffmpeg --with-libass` on older formulae, or a static gpl build that includes libass).
 - `yt-dlp` is optional. Don't block install on it; install lazily the first time a user asks to pull from a URL.
-- Node.js/npm are needed for HyperFrames/Remotion slots (Node 22+) AND for the preferred transcriber: `transcribe_seedasr.py` bridges to the 豆包 streaming API through `helpers/doubao_asr_file.js` over WebSocket, which needs `ws` installed in the repo (not just "somewhere on the machine"):
+- Node.js/npm are needed for Remotion 4 (Node 22+) AND for the preferred transcriber: `transcribe_seedasr.py` bridges to the 豆包 streaming API through `helpers/_internal/doubao_asr_file.js` over WebSocket, which needs `ws` installed in the repo (not just "somewhere on the machine"):
 
   ```bash
   cd "$CRAFT_SRC" && npm install ws   # Node 22+
@@ -281,20 +247,11 @@ Tell the user, in one short message:
   the run had to borrow it via `NODE_PATH`. Install it in whatever copy you
   actually run from.
 - The preferred SeedASR backend needs a speech-console `DOUBAO_APP_ID` + `DOUBAO_ACCESS_TOKEN` pair in `.env` (an Ark LLM key is a different account and will not work; the full check list is step 5).
-- Remotion 4 (via the shared External Runtime Shell managed by `helpers/remotion_runtime.py`) is the default animation engine for new `motion` projects; all dependencies live under `$VIDEO_CRAFT_REMOTION_HOME` or `~/.cache/video-craft/remotion-runtime/` and are injected automatically when running live-stage preview, `remotion still`, or `remotion render`.
-- Older legacy projects containing `composition/index.html` remain readable/renderable in read-only compatibility mode via the frozen HyperFrames path (do not mix `HYPERFRAMES_FONT_CACHE_DIR` caches or personal paths into project folders).
+- Remotion 4 (via the shared External Runtime Shell managed by `helpers/remotion_runtime.py`) is the single animation engine for `motion` projects; all dependencies live under `$VIDEO_CRAFT_REMOTION_HOME` or `~/.cache/video-craft/remotion-runtime/` and are injected automatically when running live-stage preview, `remotion still`, or `remotion render`. (Frozen legacy HyperFrames projects are archived at git tag `v3-hyperframes-archive`.)
 - Never run transcription as part of install verification unless the user explicitly asks — SeedASR and Scribe both bill per call.
 - If the user is on Linux without a package manager Claude recognizes, print the manual `ffmpeg` install URL and wait rather than guessing.
 
-### Note on the venv path
+### Note on Python virtual environments
 
-**Track B** uses the category interpreter — `02-skills-library/.venv/bin/python`. It is a
-`--system-site-packages` venv (Python 3.9.6) shared by every Skill in
-`02-skills-library`, installed offline, so nothing has to be created or synced.
-
-**Track A** has no shared category venv: use your own Python 3.9+ (step 2).
-
-`.venv` inside this skill directory is a leftover symlink into `~/dev-cache/...`
-(a uv-built 3.14 environment). It is not the convention any more and it is not
-what `SKILL.md` tells you to run; leave it alone rather than installing into it.
+Use one dedicated Python 3.9+ environment (system `python3` or a `venv` you activate consistently) for running `helpers/*.py` and `pip install -e "$CRAFT_SRC"`.
 

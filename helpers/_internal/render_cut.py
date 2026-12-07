@@ -14,7 +14,12 @@ import subprocess
 import sys
 from pathlib import Path
 
+_INTERNAL_DIR = str(Path(__file__).resolve().parent)
+if _INTERNAL_DIR not in sys.path:
+    sys.path.insert(0, _INTERNAL_DIR)
+
 from screen_detect import is_screen_content  # same directory
+import _media_engine  # same directory
 
 
 def run(cmd: list[str], check: bool = True) -> subprocess.CompletedProcess:
@@ -92,22 +97,26 @@ def extract_segment(
         af_parts += audio_atempo(speed)
         cmd += ["-af", ",".join(af_parts)]
 
-    enc_args = ["-c:v", "libx264", "-preset", preset, "-crf", crf]
-    if tune:
-        enc_args += ["-tune", tune]
-
-    cmd += [
-        "-vf", ",".join(vf),
-        "-r", "24",
-        *enc_args,
-        "-pix_fmt", "yuv420p",
-        "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
-        "-t", f"{out_dur:.3f}",
-        "-movflags", "+faststart",
-        "-bitexact",
-        str(out_path),
-    ]
-    run(cmd)
+    enc_mode = "draft" if quality == "draft" else ("preview" if quality == "preview" else "final")
+    _media_engine.run_ffmpeg_encode(
+        lambda enc_args: [
+            *cmd,
+            "-vf", ",".join(vf),
+            "-r", "24",
+            *enc_args,
+            "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+            "-t", f"{out_dur:.3f}",
+            "-movflags", "+faststart",
+            "-bitexact",
+            str(out_path),
+        ],
+        out_path,
+        mode=enc_mode,
+        crf=crf,
+        preset=preset,
+        tune=tune,
+        pix_fmt="yuv420p",
+    )
 
 
 def concat(segments: list[Path], out_path: Path, edit_dir: Path) -> None:
@@ -144,6 +153,7 @@ def main() -> None:
     segments: list[Path] = []
 
     print(f"extracting {len(edl['ranges'])} ranges → {clips_dir.name}/")
+    tasks: list[tuple[int, dict, Path, float, float, float, bool]] = []
     for i, r in enumerate(edl["ranges"]):
         src = resolve(edl["sources"][r["source"]], edit_dir)
         start = float(r["start"])
@@ -151,11 +161,17 @@ def main() -> None:
         speed = float(r.get("speed", 1.0))
         mute = bool(r.get("mute", False))
         out = clips_dir / f"seg_{i:02d}_{r['source']}.mp4"
+        tasks.append((i, r, src, start, end, speed, mute, out))
+
+    def _run_cut(task: tuple) -> Path:
+        i, r, src, start, end, speed, mute, out = task
         extract_segment(src, start, end - start, speed, mute, out, args.quality)
-        segments.append(out)
         out_dur = (end - start) / speed
         print(f"  [{i:02d}] {r['beat']:<16} {start:8.2f}-{end:8.2f} → {out_dur:6.2f}s"
               f"{'  [speed x' + str(speed) + ']' if speed > 1 else ''}")
+        return out
+
+    segments = _media_engine.render_tasks_concurrent(tasks, _run_cut, max_workers=_media_engine.DEFAULT_MAX_WORKERS)
 
     print("concat →", out_path.name)
     raw_path = out_path.with_suffix(".concat.mp4")

@@ -1,4 +1,4 @@
-"""Transcribe a video with ElevenLabs Scribe / 火山方舟 doubao / local mlx-whisper.
+"""Transcribe a video with ElevenLabs Scribe / local mlx-whisper.
 
 Extracts mono 16kHz audio via ffmpeg, uploads to Scribe with verbatim +
 diarize + audio events + word-level timestamps, writes the full response
@@ -9,10 +9,8 @@ Cached: if the output file already exists, the upload is skipped.
 Backend:
   --backend auto   (default) Scribe only; if ELEVENLABS_API_KEY is missing,
                     quota is insufficient, or Scribe returns 401, fail clearly
-                    and recommend transcribe_seedasr.py or explicit --backend mlx
-                    (NEVER silently falls back to ark; see GOTCHAS #1).
+                    and recommend transcribe_seedasr.py or explicit --backend mlx.
   --backend scribe Scribe only — fail hard when quota is insufficient.
-  --backend ark    Explicit opt-in only (doubao multimodal, NOT a word-level ASR).
   --backend mlx    Local only, never touches the network.
 
 Usage:
@@ -20,7 +18,6 @@ Usage:
     python helpers/_internal/transcribe.py <video_path> --edit-dir /custom/edit
     python helpers/_internal/transcribe.py <video_path> --language en
     python helpers/_internal/transcribe.py <video_path> --num-speakers 2
-    python helpers/_internal/transcribe.py <video_path> --backend ark
     python helpers/_internal/transcribe.py <video_path> --audio-track 1
 
 Multi-track sources: OBS and most screen recorders write the application on
@@ -35,7 +32,6 @@ from __future__ import annotations
 
 import argparse
 import array
-import base64
 import json
 import math
 import os
@@ -241,195 +237,6 @@ def transcribe_mlx(video: Path, edit_dir: Path, language: str | None, verbose: b
     return edit_dir / "transcripts" / f"{video.stem}.json"
 
 
-ARK_RESPONSES_URL = "https://ark.cn-beijing.volces.com/api/v3/responses"
-ARK_MODEL_DEFAULT = "doubao-seed-2-0-lite-260428"
-ARK_CHUNK_SECONDS = 60.0      # per-request audio length
-ARK_CHUNK_STEP = 49.0         # step < chunk ⇒ overlap absorbs boundary artifacts
-ARK_CHUNK_HEAD_TRIM = 3.5     # measured: model output degrades ~3s into each chunk head
-ARK_CHUNK_TAIL_TRIM = 7.0     # ...and ~5-7s before each chunk tail (deepest degradation)
-ARK_CHUNK_WORKERS = 4
-
-
-def load_ark_key() -> str | None:
-    return _read_env_key("ARK_API_KEY") or None
-
-
-def _parse_ark_words(content: str) -> list[dict]:
-    """Extract word JSON from model output, tolerating fences and trailing notes."""
-    import re
-    stripped = content.strip()
-    stripped = re.sub(r"^```(?:json)?\s*|\s*```$", "", stripped)
-    data = None
-    for candidate in (stripped,):
-        try:
-            data = json.loads(candidate)
-            break
-        except json.JSONDecodeError:
-            pass
-    if data is None:
-        m = re.search(r"\{.*\}", stripped, re.S)
-        if not m:
-            raise RuntimeError(f"Ark output contained no JSON: {content[:300]}")
-        try:
-            data = json.loads(m.group(0))
-        except json.JSONDecodeError as e:
-            raise RuntimeError(f"Ark output JSON unparseable ({e}): {content[:300]}")
-    words = []
-    for w in data.get("words", []):
-        words.append({
-            "text": str(w["text"]),
-            "type": "word",
-            "start": float(w["start"]),
-            "end": float(w["end"]),
-            "speaker": w.get("speaker", "S0"),
-        })
-    if not words:
-        raise RuntimeError(f"Ark output had no words: {content[:300]}")
-    return words
-
-
-def _ark_chunk(api_key: str, model: str, b64: str, prompt: str, chunk_offset: float,
-               verbose: bool, chunk_no: int, n_chunks: int,
-               attempts: int = 3) -> list[dict]:
-    """One chunked Responses API call; retries transient API/parse failures."""
-    last_err: Exception | None = None
-    for attempt in range(attempts):
-        body = {
-            "model": model,
-            "input": [{"role": "user", "content": [
-                {"type": "input_audio", "audio_url": f"data:audio/wav;base64,{b64}"},
-                {"type": "input_text", "text": prompt},
-            ]}],
-        }
-        try:
-            resp = requests.post(
-                ARK_RESPONSES_URL,
-                headers={"Authorization": f"Bearer {api_key}"},
-                json=body,
-                timeout=420,
-            )
-            if resp.status_code != 200:
-                raise RuntimeError(f"Ark returned {resp.status_code}: {resp.text[:500]}")
-            data = resp.json()
-            content = ""
-            for item in data.get("output", []):
-                if item.get("type") == "message":
-                    for c in item.get("content", []):
-                        if c.get("type") == "output_text":
-                            content += c.get("text", "")
-            words = _parse_ark_words(content)
-            for w in words:
-                w["start"] += chunk_offset
-                w["end"] += chunk_offset
-            if verbose:
-                print(f"  [ark] chunk {chunk_no}/{n_chunks}: {len(words)} words", flush=True)
-            return words
-        except (RuntimeError, requests.RequestException, ValueError) as e:
-            last_err = e
-            if verbose:
-                print(f"  [ark] chunk {chunk_no}/{n_chunks} attempt {attempt + 1} failed "
-                      f"({e}) — retrying", flush=True)
-    raise RuntimeError(f"Ark chunk {chunk_no} failed after {attempts} attempts: {last_err}")
-
-
-def transcribe_ark(
-    video: Path,
-    edit_dir: Path,
-    language: str | None,
-    num_speakers: int | None,
-    verbose: bool,
-    audio_track: int = 0,
-) -> Path:
-    """Transcribe with 火山方舟 doubao-seed-2.0-lite multimodal (Responses API).
-
-    Audio is split into ARK_CHUNK_SECONDS chunks transcribed in parallel
-    (ARK_CHUNK_WORKERS) — a single full-length request times out on longer
-    videos because word-level JSON output is large. Chunk boundaries may
-    mangle a word or two; the editor review pass catches them.
-    """
-    key = load_ark_key()
-    if not key:
-        sys.exit("ARK_API_KEY not found in .env or environment (see install.md)")
-    model = os.environ.get("ARK_MODEL", ARK_MODEL_DEFAULT)
-    prompt = (
-        "请逐字转写这段中文音频并给出词级时间戳。要求：\n"
-        "1. 完全按说话内容输出，不要改写、不要纠错；\n"
-        "2. 保留语气词（啊/呢/吧/哎呀等）、口误、重复；\n"
-        "3. 只输出严格的 JSON（不要 markdown 围栏），格式：\n"
-        '{"words": [{"text": "词", "start": 秒数, "end": 秒数}]}\n'
-        "start/end 为该词在本段音频中的起止秒数（float）。"
-    )
-    if language:
-        prompt += f"\n音频语言：{language}。"
-    if num_speakers:
-        prompt += f"\n共 {num_speakers} 位说话人，每个词加 speaker 字段（S0/S1…）。"
-
-    with tempfile.TemporaryDirectory() as tmp:
-        audio = Path(tmp) / f"{video.stem}.wav"
-        extract_audio(video, audio, audio_track)
-        silence_guard(video, audio, audio_track, count_audio_tracks(video))
-        duration = float(subprocess.run(
-            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
-             "-of", "csv=p=0", str(audio)],
-            capture_output=True, text=True, check=True).stdout.strip())
-        import concurrent.futures as cf
-        n_chunks = max(1, int(duration / ARK_CHUNK_STEP) + 1)
-        if verbose:
-            print(f"  [ark] {model} ({duration:.0f}s audio → {n_chunks} chunks x "
-                  f"{ARK_CHUNK_WORKERS} workers, head {ARK_CHUNK_HEAD_TRIM}s / "
-                  f"tail {ARK_CHUNK_TAIL_TRIM}s trim)", flush=True)
-        jobs = []
-        for i in range(n_chunks):
-            t0 = i * ARK_CHUNK_STEP
-            t1 = min(t0 + ARK_CHUNK_SECONDS, duration)
-            chunk = Path(tmp) / f"{video.stem}_c{i}.wav"
-            subprocess.run(
-                ["ffmpeg", "-y", "-v", "error", "-ss", f"{t0:.3f}",
-                 "-t", f"{t1 - t0:.3f}", "-i", str(audio), "-c:a", "pcm_s16le",
-                 "-bitexact",
-                 str(chunk)],
-                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            b64 = base64.b64encode(chunk.read_bytes()).decode()
-            jobs.append((i, b64, t0, t1))
-        all_words = []
-        with cf.ThreadPoolExecutor(max_workers=ARK_CHUNK_WORKERS) as ex:
-            futs = [ex.submit(_ark_chunk, key, model, b64, prompt, t0,
-                              verbose, i + 1, n_chunks) for i, b64, t0, t1 in jobs]
-            for f in cf.as_completed(futs):
-                all_words.extend(f.result())
-        # overlap + edge trim: model output degrades near each chunk's edges
-        # (measured ~1.5s head / ~3s tail); drop those zones and let the
-        # neighboring chunk cover them (first chunk keeps its head, last its tail)
-        kept = []
-        for i, b64, t0, t1 in jobs:
-            lo = t0 if i == 0 else t0 + ARK_CHUNK_HEAD_TRIM
-            hi = t1 if i == n_chunks - 1 else t1 - ARK_CHUNK_TAIL_TRIM
-            kept.extend(w for w in all_words
-                        if t0 <= w["start"] < t1 and lo <= w["start"] < hi)
-        kept.sort(key=lambda w: w["start"])
-        deduped = []
-        for w in kept:
-            # overlap sliver: the same audio can be transcribed twice with
-            # near-identical timings — drop the second copy
-            if deduped and w["start"] < deduped[-1]["end"] - 0.05:
-                continue
-            deduped.append(w)
-        kept = deduped
-
-    payload = {
-        "text": "".join(w["text"] for w in kept),
-        "language": language or "zh",
-        "model": model,
-        "words": kept,
-    }
-    out_path = transcript_path(edit_dir, video, audio_track)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2))
-    if verbose:
-        print(f"  saved: {out_path.name} ({len(all_words)} words)")
-    return out_path
-
-
 def transcribe_one(
     video: Path,
     edit_dir: Path,
@@ -445,8 +252,8 @@ def transcribe_one(
     Cached: returns existing path immediately if the transcript already exists.
     The cache key includes the audio track, so rerunning with --audio-track does
     not hand back the transcript of the track it was meant to replace.
-    backend: auto | scribe | ark | mlx — auto runs Scribe only (never falls
-    back silently to Ark; recommends transcribe_seedasr.py or explicit --backend mlx).
+    backend: auto | scribe | mlx — auto runs Scribe only (recommends
+    transcribe_seedasr.py or explicit --backend mlx when unavailable).
     """
     transcripts_dir = edit_dir / "transcripts"
     transcripts_dir.mkdir(parents=True, exist_ok=True)
@@ -459,8 +266,8 @@ def transcribe_one(
 
     if backend == "mlx":
         return transcribe_mlx(video, edit_dir, language, verbose)
-    if backend == "ark":
-        return transcribe_ark(video, edit_dir, language, num_speakers, verbose, audio_track)
+    if backend not in ("auto", "scribe"):
+        raise ValueError(f"unsupported transcription backend: {backend}")
     if not api_key:
         sys.exit(f"ELEVENLABS_API_KEY not found in .env or environment — {_NO_ARK_FALLBACK_HINT}")
 
@@ -532,9 +339,9 @@ def main() -> None:
     )
     ap.add_argument(
         "--backend",
-        choices=["auto", "scribe", "ark", "mlx"],
+        choices=["auto", "scribe", "mlx"],
         default="auto",
-        help="Transcription backend: auto (Scribe only; no Ark fallback), scribe, ark (explicit only), mlx",
+        help="Transcription backend: auto (Scribe only), scribe, mlx",
     )
     ap.add_argument(
         "--audio-track",

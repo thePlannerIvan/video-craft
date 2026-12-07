@@ -11,11 +11,11 @@
 产出
 ----
     <materials_dir>/material-inventory.md     清单骨架（待模型补「画面一句话 / 水印 / 可用段落」）
-    <materials_dir>/material-inventory.json   机器可读清单：`montage.py plan` 的准入依据
+    <materials_dir>/material-inventory.json   机器可读清单：`film.py verify` 的准入依据
     <materials_dir>/_sheets/sheet-01.jpg…     帧带图：一行一个文件，帧上标时间码
 
 JSON 清单的每一行：`path / name / duration / size / usable / summary / watermark / source`，
-初始 `usable=null`、`summary` 为空。**`montage.py plan` 只放行满足三条的行**：在清单里存在、
+初始 `usable=null`、`summary` 为空。**`film.py verify` 只放行满足三条的行**：在清单里存在、
 `summary` 非空、`usable != false`。重扫不会清掉已填的 `summary/usable/watermark/source`
 （素材清单只增不删），但文件不见了就不会再出现在清单里。
 
@@ -166,7 +166,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--per-sheet", type=int, default=6, help="一图放几个文件（默认 6）")
     ap.add_argument("-o", "--out", type=Path,
                     help="markdown 清单路径，默认 <dir>/material-inventory.md"
-                         f"（机器清单固定写 <dir>/{INVENTORY_NAME}，montage.py plan 读它）")
+                         f"（机器清单固定写 <dir>/{INVENTORY_NAME}，film.py verify 读它）")
     ap.add_argument("--sheet-dir", type=Path, help="帧带目录，默认 <dir>/_sheets")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
@@ -231,7 +231,7 @@ def main(argv: list[str] | None = None) -> int:
                           "sheets": [str(s) for s in sheets]}, ensure_ascii=False, indent=2))
     else:
         print(f"\n清单：{out}")
-        print(f"机器清单：{json_path}（填 summary / usable；montage.py plan 按这里放行）")
+        print(f"机器清单：{json_path}（填 summary / usable；film.py verify 按这里放行）")
         if carried:
             print(f"已保留 {carried} 行原有登记（summary/usable/watermark/source）")
         print(f"帧带：{len(sheets)} 张 → {sheet_dir}")

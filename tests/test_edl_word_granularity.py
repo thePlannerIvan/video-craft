@@ -162,8 +162,8 @@ class PreviewGranularityTest(unittest.TestCase):
                 page = browser.new_page(viewport={"width": 1600, "height": 1000})
                 page.goto((edit / "edl_preview.html").as_uri(), wait_until="domcontentloaded")
                 page.wait_for_function(
-                    "document.querySelectorAll('#w-root .w').length > 0", timeout=15000)
-                box = page.eval_on_selector("#w-root .w", """el => {
+                    "document.querySelectorAll('#transcript-root .tok.word').length > 0", timeout=15000)
+                box = page.eval_on_selector("#transcript-root .tok.word", """el => {
                     const r = el.getBoundingClientRect();
                     return {x: r.x, y: r.y, h: r.height};
                 }""")
@@ -172,10 +172,11 @@ class PreviewGranularityTest(unittest.TestCase):
                 page.mouse.down()
                 page.mouse.move(box["x"] + 18, y, steps=5)
                 page.mouse.up()
-                stats = page.text_content("#wstats")
-                match = re.search(r"约减 ([\d.]+)s", stats)
-                self.assertIsNotNone(match, stats)
-                self.assertGreater(float(match.group(1)), 2.0, stats)
+                tele = page.text_content("#top-tele")
+                match = re.search(r"([\d.]+)s\s*/\s*([\d.]+)s", tele or "")
+                self.assertIsNotNone(match, tele)
+                cut_s = float(match.group(2)) - float(match.group(1))
+                self.assertGreater(cut_s, 2.0, tele)
                 browser.close()
 
     @unittest.skipIf(os.environ.get("VIDEO_CRAFT_BROWSER_TESTS") == "0",
@@ -193,10 +194,10 @@ class PreviewGranularityTest(unittest.TestCase):
                 page = browser.new_page(viewport={"width": 1600, "height": 1000})
                 page.goto((edit / "edl_preview.html").as_uri(), wait_until="domcontentloaded")
                 page.wait_for_function(
-                    "document.querySelectorAll('#w-root .w').length > 0", timeout=15000)
-                count = page.eval_on_selector_all("#w-root .w", "els => els.length")
+                    "document.querySelectorAll('#transcript-root .tok.word').length > 0", timeout=15000)
+                count = page.eval_on_selector_all("#transcript-root .tok.word", "els => els.length")
                 self.assertGreater(count, 5)
-                box = page.eval_on_selector("#w-root .w", """el => {
+                box = page.eval_on_selector("#transcript-root .tok.word", """el => {
                     const r = el.getBoundingClientRect();
                     return {x: r.x, y: r.y, h: r.height};
                 }""")
@@ -205,10 +206,12 @@ class PreviewGranularityTest(unittest.TestCase):
                 page.mouse.down()
                 page.mouse.move(box["x"] + 18, y, steps=5)
                 page.mouse.up()
-                stats = page.text_content("#wstats")
-                match = re.search(r"约减 ([\d.]+)s", stats)
-                self.assertIsNotNone(match, stats)
-                self.assertLess(float(match.group(1)), 1.0, stats)
+                tele = page.text_content("#top-tele")
+                match = re.search(r"([\d.]+)s\s*/\s*([\d.]+)s", tele or "")
+                self.assertIsNotNone(match, tele)
+                cut_s = float(match.group(2)) - float(match.group(1))
+                self.assertGreater(cut_s, 0.05, tele)
+                self.assertLess(cut_s, 1.0, tele)
                 browser.close()
 
 

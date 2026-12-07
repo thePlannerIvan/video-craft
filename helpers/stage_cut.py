@@ -152,11 +152,6 @@ def _run_transcribe(stage: Stage, edit: Path, source: str, backend: str) -> None
             "（首选豆包 SeedASR 2.0）或 ELEVENLABS_API_KEY；离线兜底显式传 --backend mlx。"
             "禁用 --backend ark 作为自动回退（见 GOTCHAS #1）。"
         )
-    if backend == "ark":
-        stage.note(
-            "警告：显式指定 --backend ark（通用多模态模型非词级 ASR，时间会漂移 ±0.5–2s，"
-            "违反 GOTCHAS #1 词级时间可靠性要求，禁止用于自动默认模式）"
-        )
     stage.run("transcribe.py", "--edit-dir", edit, "--audio-track", "0", "--backend", backend, source)
 
 
@@ -305,7 +300,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("action", choices=("status", "prepare", "review", "apply"))
     ap.add_argument("--project", required=True, help="项目根目录")
     ap.add_argument("--source", default=None, help="prepare 时：原始视频/录音（还没有转写时给）")
-    ap.add_argument("--backend", default="auto", choices=("auto", "seedasr", "scribe", "mlx", "ark"),
+    ap.add_argument("--backend", default="auto", choices=("auto", "seedasr", "scribe", "mlx"),
                     help="prepare 时：转写后端（默认 auto：首选 SeedASR 2.0 → Scribe；离线兜底显式传 mlx）")
     ap.add_argument("--surface-only", action="store_true",
                     help="review 时：只写并校验 surface 契约，不起本地浏览器宿主")

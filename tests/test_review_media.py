@@ -200,15 +200,6 @@ class ReviewCopyTests(unittest.TestCase):
             capture_output=True, text=True, check=True).stdout.split()
         self.assertNotIn("audio", stream_types)
 
-    def test_silent_asset_tokens_reads_the_compiled_html(self):
-        html = """
-        <video class="clip" src="__VC_ASSET_1__" muted data-has-audio="false"></video>
-        <video class="clip" src="__VC_ASSET_2__" data-has-audio="true"></video>
-        <audio src="__VC_ASSET_3__"></audio>
-        """
-        silent = build_review.silent_asset_tokens(html)
-        self.assertEqual(silent, {"__VC_ASSET_1__"})
-
     def test_no_downscale_refuses_instead_of_lowering_the_picture(self):
         with self.assertRaises(SystemExit) as caught:
             review_copy.make(self.src, force=True, max_mb=0.0001,

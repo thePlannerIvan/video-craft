@@ -74,8 +74,14 @@ def main() -> int:
             sys.exit(f"keep #{i} end <= start")
         ok_s = ok_e = True
         if name in smaps:
-            start, ok_s = snap(start, smaps[name], a.snap_tol)
-            end, ok_e = snap(end, smaps[name], a.snap_tol)
+            snapped_s, ok_s = snap(start, smaps[name], a.snap_tol)
+            snapped_e, ok_e = snap(end, smaps[name], a.snap_tol)
+            if snapped_e <= snapped_s:
+                warnings.append(
+                    f"#{i} 静音吸附后区间退化 ({snapped_s:.3f}..{snapped_e:.3f})，已回退原区间 {start}–{end}"
+                )
+            else:
+                start, end = snapped_s, snapped_e
         if not (ok_s and ok_e):
             warnings.append(f"#{i} 未找到 {a.snap_tol}s 内的静音边界，保留原值 "
                             f"{k['start']}–{k['end']}")
@@ -95,14 +101,18 @@ def main() -> int:
                                        encoding="utf-8")
 
     if a.transcripts and a.transcripts.is_dir():
-        words = []
+        words_by_src: dict[str, list[dict]] = {}
+        all_words: list[dict] = []
         for t in sorted(a.transcripts.glob("*.json")):
             blob = json.loads(t.read_text(encoding="utf-8"))
-            words += [w for w in blob.get("words", []) if w.get("type") == "word"]
+            src_words = [w for w in blob.get("words", []) if w.get("type") == "word"]
+            words_by_src[t.stem] = src_words
+            all_words += src_words
         lines, offset = [], 0.0
         for i, r in enumerate(ranges):
             dur = r["end"] - r["start"]
-            kept = [w["text"] for w in words
+            src_words = words_by_src.get(r["source"], all_words if len(words_by_src) == 1 else [])
+            kept = [w["text"] for w in src_words
                     if r["start"] - 0.02 <= w.get("start", -1) <= r["end"] + 0.02]
             lines.append(f"## {i+1:02d}  [{offset:.2f}-{offset+dur:.2f}]  "
                          f"({dur:.2f}s)\n> {''.join(kept).strip()}\n")

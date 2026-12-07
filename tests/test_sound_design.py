@@ -424,6 +424,65 @@ class SoundDesignCliTests(unittest.TestCase):
         self.assertEqual(proc_verify_before.returncode, 0, proc_verify_before.stderr + proc_verify_before.stdout)
         self.assertTrue(json.loads(proc_verify_before.stdout)["ok"])
 
+    def test_sfx_memory_cache_and_single_pass_shared_broll_decode(self) -> None:
+        """Process-level SFX cache avoids repeated ffmpeg decodes; shared B-roll media decodes once."""
+        import numpy as np
+        from unittest.mock import patch
+
+        sys.path.insert(0, str(ROOT / "helpers"))
+        import sound_design
+
+        sound_design.clear_caches() if hasattr(sound_design, "clear_caches") else None
+
+        # 1. Built-in CC0 SFX caching across 12 repeated cues
+        catalog = {item["id"]: item for item in sound_design.load_sfx_catalog()}
+        shots_sfx = [
+            {"id": f"M{i:02d}", "kind": "model", "startSec": i * 1.5, "endSec": (i + 1) * 1.5,
+             "soundCues": ["riser", "whoosh", "card-snap"]}
+            for i in range(4)
+        ]
+        cues = sound_design.plan_storyboard_cues(shots_sfx, 8.0, catalog)
+        self.assertEqual(len(cues), 12)
+
+        with patch.object(sound_design, "decode_ffmpeg", wraps=sound_design.decode_ffmpeg) as mock_dec:
+            sfx_buf_1, cnt_1 = sound_design.build_sfx_layer(cues, int(8.0 * sound_design.SR))
+            calls_after_first = mock_dec.call_count
+            sfx_buf_2, cnt_2 = sound_design.build_sfx_layer(cues, int(8.0 * sound_design.SR))
+            calls_after_second = mock_dec.call_count
+
+        self.assertEqual(cnt_1, 12)
+        self.assertEqual(cnt_2, 12)
+        self.assertTrue(np.allclose(sfx_buf_1, sfx_buf_2, atol=1e-6))
+        # Second pass must hit memory cache with 0 ffmpeg decodes; first pass <= 3 unique SFX (0 if stdlib wave)
+        self.assertLessEqual(calls_after_first, 3)
+        self.assertEqual(calls_after_second, calls_after_first)
+
+        # Mutating returned clip must not corrupt cached SFX
+        clip_a = sound_design.load_sfx_clip(Path(catalog["card-snap-crisp"]["path"]))
+        orig_peak = float(np.max(np.abs(clip_a)))
+        clip_a *= 0.0
+        clip_b = sound_design.load_sfx_clip(Path(catalog["card-snap-crisp"]["path"]))
+        self.assertAlmostEqual(float(np.max(np.abs(clip_b))), orig_peak, places=5)
+
+        # 2. Single-pass decode + in-memory EQ reuse across 3 shots sharing clean_music.mp4
+        shared_shots = [
+            {"id": "B1", "kind": "footage", "startSec": 0.0, "endSec": 2.0,
+             "clip": "material/clean_music.mp4", "clipIn": 0.5, "clipOut": 2.5},
+            {"id": "B2", "kind": "footage", "startSec": 2.5, "endSec": 4.5,
+             "clip": "material/clean_music.mp4", "clipIn": 2.5, "clipOut": 4.5},
+            {"id": "B3", "kind": "footage", "startSec": 5.0, "endSec": 7.0,
+             "clip": "material/clean_music.mp4", "clipIn": 4.5, "clipOut": 6.5},
+        ]
+        voice_mono = np.zeros(int(7.5 * sound_design.SR), dtype=np.float32)
+        with patch.object(sound_design, "decode_ffmpeg", wraps=sound_design.decode_ffmpeg) as mock_bed_dec:
+            bed, summary = sound_design.build_ambient_bed(
+                shared_shots, self.edit_dir, self.proj, voice_mono, len(voice_mono),
+            )
+            bed_calls = mock_bed_dec.call_count
+        self.assertEqual(summary["tier_a"], 3)
+        self.assertGreater(float(np.max(np.abs(bed))), 1e-4)
+        self.assertLessEqual(bed_calls, 1, f"Expected <=1 ffmpeg decode for shared clip across 3 shots, got {bed_calls}")
+
 
 if __name__ == "__main__":
     unittest.main()

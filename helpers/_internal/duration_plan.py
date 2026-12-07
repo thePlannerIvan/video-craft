@@ -46,6 +46,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _edl import _file_digests, load_edl, prune_stale_duration_records  # noqa: E402
+from _timecode import parse_rate_fraction, quantize_frames  # noqa: E402
 
 PLAN_KEY = "plan"
 DEFAULT_FPS = 30.0
@@ -97,16 +98,19 @@ def plan_durations(edit_dir: Path, fps: float | None = None) -> tuple[list[float
     edit_dir = Path(edit_dir).resolve()
     edl = load_edl(edit_dir)
     rate = resolve_fps(edit_dir, edl, fps)
+    rate_frac = parse_rate_fraction(rate)
     durations = []
-    for r in edl["ranges"]:
-        raw = (float(r["end"]) - float(r["start"])) / float(r.get("speed", 1.0) or 1.0)
-        # ceil, not round: the encoder lands ON or AFTER the requested time.
-        # The inner round only removes float noise (8.8*30 = 264.00000000000006
-        # must stay 264, not become 265).
-        # 1e-3 frame of noise is below any real frame boundary but above
-        # the error a six-decimal source duration can introduce (0.5e-6*30).
-        frames = max(1, math.ceil(raw * rate - 1e-3))
-        durations.append(round(frames / rate, 6))
+    for idx, r in enumerate(edl["ranges"]):
+        start = float(r["start"])
+        end = float(r["end"])
+        speed = float(r.get("speed", 1.0) or 1.0)
+        if not (math.isfinite(start) and math.isfinite(end) and end > start):
+            raise ValueError(f"EDL range {idx} must have finite end > start (got {start}..{end})")
+        if not (math.isfinite(speed) and speed > 0):
+            raise ValueError(f"EDL range {idx} speed must be finite and positive (got {speed})")
+        raw = (end - start) / speed
+        frames = quantize_frames(raw, rate_frac)
+        durations.append(round(float(frames / rate_frac), 6))
     return durations, rate
 
 
@@ -115,7 +119,7 @@ def write_plan(edit_dir: Path, fps: float | None = None, *,
     """Record the projection under `segment_durations.json["plan"]`."""
     edit_dir = Path(edit_dir).resolve()
     edl_path = edit_dir / "edl.json"
-    digest, legacy_digest = _file_digests(edl_path)
+    digest, legacy_v1_digest, legacy_digest = _file_digests(edl_path)
     record_path = edit_dir / "segment_durations.json"
     try:
         blob = json.loads(record_path.read_text(encoding="utf-8")) if record_path.exists() else {}
@@ -125,7 +129,7 @@ def write_plan(edit_dir: Path, fps: float | None = None, *,
         blob = {}
 
     pruned = prune_stale_duration_records(
-        blob, digest, accepted_digests=(digest, legacy_digest)
+        blob, digest, accepted_digests=(digest, legacy_v1_digest, legacy_digest)
     )
     existing = blob.get(PLAN_KEY)
     if (isinstance(existing, dict) and existing.get("edl_sha256") == digest

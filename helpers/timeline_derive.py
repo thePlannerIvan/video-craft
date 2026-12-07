@@ -14,13 +14,12 @@ This module derives the same `entries` from the captions contract instead:
 
     edl.json + segment_durations.json + caption_words.json + captions.json
                                    │
-                          timeline_derive.py + grouping.json
-                                   ▼
-                             timeline.json ──► generate-composition.py
+                                   timeline_derive.py + grouping.json
+                                           ▼
+                             timeline.json ──► downstream timeline consumers
 
-`generate-composition.py` does not change: it reads `timeline.json`, and only the
-producer of that file changes. That is what makes the replacement provable —
-same grouping in, byte-identical composition skeleton out.
+Downstream consumers read `timeline.json`; `timeline_derive.py` only updates
+the producer contract.
 
 `grouping.json` stays a creative decision and is NOT derivable from the EDL: one
 cut range can carry five visual steps, and one visual step can span a cut. What it
@@ -51,16 +50,13 @@ WORDS_NAME = "caption_words.json"
 EDIT_DEFAULT = "edl.json"
 
 # The ONLY step keys this module may drop. Everything else a grouping step
-# declares belongs to `generate-composition.py` and passes through untouched.
+# declares passes through untouched for downstream visual consumers.
 #
 # Why this is an exclusion set and not a whitelist: the step dict used to list
-# exactly the keys the generator was believed to read. That list drifted, and it
+# exactly the keys expected downstream. That list drifted, and it
 # dropped `mediaClips` + `mediaBox` — the whole picture track — while
-# `generate-composition.py --verify` still reported success, because verify counts
-# N videos when `mediaClips` exists and 1 section when it does not. A composition
-# with no media at all therefore looked exactly like a composition with no media
-# declared. An exclusion set cannot drift that way: forgetting to list a key
-# passes it through, which is the safe direction.
+# validation still reported success. An exclusion set cannot drift that way:
+# forgetting to list a key passes it through, which is the safe direction.
 OWNED_STEP_KEYS = frozenset({
     # recomputed from the cue binding
     "id", "chapterId", "chapterTitle", "step",
@@ -184,29 +180,27 @@ def _normalize_indices(indices, *, step_label: str) -> list[int]:
 
 
 def _stretch_to_measured(chapters: list[dict], measured_total_ms: int) -> None:
-    """Pin the spine to the measured cut and close the cue gaps between steps.
-
-    Two defects share this fix, and both are invisible until something renders:
-
-    * the first cue starts at ~0.3s and the last cue ends before the audio does
-      (the cut has head/tail pads), so a cue-span total is SHORT by ~0.35s and
-      every clip after the first sits early;
-    * consecutive steps have a cue gap between them, so each clip ends before the
-      next begins — the film flashes black at the seam (2026-10-17: 7 segments,
-      3.40s, caught only after a full render by verify_delivery's black budget).
-
-    Steps stay a partition of the film: first step starts at 0, each step ends
-    where the next one starts, the last ends at the measured total.
-    """
+    """Pin the spine to the measured cut and close the cue gaps between steps."""
     steps = [st for ch in chapters for st in ch["steps"]]
     if not steps:
         return
+    total = int(measured_total_ms)
+    if total <= steps[-1]["startMs"]:
+        raise ValueError(
+            f"measured_total_ms ({total}) must exceed last step startMs ({steps[-1]['startMs']})"
+        )
     steps[0]["startMs"] = 0
     for cur, nxt in zip(steps, steps[1:]):
+        if nxt["startMs"] < cur["startMs"]:
+            raise ValueError(
+                f"steps out of chronological order: {cur['id']}@{cur['startMs']}ms > {nxt['id']}@{nxt['startMs']}ms"
+            )
         cur["endMs"] = nxt["startMs"]
-    steps[-1]["endMs"] = max(steps[-1]["endMs"], measured_total_ms)
+    steps[-1]["endMs"] = total
     for st in steps:
         st["durationMs"] = st["endMs"] - st["startMs"]
+        if st["durationMs"] <= 0:
+            raise ValueError(f"step {st['id']} has non-positive durationMs={st['durationMs']}")
 
 
 def _measured_total_ms(edit_dir: Path, edl_path: Path | None = None
@@ -232,22 +226,44 @@ def build_timeline(entries: list[dict], grouping: dict,
         title = chapter.get("title") or chapter_id
         steps: list[dict] = []
         durations: list[int] = []
+        prev_start = -1
         for step_idx, step in enumerate(chapter.get("steps", [])):
             label = f"{chapter_id} step {step_idx}"
-            raw = step.get("cueIndices", step.get("srtIndices"))
-            indices = _normalize_indices(raw, step_label=label)
-            selected = []
-            for idx in indices:
-                if idx < 0 or idx >= len(entries):
-                    raise ValueError(f"{label} references missing cue index {idx}")
-                selected.append(entries[idx])
-            start = selected[0]["startMs"]
-            end = selected[-1]["endMs"]
-            caption = " ".join(item["text"] for item in selected).strip()
-            segments = sorted({item["segment"] for item in selected})
-            words = [w for item in selected for w in item["wordIndices"]]
+            if step.get("speechless"):
+                if "startMs" not in step or ("endMs" not in step and "durationMs" not in step):
+                    raise ValueError(f"{label} speechless slot requires startMs and endMs/durationMs")
+                start = int(step["startMs"])
+                end = int(step["endMs"]) if "endMs" in step else start + int(step["durationMs"])
+                if end <= start:
+                    raise ValueError(f"{label} speechless slot has endMs <= startMs ({start}..{end})")
+                indices = []
+                caption = str(step.get("caption") or "")
+                segments = list(step.get("segments") or [])
+                words = []
+                src_range = step.get("sourceRange") or [0.0, 0.0]
+            else:
+                raw = step.get("cueIndices", step.get("srtIndices"))
+                indices = _normalize_indices(raw, step_label=label)
+                selected = []
+                for idx in indices:
+                    if idx < 0 or idx >= len(entries):
+                        raise ValueError(f"{label} references missing cue index {idx}")
+                    selected.append(entries[idx])
+                start = selected[0]["startMs"]
+                end = selected[-1]["endMs"]
+                if end <= start:
+                    raise ValueError(f"{label} has endMs <= startMs ({start}..{end})")
+                caption = " ".join(item["text"] for item in selected).strip()
+                segments = sorted({item["segment"] for item in selected})
+                words = [w for item in selected for w in item["wordIndices"]]
+                src_range = [selected[0]["sourceRange"][0], selected[-1]["sourceRange"][1]]
+            if start < prev_start:
+                raise ValueError(
+                    f"{label} startMs ({start}) precedes previous step startMs ({prev_start})"
+                )
+            prev_start = start
             item = {
-                # --- unchanged: what generate-composition.py reads ---
+                # --- preserved timeline fields ---
                 "id": step.get("id") or "{}-{:03d}".format(chapter_id, step_idx + 1),
                 "chapterId": chapter_id,
                 "chapterTitle": title,
@@ -255,7 +271,7 @@ def build_timeline(entries: list[dict], grouping: dict,
                 "startMs": start,
                 "endMs": end,
                 "durationMs": end - start,
-                "caption": step.get("caption") or caption,
+                "caption": step.get("caption") if "caption" in step else caption,
                 "screenIntent": step.get("screenIntent", ""),
                 "visualModel": step.get("visualModel", ""),
                 "modelStructure": step.get("modelStructure", ""),
@@ -263,10 +279,10 @@ def build_timeline(entries: list[dict], grouping: dict,
                 "assetNeeds": step.get("assetNeeds", []),
                 # --- new: the cue/EDL binding the SRT could not express ---
                 "cueIndices": indices,
-                "cueRange": [indices[0], indices[-1]],
+                "cueRange": ([indices[0], indices[-1]] if indices else []),
                 "segments": segments,
                 "wordCount": len(words),
-                "sourceRange": [selected[0]["sourceRange"][0], selected[-1]["sourceRange"][1]],
+                "sourceRange": src_range,
                 "sourceBlueprintId": step.get("sourceBlueprintId"),
                 # --- new: the picture page this step shows, and how it composites
                 # into the film. `composite` / `personWindow` / `captionSafe` are
@@ -277,6 +293,8 @@ def build_timeline(entries: list[dict], grouping: dict,
                 "personWindow": step.get("personWindow"),
                 "captionSafe": step.get("captionSafe"),
             }
+            if step.get("speechless"):
+                item["speechless"] = True
             # Everything else the grouping declared passes through to the
             # generator. Deliberately after the literal above, so keys that are
             # already present keep their position and old timelines stay

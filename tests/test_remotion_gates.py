@@ -22,6 +22,7 @@ for _p in (str(HELPERS), str(INTERNAL)):
 import check_visual_quality as vq  # noqa: E402
 import deliver  # noqa: E402
 import film  # noqa: E402
+import remotion_gates  # noqa: E402
 import remotion_runtime  # noqa: E402
 import remotion_stage  # noqa: E402
 import remotion_svg_scene  # noqa: E402
@@ -184,7 +185,7 @@ class HistoricalBugfixTests(unittest.TestCase):
     def test_q3_safezone_accumulates_ancestor_stage_offset(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             proj = Path(td)
-            (proj / "composition").mkdir(parents=True)
+            (proj / "remotion" / "src").mkdir(parents=True)
             (proj / "recompose.json").write_text(
                 json.dumps(
                     {
@@ -195,22 +196,29 @@ class HistoricalBugfixTests(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            html_path = proj / "composition" / "index.html"
-            # Circle at local cx=200, r=100 inside #stage (left: 500px) -> global x=600..800, clear of personSlot (0..500).
-            html_path.write_text(
-                """<!doctype html>
-<html>
-<head><style>#stage { position: absolute; left: 500px; top: 0px; width: 1420px; height: 900px; }</style></head>
-<body>
-  <div id="root" data-composition-id="main" data-start="0" data-duration="5">
-    <div id="stage">
-      <svg viewBox="0 0 1420 900" width="1420" height="900">
-        <circle id="ring" cx="200" cy="400" r="100" fill="#38bdf8" />
-      </svg>
-    </div>
-  </div>
-</body>
-</html>
+            (proj / "remotion" / "src" / "Root.tsx").write_text(
+                'import React from "react";\nimport { Composition } from "remotion";\n'
+                'import { Main } from "./Main";\n'
+                'export const RemotionRoot: React.FC = () => <Composition id="Main" component={Main} durationInFrames={150} fps={30} width={1920} height={1080} />;\n',
+                encoding="utf-8",
+            )
+            # Circle at local cx=200, r=100 inside stage (left: 500px) -> global x=600..800, clear of personSlot (0..500).
+            main_tsx = proj / "remotion" / "src" / "Main.tsx"
+            main_tsx.write_text(
+                """import React from "react";
+import { AbsoluteFill, useCurrentFrame } from "remotion";
+export const Main: React.FC = () => {
+  const frame = useCurrentFrame();
+  return (
+    <AbsoluteFill>
+      <div id="stage" style={{ position: "absolute", left: 500, top: 0, width: 1420, height: 900, opacity: frame >= 0 ? 1 : 0 }}>
+        <svg viewBox="0 0 1420 900" width={1420} height={900}>
+          <circle id="ring" cx={200} cy={400} r={100} fill="#38bdf8" />
+        </svg>
+      </div>
+    </AbsoluteFill>
+  );
+};
 """,
                 encoding="utf-8",
             )
@@ -219,8 +227,8 @@ class HistoricalBugfixTests(unittest.TestCase):
             self.assertEqual(q3_errs, [], rep)
 
             # Negative control: global x=20..180 genuinely overlaps personSlot (0..500) -> caught.
-            html_path.write_text(
-                html_path.read_text(encoding="utf-8").replace('cx="200" cy="400" r="100"', 'cx="-400" cy="400" r="80"'),
+            main_tsx.write_text(
+                main_tsx.read_text(encoding="utf-8").replace("cx={200} cy={400} r={100}", "cx={-400} cy={400} r={80}"),
                 encoding="utf-8",
             )
             bad = vq.run_checks(proj)
@@ -245,8 +253,8 @@ class HistoricalBugfixTests(unittest.TestCase):
                 json.dumps({"snapshot": "snap-lookdev-1", "sourceManifest": manifest}),
                 encoding="utf-8",
             )
-            (proj / "review" / "review-submissions.json").write_text(
-                json.dumps({"records": [{"snapshot": "snap-lookdev-1", "text": "ok"}]}),
+            (proj / "review" / "approvals.json").write_text(
+                json.dumps({"records": [{"phase": "approval", "kind": "browser-approval", "snapshot": "snap-lookdev-1", "note": "ok"}]}),
                 encoding="utf-8",
             )
 
@@ -260,6 +268,83 @@ class HistoricalBugfixTests(unittest.TestCase):
             self.assertEqual(digest_before, digest_after)
             gate_rep = render_gate.evaluate(proj, None, False)
             self.assertTrue(gate_rep["ok"], gate_rep)
+
+    def test_remotion_batch_stills_missing_runtime_returns_structured_error(self) -> None:
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as td:
+            proj = Path(td).resolve()
+            _write_remotion_project(proj)
+            with mock.patch.object(
+                remotion_runtime,
+                "ensure_runtime",
+                side_effect=RuntimeError("Remotion External Runtime Shell missing node"),
+            ):
+                res = remotion_gates.extract_shot_stills(proj)
+            self.assertFalse(res["ok"])
+            self.assertEqual(res["gate"], "stills")
+            self.assertEqual(res["count"], 0)
+            self.assertTrue(res["errors"])
+            self.assertIn("missing node", res["errors"][0])
+
+    def test_remotion_safezone_text_bounds_and_out_of_bounds_checks_preserved(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            proj = Path(td).resolve()
+            _write_remotion_project(proj)
+            # Clean Remotion project passes check_visual_quality
+            clean = vq.run_checks(proj)
+            self.assertTrue(clean["ok"], clean)
+
+            main_tsx = proj / "remotion" / "src" / "Main.tsx"
+            orig_main = main_tsx.read_text(encoding="utf-8")
+
+            # 1) Safe-zone intrusion (personSlot / captionSafe)
+            main_tsx.write_text(
+                orig_main.replace(
+                    "<AbsoluteFill",
+                    '<AbsoluteFill><div style={{ position: "absolute", left: 10, top: 1500, width: 300, height: 200 }} /></AbsoluteFill><AbsoluteFill',
+                ),
+                encoding="utf-8",
+            )
+            bad_sz = vq.run_checks(proj)
+            self.assertFalse(bad_sz["ok"])
+            self.assertTrue(any(e["rule"] == "Q3_SAFEZONE" for e in bad_sz["errors"]), bad_sz)
+
+            # 2) Out-of-bounds SVG <text> coordinate
+            main_tsx.write_text(
+                """import React from "react";
+import { AbsoluteFill } from "remotion";
+export const MainComp: React.FC = () => (
+  <AbsoluteFill>
+    <svg width={1080} height={1920} viewBox="0 0 1080 1920">
+      <text x={1500} y={400} fontSize={44}>Out of bounds</text>
+    </svg>
+  </AbsoluteFill>
+);
+""",
+                encoding="utf-8",
+            )
+            bad_oob = vq.run_checks(proj)
+            self.assertFalse(bad_oob["ok"])
+            self.assertTrue(any(e["rule"] == "Q3_ANCHOR_BOUNDS" for e in bad_oob["errors"]), bad_oob)
+
+            # 3) Text-bounds horizontal overflow (anchor=start near right edge)
+            main_tsx.write_text(
+                """import React from "react";
+import { AbsoluteFill } from "remotion";
+export const MainComp: React.FC = () => (
+  <AbsoluteFill>
+    <svg width={1080} height={1920} viewBox="0 0 1080 1920">
+      <text x={980} y={400} fontSize={48} textAnchor="start">VeryLongOverflowingHeadlineLabel</text>
+    </svg>
+  </AbsoluteFill>
+);
+""",
+                encoding="utf-8",
+            )
+            bad_tb = vq.run_checks(proj)
+            self.assertFalse(bad_tb["ok"])
+            self.assertTrue(any(e["rule"] == "Q3_ANCHOR_BOUNDS" for e in bad_tb["errors"]), bad_tb)
 
 
 @unittest.skipUnless(_packages_ready(), "needs bootstrapped remotion external runtime packages")
@@ -379,6 +464,153 @@ class RemotionGatesTests(unittest.TestCase):
                 )
                 self.assertEqual(cv_sub.returncode, 0, cv_sub.stdout + cv_sub.stderr)
 
+    def test_gate3_batch_stills_bundle_cache_invalidation_and_black_frame_block(self) -> None:
+        browser_exe = _resolve_browser_exe()
+        if not browser_exe:
+            self.skipTest("needs headless browser or REMOTION_BROWSER_EXECUTABLE")
+        env_extra = {"REMOTION_BROWSER_EXECUTABLE": browser_exe}
+
+        with tempfile.TemporaryDirectory() as td:
+            proj = Path(td).resolve()
+            _write_remotion_project(proj, duration_frames=120)
+            (proj / "storyboard.json").write_text(
+                json.dumps(
+                    {
+                        "version": "storyboard/3",
+                        "canvas": {"width": 1080, "height": 1920, "fps": 30},
+                        "capabilities": ["motion"],
+                        "shots": [
+                            {"id": "S01", "kind": "motion", "engine": "remotion", "startSec": 0.0, "endSec": 1.0},
+                            {"id": "S02", "kind": "model", "engine": "remotion", "startSec": 1.0, "endSec": 2.0},
+                            {"id": "S03", "kind": "motion", "engine": "remotion", "startSec": 2.0, "endSec": 3.0},
+                            {"id": "S04", "kind": "model", "engine": "remotion", "startSec": 3.0, "endSec": 4.0},
+                        ],
+                    },
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
+
+            # 1) Cold run: cache miss, creates bundle under edit/_engineering/.cache/remotion-bundle-<hash>
+            r1 = self._run_gates(proj, "--only", "stills", "--json", env_extra=env_extra)
+            self.assertEqual(r1.returncode, 0, r1.stdout + r1.stderr)
+            d1 = json.loads(r1.stdout)["gates"]["stills"]
+            self.assertTrue(d1["ok"], d1)
+            self.assertEqual(d1["count"], 4, d1)
+            self.assertEqual(d1["concurrency"], 4, d1)
+            self.assertFalse(d1.get("bundleCacheHit"), d1)
+            bundle_dir_1 = Path(d1["bundleDir"])
+            self.assertTrue(bundle_dir_1.is_dir(), bundle_dir_1)
+            self.assertIn("edit/_engineering/.cache/remotion-bundle-", bundle_dir_1.as_posix())
+            self.assertFalse((proj / "remotion" / "node_modules").exists())
+            self.assertFalse((proj / ".cache").exists())
+
+            # 2) Warm run: identical source reuses bundle cache
+            r2 = self._run_gates(proj, "--only", "stills", "--json", env_extra=env_extra)
+            self.assertEqual(r2.returncode, 0, r2.stdout + r2.stderr)
+            d2 = json.loads(r2.stdout)["gates"]["stills"]
+            self.assertTrue(d2["ok"], d2)
+            self.assertTrue(d2.get("bundleCacheHit"), d2)
+            self.assertEqual(d2["bundleHash"], d1["bundleHash"])
+            self.assertEqual(d2["bundleDir"], d1["bundleDir"])
+
+            # 3) Source edit invalidates cache -> new bundleHash and cache miss
+            main_tsx = proj / "remotion" / "src" / "Main.tsx"
+            main_tsx.write_text(
+                main_tsx.read_text(encoding="utf-8").replace("#F8FAFC", "#38BDF8"),
+                encoding="utf-8",
+            )
+            r3 = self._run_gates(proj, "--only", "stills", "--json", env_extra=env_extra)
+            self.assertEqual(r3.returncode, 0, r3.stdout + r3.stderr)
+            d3 = json.loads(r3.stdout)["gates"]["stills"]
+            self.assertTrue(d3["ok"], d3)
+            self.assertFalse(d3.get("bundleCacheHit"), d3)
+            self.assertNotEqual(d3["bundleHash"], d1["bundleHash"])
+            bundle_dir_3 = Path(d3["bundleDir"])
+            self.assertTrue(bundle_dir_3.is_dir())
+
+            # 4) Safe deletion & corrupt partial cache directory recovery
+            shutil.rmtree(bundle_dir_3)
+            bundle_dir_3.mkdir(parents=True, exist_ok=True)
+            (bundle_dir_3 / "partial.tmp").write_text("incomplete", encoding="utf-8")
+            r4 = self._run_gates(proj, "--only", "stills", "--json", env_extra=env_extra)
+            self.assertEqual(r4.returncode, 0, r4.stdout + r4.stderr)
+            d4 = json.loads(r4.stdout)["gates"]["stills"]
+            self.assertTrue(d4["ok"], d4)
+            self.assertFalse(d4.get("bundleCacheHit"), d4)
+            self.assertTrue((Path(d4["bundleDir"]) / "index.html").is_file())
+            self.assertFalse((Path(d4["bundleDir"]) / "partial.tmp").exists())
+
+            # Zero lingering batch-stills node processes for this project
+            ps_out = subprocess.run(["ps", "-ax", "-o", "command="], capture_output=True, text=True, check=False).stdout
+            self.assertNotIn(str(proj), ps_out)
+
+            # 5) Black frame composition must be caught and blocked by batch stills gate
+            main_tsx.write_text(
+                """import React from "react";
+import { AbsoluteFill } from "remotion";
+
+export const MainComp: React.FC = () => (
+  <AbsoluteFill style={{ backgroundColor: "#000000" }} />
+);
+""",
+                encoding="utf-8",
+            )
+            bad = self._run_gates(proj, "--only", "stills", "--json", env_extra=env_extra)
+            self.assertEqual(bad.returncode, 1, bad.stdout + bad.stderr)
+            bad_doc = json.loads(bad.stdout)
+            self.assertFalse(bad_doc["ok"])
+            self.assertTrue(
+                any("全黑帧" in err or "单色平坦" in err for err in bad_doc["errors"]),
+                bad_doc["errors"],
+            )
+
+    def test_gate3_concurrent_batch_stills_invocations_do_not_collide_on_ports(self) -> None:
+        from concurrent.futures import ThreadPoolExecutor
+
+        browser_exe = _resolve_browser_exe()
+        if not browser_exe:
+            self.skipTest("needs headless browser or REMOTION_BROWSER_EXECUTABLE")
+        env_extra = {"REMOTION_BROWSER_EXECUTABLE": browser_exe}
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            projects = []
+            for idx in range(3):
+                proj = root / f"proj_{idx}"
+                _write_remotion_project(proj, duration_frames=120)
+                (proj / "storyboard.json").write_text(
+                    json.dumps(
+                        {
+                            "version": "storyboard/3",
+                            "canvas": {"width": 1080, "height": 1920, "fps": 30},
+                            "capabilities": ["motion"],
+                            "shots": [
+                                {"id": "S01", "kind": "motion", "engine": "remotion", "startSec": 0.0, "endSec": 1.0},
+                                {"id": "S02", "kind": "model", "engine": "remotion", "startSec": 1.0, "endSec": 2.0},
+                                {"id": "S03", "kind": "motion", "engine": "remotion", "startSec": 2.0, "endSec": 3.0},
+                                {"id": "S04", "kind": "model", "engine": "remotion", "startSec": 3.0, "endSec": 4.0},
+                            ],
+                        },
+                        indent=2,
+                    ),
+                    encoding="utf-8",
+                )
+                projects.append(proj)
+
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                procs = list(
+                    pool.map(
+                        lambda p: self._run_gates(p, "--only", "stills", "--json", env_extra=env_extra),
+                        projects,
+                    )
+                )
+            for idx, proc in enumerate(procs):
+                self.assertEqual(proc.returncode, 0, f"proj_{idx} failed: {proc.stdout}\n{proc.stderr}")
+                doc = json.loads(proc.stdout)
+                self.assertTrue(doc["ok"], doc)
+                self.assertEqual(doc["gates"]["stills"]["count"], 4, doc)
+
     def test_remotion_deliver_end_to_end_with_chat_approval_and_delivery_fingerprint(self) -> None:
         browser_exe = _resolve_browser_exe()
         if not browser_exe or not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
@@ -479,8 +711,8 @@ export const STEPS = {
             hf_proj = root / "hf_proj"
             (hf_proj / "composition").mkdir(parents=True)
             (hf_proj / "composition" / "index.html").write_text("<div data-composition-id='main'></div>", encoding="utf-8")
-            self.assertEqual(deliver._shot_engine(motion_shot, deliver._default_motion_engine(hf_proj)), "hyperframes")
-            self.assertEqual(film._resolve_shot_engine(motion_shot, project=hf_proj), "hyperframes")
+            self.assertEqual(deliver._shot_engine(motion_shot, deliver._default_motion_engine(hf_proj)), "remotion")
+            self.assertEqual(film._resolve_shot_engine(motion_shot, project=hf_proj), "remotion")
 
             # 2) Custom tsconfig baseUrl + paths alias preserved in tsconfig.check.json
             (rem_proj / "remotion" / "tsconfig.json").write_text(
@@ -504,8 +736,8 @@ export const STEPS = {
             tc = self._run_gates(rem_proj, "--only", "typecheck", "--json")
             self.assertEqual(tc.returncode, 0, tc.stdout + tc.stderr)
 
-            # 3) explicit_remotion missing Root.tsx falls back instead of blindly returning "remotion"
-            self.assertEqual(remotion_stage.detect_motion_engine(hf_proj, explicit_remotion=str(root / "nonexistent"))[0], "hyperframes")
+            # 3) explicit_remotion missing Root.tsx returns (None, None) instead of blindly returning "remotion"
+            self.assertEqual(remotion_stage.detect_motion_engine(hf_proj, explicit_remotion=str(root / "nonexistent")), (None, None))
 
             # 4) SVG importer disambiguates colliding stems & asset basenames and wraps ET.ParseError
             svg_proj = root / "svg_proj"

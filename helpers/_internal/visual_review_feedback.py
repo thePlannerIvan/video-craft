@@ -185,7 +185,7 @@ if __name__ == "__main__":
     import argparse
 
     parser = argparse.ArgumentParser(description="视觉审阅的记录契约（服务已退役，见模块 docstring）")
-    parser.add_argument("project", help="HyperFrames 项目目录（含 review/ timeline/）")
+    parser.add_argument("project", help="视频项目目录（含 review/ timeline/）")
     args = parser.parse_args()
     found = check_project(Path(args.project).expanduser().resolve())
     print(json.dumps({"ok": not found, "problems": found,

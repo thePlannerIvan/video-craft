@@ -125,9 +125,9 @@ def _canvas_stats(page, selector: str) -> dict | None:
 
 
 COMPOSITION_AUDIO_JS = """async () => {
-  const hosts = [...document.querySelectorAll('[data-composition-id]')];
-  const nodes = [...document.querySelectorAll('audio[data-start], video[data-start], audio, video')];
-  if (!hosts.length && !nodes.length) return null;
+  const root = document.querySelector('#remotion-stage-root');
+  const nodes = [...document.querySelectorAll('audio, video')];
+  if (!root && !nodes.length) return null;
   const out = [];
   for (const el of nodes) {
     const before = el.currentTime;
@@ -153,25 +153,17 @@ COMPOSITION_AUDIO_JS = """async () => {
 
 
 def _usable_audio(channels: list[dict]) -> list[dict]:
-    """「能出声」的判据：解码就绪 + 未静音 + 有音量 + 有长度。
-
-    「时钟在推进」只作为附加证据写进 detail —— 审阅页停在 seek 点时，官方播放器
-    会主动暂停媒体，此时没推进不代表没声音（2026-10-21 真项目上就是这种情况）。
-    """
+    """「能出声」的判据：解码就绪 + 未静音 + 有音量 + 有长度。"""
     return [c for c in channels
             if not c.get("muted") and (c.get("volume") or 0) > 0
             and (c.get("readyState") or 0) >= 2 and (c.get("duration") or 0) > 0]
 
 
-def _composition_audio(page) -> dict:
-    """到 composition 的 iframe 里看声音：工程态审阅的旁白在那一层，不在页面层。
-
-    只扫页面层会把「composition 内自带 audio[data-start]」判成没有声音 ——
-    2026-10-21 作者就是被这一条卡住的（工程态能听见旁白，检查却说没声音）。
-    """
+def _stage_frame_audio(page) -> dict:
+    """检查 Remotion 活舞台 iframe 内的音频轨。"""
     for frame in page.frames:
         try:
-            if not frame.evaluate("()=>!!document.querySelector('[data-composition-id]')"):
+            if not frame.evaluate("()=>!!document.querySelector('#remotion-stage-root')"):
                 continue
         except Exception:
             continue
@@ -181,9 +173,6 @@ def _composition_audio(page) -> dict:
             return {"checked": True, "error": str(error)[:200], "channels": []}
         if channels is None:
             continue
-        # 「能出声」的判据：解码了就绪 + 未静音 + 有音量 + 有长度。
-        # 「时钟在推进」只作为附加证据写进 detail —— 审阅页停在一个 seek 点时
-        # 官方播放器会主动暂停媒体，这时没推进不代表没声音。
         return {"checked": True, "channels": channels, "usable": _usable_audio(channels)}
     return {"checked": False, "channels": [], "usable": []}
 
@@ -206,11 +195,8 @@ def _page_probe(page, point: float, channel: str, shot: Path) -> dict:
             """(t)=>{
                  const ls = window.__vcLiveStage;
                  const rem = document.querySelector('#remotion-stage-frame');
-                 const hf = document.querySelector('#live-stage-frame');
-                 const p = (rem && !rem.hidden && rem.ready) ? rem : hf;
                  if (ls && typeof ls.seek === 'function') ls.seek(t);
-                 else if (p && typeof p.seek === 'function') p.seek(t);
-                 else if (p) p.currentTime = t;
+                 else if (rem && typeof rem.seek === 'function') rem.seek(t);
                }""",
             point,
         )
@@ -219,23 +205,20 @@ def _page_probe(page, point: float, channel: str, shot: Path) -> dict:
             """()=>{
                  const ls = window.__vcLiveStage;
                  const rem = document.querySelector('#remotion-stage-frame');
-                 const hf = document.querySelector('#live-stage-frame');
-                 const p = (rem && !rem.hidden && rem.ready) ? rem : hf;
                  if (ls && rem && !rem.hidden) {
                    return {
                      duration: (ls.durationMs || 0) / 1000,
                      currentTime: (ls.currentMs || 0) / 1000,
                      ready: !!ls.ready,
-                     muted: !!(p && p.muted),
+                     muted: !!(rem && rem.muted),
                      engine: 'remotion'
                    };
                  }
-                 return p ? {duration:p.duration||0,currentTime:p.currentTime||0,
-                             ready:!!p.ready,muted:!!p.muted,engine:'hyperframes'} : null;
+                 return null;
                }""",
         )
     else:
-        sel = "#composite-video-player" if channel == "composite" else "#stage-speaker-video"
+        sel = "#composite-video-player"
         page.evaluate(
             """([sel,t])=>{const v=document.querySelector(sel); if(!v) return;
                  v.currentTime=t; const pr=v.play(); if(pr&&pr.catch) pr.catch(()=>{});}""",
@@ -254,10 +237,7 @@ def _page_probe(page, point: float, channel: str, shot: Path) -> dict:
                }""",
             sel,
         )
-    # 截图必须落在**承载画面的元素**上：外层容器在 composite 模式下是隐藏的占位，
-    # 拿它算亮度只会得到一条恒定值，等于没测。
-    order = ("#live-stage-wrap",) if channel == "live" else (
-        ("#composite-video-player",) if channel == "composite" else ("#stage-speaker-video",))
+    order = ("#live-stage-wrap",) if channel == "live" else ("#composite-video-player",)
     target = None
     for candidate in order:
         try:
@@ -269,9 +249,8 @@ def _page_probe(page, point: float, channel: str, shot: Path) -> dict:
             continue
     (target or page).screenshot(path=str(shot))
     info = dict(info or {})
-    media_sel = {"composite": "#composite-video-player", "speaker": "#stage-speaker-video"}.get(channel)
-    if media_sel:
-        stats = _canvas_stats(page, media_sel)
+    if channel != "live":
+        stats = _canvas_stats(page, "#composite-video-player")
         if stats:
             info["luma"] = stats["luma"]
             info["sig"] = stats["sig"]
@@ -350,14 +329,11 @@ def run(project: Path, points: list[float], keep_host: bool, verbose: bool) -> i
             try:
                 page.wait_for_function(
                     """()=>{
+                         const liveWrap=document.querySelector('#live-stage-wrap');
                          const rem=document.querySelector('#remotion-stage-frame');
-                         if(rem && !rem.hidden && rem.ready) return true;
-                         const live=document.querySelector('#live-stage-frame');
-                         if(live && !live.hidden && live.ready) return true;
+                         if(liveWrap && !liveWrap.hidden && rem && rem.ready) return true;
                          const comp=document.querySelector('#composite-video-player');
                          if(comp && comp.getAttribute('src') && comp.duration>0) return true;
-                         const spk=document.querySelector('#stage-speaker-video');
-                         if(spk && spk.getAttribute('src') && spk.duration>0) return true;
                          return false;
                        }""",
                     timeout=25000,
@@ -367,14 +343,11 @@ def run(project: Path, points: list[float], keep_host: bool, verbose: bool) -> i
                 ready = False
             channel = page.evaluate(
                 """()=>{
+                     const liveWrap=document.querySelector('#live-stage-wrap');
                      const rem=document.querySelector('#remotion-stage-frame');
-                     if(rem && !rem.hidden && rem.ready) return 'live';
-                     const live=document.querySelector('#live-stage-frame');
-                     if(live && !live.hidden && live.ready) return 'live';
+                     if(liveWrap && !liveWrap.hidden && rem && rem.ready) return 'live';
                      const comp=document.querySelector('#composite-video-player');
                      if(comp && comp.getAttribute('src')) return 'composite';
-                     const spk=document.querySelector('#stage-speaker-video');
-                     if(spk && spk.getAttribute('src')) return 'speaker';
                      return 'none';
                    }"""
             )
@@ -386,8 +359,6 @@ def run(project: Path, points: list[float], keep_host: bool, verbose: bool) -> i
                 "审阅页装配（build_review 的 liveStage / media.json 通道）",
             )
 
-            # 活舞台真正的病是「时间轴没构建、player 只剩 data-duration 这个声明值」。
-            # 光比 duration 会漏诊：根元素的 data-duration 会兜底成"看起来对"的数字。
             if channel == "live":
                 comp_dur = None
                 rendered = 0
@@ -398,18 +369,13 @@ def run(project: Path, points: list[float], keep_host: bool, verbose: bool) -> i
                                  if (window.__vcRemotionStage && typeof window.__vcRemotionStage.duration === 'number') {
                                    return window.__vcRemotionStage.duration;
                                  }
-                                 const root=document.querySelector('[data-composition-id]');
-                                 const id=root && root.getAttribute('data-composition-id');
-                                 const t=id && window.__timelines && window.__timelines[id];
-                                 if(!t || typeof t.duration!=='function') return null;
-                                 return t.duration();
+                                 return null;
                                }"""
                         )
                         if comp_dur is not None:
-                            # 不认某一种页面结构
                             rendered = frame.evaluate(
                                 """()=>{
-                                  const root=document.querySelector('[data-composition-id]') || document.querySelector('#remotion-stage-root');
+                                  const root=document.querySelector('#remotion-stage-root');
                                   if(!root) return 0;
                                   return [...root.querySelectorAll('*')]
                                     .filter(el=>!['SCRIPT','STYLE'].includes(el.tagName)).length;
@@ -422,7 +388,7 @@ def run(project: Path, points: list[float], keep_host: bool, verbose: bool) -> i
                     "活舞台的时间轴真的构建了（不是只回显 data-duration）",
                     isinstance(comp_dur, (int, float)) and float(comp_dur) > 0 and rendered > 0,
                     f"timeline.duration={comp_dur} 已渲染元素={rendered}",
-                    "remotion/src 或 composition/src：活舞台未成功挂载或未渲染可见元素",
+                    "remotion/src：活舞台未成功挂载或未渲染可见元素",
                 )
 
             if expected is not None:
@@ -489,45 +455,55 @@ def run(project: Path, points: list[float], keep_host: bool, verbose: bool) -> i
                 )
 
             media_decl = review_data.get("media") or {}
+            audio_tracks = media_decl.get("audioTracks") or {}
             declares_audio = any(media_decl.get(k) for k in
-                                 ("speakerVideo", "compositeVideo", "previewVideo", "guideAudio"))
-            composition_html = ((media_decl.get("liveStage") or {}).get("composition") or {}).get("html") or ""
-            declares_audio = declares_audio or "<audio" in composition_html
+                                 ("speakerVideo", "compositeVideo", "previewVideo", "guideAudio")) or any(
+                audio_tracks.get(k) for k in ("mix", "dry")
+            )
 
             audio_state = page.evaluate(
                 """()=>{
                      const out={channels:[]};
-                     const spk=document.querySelector('#stage-speaker-video');
-                     if(spk) out.channels.push({name:'speaker', muted:!!spk.muted,
-                       src:(spk.currentSrc||'').slice(0,60)});
                      const comp=document.querySelector('#composite-video-player');
                      if(comp) out.channels.push({name:'composite', muted:!!comp.muted,
+                       paused:!!comp.paused, readyState:comp.readyState||0,
                        src:(comp.currentSrc||'').slice(0,60)});
                      document.querySelectorAll('audio').forEach(a=>out.channels.push(
-                       {name:'audio', muted:!!a.muted, src:(a.currentSrc||'').slice(0,60)}));
+                       {name:a.id||'audio', muted:!!a.muted, paused:!!a.paused,
+                        readyState:a.readyState||0, src:(a.currentSrc||'').slice(0,60)}));
                      return out;
                    }"""
             )
             candidates = [c for c in audio_state.get("channels", []) if c.get("src")]
-            unmuted = [c for c in candidates if not c.get("muted")]
-            composition_audio = _composition_audio(page)
-            page_level = bool(unmuted)
-            comp_level = bool((composition_audio or {}).get("usable"))
+            # In live stage mode, soundscape-only or an unplaying hidden composite video must NOT satisfy voice audio.
+            if channel == "live":
+                voice_unmuted = [
+                    c for c in candidates
+                    if not c.get("muted") and c.get("name") not in ("review-soundscape-audio",)
+                    and (c.get("name") != "composite" or not c.get("paused"))
+                ]
+            else:
+                voice_unmuted = [
+                    c for c in candidates
+                    if not c.get("muted") and c.get("name") != "review-soundscape-audio"
+                ]
+            stage_audio = _stage_frame_audio(page)
+            page_level = bool(voice_unmuted)
+            comp_level = bool((stage_audio or {}).get("usable"))
             usable_detail = [
-                f"{c['tag']}{'[data-start]' if c['timed'] else ''} "
-                f"ready={c['readyState']} t={c['before']:.2f}→{c['after']:.2f}"
-                for c in (composition_audio or {}).get("usable", [])
+                f"{c['tag']} ready={c['readyState']} t={c['before']:.2f}→{c['after']:.2f}"
+                for c in (stage_audio or {}).get("usable", [])
             ]
             if page_level:
-                source = "页面级通道（speaker/composite 轨）+ composition 内旁白"                     if comp_level else "页面级通道（speaker/composite 轨）"
+                source = "页面级口播通道（" + " / ".join(c["name"] for c in voice_unmuted) + "）" + (" + 活舞台内音轨" if comp_level else "")
             elif comp_level:
-                source = "composition 内旁白：" + "；".join(usable_detail[:2])
+                source = "活舞台内音轨：" + "；".join(usable_detail[:2])
             else:
                 source = ""
 
             if page_level or comp_level:
                 report.add("有声音且未被静音", True, f"声音来自 {source}", "")
-            elif not declares_audio and not (composition_audio or {}).get("channels"):
+            elif not declares_audio and not (stage_audio or {}).get("channels"):
                 report.add(
                     "有声音且未被静音",
                     True,
@@ -538,10 +514,8 @@ def run(project: Path, points: list[float], keep_host: bool, verbose: bool) -> i
                 report.add(
                     "有声音且未被静音",
                     False,
-                    f"页面级={audio_state.get('channels')}；composition 内="
-                    f"{(composition_audio or {}).get('channels')}",
-                    "若旁白在 composition 里：查 audio[data-start] 是否 muted/未解码；"
-                    "若走成片通道：查 media.json 与页面是否把人物轨当静音轨",
+                    f"缺少人声口播未静音通道：页面级={audio_state.get('channels')}；活舞台内={(stage_audio or {}).get('channels')}",
+                    "查 build_review.py 音轨发现（voice_polish / audio_mix）与活舞台口播回退路由",
                 )
 
             page.screenshot(path=str(tmp / "page.png"))

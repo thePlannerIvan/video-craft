@@ -52,7 +52,7 @@ python3 "<craft>/helpers/review_inbox.py" "<project>"
 
 ### 交付执行顺序（Step 0–3）
 
-0. 停止旧预览服务释放资源；Remotion 工程先过 [remotion-engine.md](remotion-engine.md)「5. Remotion 四道确定性质量门禁」，重编码一律先写本地 `/tmp` 校验非空有效后再原子移入目标位置；
+0. 停止旧预览服务释放资源；Remotion 工程先过 [remotion-engine.md](remotion-engine.md)「5. Remotion 四道确定性质量门禁」，重编码原子写盘与防黑帧规范遵循 [visual-checks.md](visual-checks.md)「4. 交付态渲染规范与防黑帧守卫」；
 1. **`helpers/deliver.py <project> --render [--visual-audio <soundscape.wav>] [--approve-in-chat --approval-note "<原话>"]`**（或 `--visuals <已有画面>` 加来源证据/`--visuals-confirm-current`）：
    - 先过 `render_gate.py`、`film.py verify`（含 `lookdev --verify`）与前置安全区门禁 `Q3_SAFEZONE`；
    - **实测时间轴 `0.10s` 校验**：第 5 步渲染 `edit/_engineering/cut.mp4` 后应立即升级 `--time-source measured`。若交付时 `timeline.json` 仍为 `projected`：偏差 `≤ 0.10s` 时 `deliver.py` 自动保留已审 `edit/captions_article.txt` 并重跑 `srt_export.py` 与 `timeline_derive.py` 升级为 `measured`；偏差 `> 0.10s` 或缺少实测记录时阻断渲染；

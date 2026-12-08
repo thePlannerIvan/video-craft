@@ -45,4 +45,4 @@
 
 - **关注退出码的命令不接管道**：不要写成 `render.py … 2>&1 | tail -12`，否则 shell 退出码来自 `tail`（恒为 0）会掩盖渲染失败；需查看日志尾部时先重定向到文件，再单独读取日志。
 - **多输入 FFmpeg 的 `-t` 次序**：FFmpeg 输入选项作用于紧随其后的 `-i`——每条输入的截断时长写在所属 `-i` 之前，截断输出总长才写在所有输入之后。
-- **`render.py --no-loudnorm` 输出命名**：仅用于已由 `audio_mix.py` 预混的音轨，`-o` 必须指定成品或工程态路径（如 `person_master.mp4`、`edit/_engineering/cut.mp4`），避开内部汇合保留名 `edit/base.mp4` / `base_preview.mp4` / `base_draft.mp4`。
+- **预混音轨 `--no-loudnorm` 命名约束**：见 [captions-and-audio.md](captions-and-audio.md)「4. 双轨音频分离：Voice Polish（人声润色）与 Visual Soundscape（画面声景）」。

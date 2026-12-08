@@ -64,7 +64,7 @@ python3 "<craft>/helpers/check_visual.py" "<project>"
 python3 "<craft>/helpers/deliver.py" "<project>" --render
 ```
 
-- 分段直切与拼合统一由 `helpers/deliver.py` 执行（重编码先写本地 `/tmp` 校验非空有效后再原子移入目标目录，防止云盘写盘超时）。
+- 分段直切与拼合统一由 `helpers/deliver.py` 执行（原子落盘与防黑帧规则见 [visual-checks.md](visual-checks.md)「4. 交付态渲染规范与防黑帧守卫」）。
 - `helpers/check_visual.py` 与 `helpers/_internal/verify_delivery.py` 对成片做亮度、黑帧、音画同步与时长核验。
 - `helpers/review.py` + `helpers/_internal/check_review_playable.py` 校验工程态与成片态可播性，见 [review-and-delivery.md](review-and-delivery.md)。
 

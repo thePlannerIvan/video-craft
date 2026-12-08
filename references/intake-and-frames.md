@@ -46,12 +46,12 @@ python3 "<craft>/helpers/_internal/resolve_vault.py" --style "<style_id>" [--fra
 
 ### 表现能力有限检索
 
-先写清观众应经历的变化，再挑选最匹配的表现机制（通常每片只用 1–2 类核心能力，同类段落复用同一视觉语言；Remotion 创作心法与组件规范见 [remotion-engine.md](remotion-engine.md)，音频素材按需检索 `media-use`）：
+先写清观众应经历的变化，再挑选最匹配的表现机制（通常每片只用 1–2 类核心能力，同类段落复用同一视觉语言；Remotion 创作心法与组件规范见 [remotion-engine.md](remotion-engine.md)）：
 
 - **证据与实操**：实操录屏局部聚焦、前后对比、原物↔模型往返；
 - **差异与规模**：同位对比、遮罩揭示、差值变化、数据驱动分布（数据关系基于真实事实）；
 - **流程与关系**：状态推进、路径追踪、同一场景内渐进改变关系；
-- **氛围与声音**：声音双轨规范见 [captions-and-audio.md](captions-and-audio.md)（人声润色 `audio_mix.py`、画面声景 `sound_design.py`），BGM 按需通过外部 `media-use` 补充；
+- **氛围与声音**：声音双轨规范见 [captions-and-audio.md](captions-and-audio.md)（人声润色 `audio_mix.py`、画面声景 `sound_design.py`），如需背景配乐直接接入项目内授权音频素材；
 - **静态阅读**：清晰排版与留白停留即可，静止可以是有意设计；
 - **主动效运行时**：统一采用 **Remotion 4**（`共享 Remotion 运行环境`与门禁见 [remotion-engine.md](remotion-engine.md)）。
 
@@ -71,12 +71,4 @@ python3 "<craft>/helpers/frame.py" resolve "<project>" [--tokens "<frame.json>"]
 
 - `resolve` 返回当前项目唯一画框几何（`canvas`、`personSlot`、`captionSafe`、`stageArea`），供 Remotion 场景、录屏裁切、`check_visual.py`、`deliver.py` 与`审阅面（Review Surface）`同源读取（兼容 16:9 横屏、9:16 竖屏及自定义预设）。
 - **字体回退与符号防缺字**：字体固定回退顺序为 `Hiragino Sans GB` → `STHeiti Medium` → `Songti`（全无则报错退出）。`Hiragino Sans GB` 不含 `✓ ✔ ✗ ✘ ✕ ☑`（会统一渲染成带叉豆腐块 notdef，易被误读为拒绝标记）；对勾与叉号请改用实存字形 **`√`（`U+221A`）与 `×`（`U+00D7`）**，并在出片前抽帧比对符号 mask 与 notdef 确认可读。
-
-### 竖屏 `1080×1920` 实测参考示例
-
-| 区域 | y 范围 | 约束 |
-|---|---|---|
-| 顶部留白 | `0–320` | `personSlot` 空区圆心 `(540, 170)`、`r=128` 保持空；装饰环 `ringAlpha` 仅 `0.05–0.10`（此装饰空区区别于执行画框的人物矩形） |
-| 素材带 | `320–1440`（高 1120） | `contain` 等比居中：`16:9 → 1080×606`、`4:3 → 1080×810`、`4:5 竖图 → 866×1120`，露出部分填带面色 `#121214` |
-| 字幕安全区 | `1440–1920`（25%） | 仅放一行字幕；除 `y≥1800` 页脚微字外不放装饰 |
-| 花字位 | `y≈1258` 起，左边距 90 | 压素材带下沿；若 4:3 素材盖到 `y≈1285`，底衬渐隐须够实（alpha≈180）；低分（≤360p）素材保持 1px 线加回颗粒 |
+- **画框预设查询**：所有横/竖屏内置画框参数以 `python3 "<craft>/helpers/frame.py" resolve --help` 与项目 `frame.json` 为唯一真源，不在文档中硬编码固定像素坐标；装饰元素与低分素材比例统一围绕 `resolve` 返回的 `personSlot`、`captionSafe`、`stageArea` 落位。

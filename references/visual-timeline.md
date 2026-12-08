@@ -128,5 +128,5 @@ EDL + 同版时长记录 → 字幕 cues ── timeline_derive ──┐
 3. Remotion 工程先过 `helpers/remotion_runtime.py doctor` 验证`共享 Remotion 运行环境`就绪，并过 [remotion-engine.md](remotion-engine.md)「5. Remotion 四道确定性质量门禁」。
 4. 核对项目实际声音路径、音轨、时长、字幕形态与分轨/合流合同。
 5. `review` 运行时检查通过，满足 [review-and-delivery.md](review-and-delivery.md)「3. 按段分流交付、分轨三件套与导出授权」的导出授权门禁，且未决反馈已处理或获作者确认。
-6. 画面层渲染按 [review-and-delivery.md](review-and-delivery.md) 交付顺序执行，重编码先写本地 `/tmp` 校验后再原子移入目标位置。
+6. 画面层渲染遵循 [review-and-delivery.md](review-and-delivery.md) 交付顺序及 [visual-checks.md](visual-checks.md)「4. 交付态渲染规范与防黑帧守卫」的原子写盘与防黑帧要求。
 7. 时间发生变化时沿「改来源或分组 → 重派生 `timeline.json` → 更新场景绑定 → 重建审阅 → 新版本人审」推进，不手调最终数字掩盖源不一致。

@@ -36,17 +36,17 @@
 
 ## 3. 模块 owner 与工具边界
 
-| 模块层 | 唯一责任与公开入口（`helpers/`） | 内部机制（`helpers/_internal/`）与不承担项 |
+下表只列各模块层唯一负责的 **12 个核心公开入口**（含兼容入口 `audio_fix.py`）与职责边界；底层共享实现与诊断脚本沉入 `helpers/_internal/`（不在本文镜像维护完整文件名清单，常用直调入口见 [tools.md](tools.md)「二、按需直调的内部脚本」）：
+
+| 模块层 | 唯一公开入口（`helpers/`） | 职责边界与不承担项 |
 |---|---|---|
-| 接入与版本 | 上游文档与作者决定 | `resolve_vault.py`、`spec_lint.py`；不改写上游主张 |
-| 声音（Voice Polish + Visual Soundscape） | `audio_mix.py`（Voice Polish 唯一入口）、`sound_design.py`（Visual Soundscape 唯一入口）；兼容入口 `audio_fix.py` | `_debreath.py`（向量化滤波）、`audio_diag.py`、`transcribe_seedasr.py`、`transcribe.py`、`mlx_transcribe.py`、`refine_transcript.py`、`pack_transcripts.py` |
-| 剪辑协同 | `stage_cut.py`（prepare / review / apply） | `edl_from_keep.py`、`edl_edit.py`、`apply_selection.py`、`check_edl.py`、`edl_preview_build.py`、`edl_review_surface.py` |
-| 时间与字幕 | `srt_export.py`（Article-First 字幕）、`timeline_derive.py`（EDL `统一时间轴`，支持 `speechless` 视觉槽） | `_edl.py`、`duration_plan.py`、`import_srt_timeline.py`、`check_caption_breaks.py` |
-| 分镜、画面与画框 | `film.py`（`storyboard.json` 校验、`summary`、`lookdev` 样镜门禁、`proxy`、`import-svg`）、`frame.py`（`resolve` 几何真源解析）、`remotion_runtime.py`（`共享 Remotion 运行环境`）、`check_visual.py`（统一画面体检） | `remotion_gates.py`、`remotion_batch_stills.mjs`、`remotion_svg_scene.py`、`check_live_stage.py`、`check_visual_quality.py`、`check_screen_text.py`、`probe_env.py`、`recompose_plan.py` |
-| 素材清单与防重底座 | 收敛至 `film.py` + `deliver.py` | `scan_materials.py`、`_reuse.py`（`ReuseLedger` 5 秒防重）、`_geometry.py::fit_in_band()` |
-| 工程审阅与反馈 | `review.py`（构建自适应审阅面 + 声景预览 + 播放检查）、`review_inbox.py`（抽离导出授权 + 收件与绑定校验） | `remotion_stage.py`、`live_stage.py`、`build_review.py`、`review_surface.py`、`check_review_playable.py`、`check_review_template.py`、`review_copy.py`、`review_slices.py`、`visual_review_feedback.py` |
-| 交付与核验 | `deliver.py`（前置门禁 + 按段分流拼合 + `分轨三件套`封装与严格核验） | `render_gate.py`、`render.py`、`render_cut.py`、`verify_av.py`、`verify_delivery.py`、`export_deliverables.py`、`state_fingerprint.py`、`stage_deliver.py`、`clean_edit_dir.py` |
-| 共享机械库 | — | `_media_engine.py`（并发切片/探测缓存/硬件回退）、`_paths.py`、`_timecode.py`、`_probe.py`、`_words.py`、`_silence.py`、`_cutmap.py`、`_stage.py`、`screen_detect.py`、`lib/planners_modules.py` |
+| 接入与规范 | 上游文档与作者决定（底层风格/规范解析在 `helpers/_internal/`） | 解析`风格卡（Style Card）`与全局底线，不改写上游内容主张 |
+| 声音（Voice Polish + Visual Soundscape） | `audio_mix.py`（Voice Polish）、`sound_design.py`（Visual Soundscape）；兼容入口 `audio_fix.py` | 负责人声除吸气/响度混音与声景闪避门禁；转写与底层声学诊断委托 `helpers/_internal/` |
+| 剪辑协同 | `stage_cut.py`（`prepare` / `review` / `apply`） | 统筹在线转写、逐字剪辑台与 EDL 写回，不直接生成交付成片 |
+| 时间与字幕 | `srt_export.py`、`timeline_derive.py` | 拥有 Article-First 语义字幕与 EDL `统一时间轴`（含 `speechless` 视觉槽）；外部 SRT 导入与时长规划委托内部模块 |
+| 分镜、画面与画框 | `film.py`（`storyboard.json` 校验、`summary`、`lookdev` 样镜门禁、`proxy`、`import-svg`）、`frame.py`（`resolve` 几何真源）、`remotion_runtime.py`（`共享 Remotion 运行环境`）、`check_visual.py`（统一画面体检） | 统筹 Look-Dev、画框几何、5 秒防重素材校验与画面质量门禁；素材扫描、Remotion 门禁与底片几何计算委托内部库 |
+| 工程审阅与反馈 | `review.py`、`review_inbox.py` | 构建横竖屏自适应审阅面（含`实时预览桥`与声景试听），并抽离导出授权与意见收件回执 |
+| 交付与核验 | `deliver.py` | 统筹导出授权门禁、按段分流拼合、`分轨三件套`封装、成片严格核验与交付指纹 |
 | 外部执行环境 | — | `共享 Remotion 运行环境`（`@remotion/player` 实时预览与动效段渲染）、FFmpeg、`planners-review-core`（`审阅接缝（Review Seam）`与双宿主） |
 
 ## 4. 跨 Skill 与外部接缝

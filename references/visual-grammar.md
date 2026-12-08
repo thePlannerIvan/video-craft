@@ -51,17 +51,13 @@ python3 "<craft>/helpers/frame.py" resolve "<project>" --json
 3. **固定槽位 + 单套字级**：「说一点出一点」直接在最终坐标显形，不靠动态居中造成文字跳移；全板除刻意分层外共用一套字号/字重/字距，改动前后跑 `helpers/check_visual.py` 与文字排版检查。
 4. **口播/演示窗口**：无口播纯画面/录屏演示窗口在 `production-plan.md` 与 EDL 以 `speechless: true` 单独留窗，不硬凑伪字幕。
 
-## 4. Remotion 4 场景写作硬规
+## 4. Remotion 4 场景写作补充硬规
 
-动效工程唯一引擎是 **Remotion 4**，完整工程目录、`共享 Remotion 运行环境`、纯帧守则与四道门禁由 [remotion-engine.md](remotion-engine.md) 唯一定义。视觉唯一真相是 `<project>/remotion/`：
+引擎目录、`共享 Remotion 运行环境`、无状态纯帧函数、字体 `delayRender` 加载与四道门禁唯一定义在 [remotion-engine.md](remotion-engine.md)；连续素材贯穿与防黑帧守卫唯一定义在 [visual-checks.md](visual-checks.md)「4. 交付态渲染规范与防黑帧守卫」。编写 `<project>/remotion/src/` 时额外落实三条场景工艺规则：
 
-- **纯帧无状态函数**：所有位移、缩放、透明度、弹簧物理（`spring`）、路径生长与频谱驱动由 `useCurrentFrame()` 与 `fps` 纯函数确定性推导，保持渲染帧与实时预览零状态漂移。
-- **同源对齐`统一时间轴`**：`Root.tsx` `<Composition>` 的 `width`/`height`/`fps`/`durationInFrames` 与分段切点直接读取 `frame.py resolve`、`timeline/timeline.json` 与 `storyboard.json`。
 - **多轮循环压平为单一平铺步序**：两轮及以上翻页/轮播动效使用单一平铺索引 `s`，显式展示 `s % N` 并压下 `(s - 1) % N`，不依赖上一轮嵌套循环的残留清理；验收时抽查第二轮与最后一轮静帧（不只看首中尾）。
 - **资产清单从真实目录枚举**：批量缩略图或卡片清单通过读取真实文件目录（`glob`）生成，不手写推测文件名模板，并目视检查 `stills` 确认每一格有真实内容。
-- **连续素材贯穿全片**：录屏或长镜头连续素材使用一条贯穿 clip 而不按 cue 步骤切段，避免在步间空隙露出黑帧（详情见 [visual-checks.md](visual-checks.md)）。
-- **零项目内依赖与前置四道门禁**：前端依赖统一走`共享 Remotion 运行环境`（[remotion-engine.md](remotion-engine.md)），交付与审阅按要求通过 `helpers/_internal/remotion_gates.py` / `check_visual.py`。
-- **字体与文字防折行**：字体加载走 `delayRender` + `document.fonts.ready` + `continueRender`；混排按汉字 `1.0em`、英文/数字/空格约 `0.5–0.55em`、中点 `·` 与 `%` 约 `0.62–1.0em` 留 ≥8% 余量，再结合 `stills` 中段抽帧目视核对折行与对比度。
+- **中英文混排文字防折行宽距估算**：排布文本框宽度时按汉字 `1.0em`、英文/数字/空格约 `0.5–0.55em`、中点 `·` 与 `%` 约 `0.62–1.0em` 预留 ≥8% 余量，再结合 `stills` 中段抽帧目视核对折行与对比度。
 
 ## 5. SVG 预埋子件微动效契约（可选）
 

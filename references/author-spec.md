@@ -1,14 +1,14 @@
 # 全局视觉与口播底线（全能力组合共用）
 
 > 第 1 步读全篇。若本机已挂载私有参考库（`python3 helpers/_internal/resolve_vault.py` 返回 `available: true`），优先读取其返回的 `author_spec_path` 与 `voice_profile_path`；未挂载时以本开源基准为准。准入、淘汰与谁批准在 [preferences.md](preferences.md)。
-> 风格卡在 [style-spec.md](style-spec.md)（或私有库 `styles/<style_id>/style.md`），以风格领词（Style Leading Words）、镜头与声画语法及高频防线约束视觉气质，与能力组合（`footage` / `motion` / `screen-demo`）及画框（[intake-and-frames.md](intake-and-frames.md)）完全正交。
+> 风格卡在 [style-spec.md](style-spec.md)（或私有库 `styles/<style_id>/style.md`），以风格领词（Style Leading Words）、镜头与声画语法及高频防线约束视觉气质，与能力组合（`footage` / `motion` / `screen-demo`）及画框（[intake-and-frames.md](intake-and-frames.md)）彼此独立。
 > 上限：视觉底线 G01–G05 ≤ 5 条、口播底线 V01–V05 ≤ 5 条、总篇幅 ≤ 90 行，由 `helpers/_internal/spec_lint.py` 强制。
 
 ## 全局视觉底线（G01–G05）
 
-### G01 单一视觉中心与在场演化
-- 做法：每屏只立一个足够简单清晰的视觉中心；无静态参考时随口播演化单一空间模型或大字主视觉，停顿期保持主体微演化而非清空或堆砌宫格。
-- 执行：judgment:逐屏核对是否仅有一个清晰视觉中心，停顿期是否保留主体微演化
+### G01 单一视觉中心与停顿期保持微动
+- 做法：每屏只立一个足够简单清晰的视觉中心；无静态参考时随口播演化单一空间模型或大字主视觉，停顿期保持主体微动而非清空或堆砌宫格。
+- 执行：judgment:逐屏核对是否仅有一个清晰视觉中心，停顿期是否保持主体微动
 
 ### G02 真实品牌与实物保真
 - 做法：提及真实品牌、产品或界面时优先使用官方真图、真图标或真实轮廓，不做粗糙矢量替代，且主体完整可读、不被遮挡。

@@ -175,8 +175,9 @@ class DocHygieneV3Tests(unittest.TestCase):
             self.assertNotIn(stale, prefs, f"preferences.md still contains stale token: {stale}")
         spec_lint_src = (ROOT / "helpers" / "_internal" / "spec_lint.py").read_text(encoding="utf-8")
         self.assertNotIn("graphic / montage", spec_lint_src)
-        gotchas = (ROOT / "GOTCHAS.md").read_text(encoding="utf-8")
-        self.assertIn("storyboard.json", gotchas)
+        self.assertFalse((ROOT / "GOTCHAS.md").exists(), "GOTCHAS.md 已退役并由正文/参考文档吸收")
+        self.assertFalse((ROOT / "references" / "gotchas-index.md").exists(), "references/gotchas-index.md 已退役")
+        self.assertIn("storyboard.json", (ROOT / "references" / "visual-grammar.md").read_text(encoding="utf-8"))
 
         lint_script = ROOT.parents[1] / "06-agent-productivity" / "planning-before-create-skill" / "scripts" / "lint_skill.py"
         proc = subprocess.run([sys.executable, str(lint_script), str(ROOT)], capture_output=True, text=True)

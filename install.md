@@ -19,7 +19,7 @@ after a human submission covers the current review snapshot.
 Three things must exist on this machine:
 
 1. The `video-craft` skill directory, at a stable path.
-2. `ffmpeg` / `ffprobe` on `$PATH` and Node.js 22+ (for SeedASR + the Remotion External Runtime Shell in `$VIDEO_CRAFT_REMOTION_HOME` or `~/.cache/video-craft/remotion-runtime/`).
+2. `ffmpeg` / `ffprobe` on `$PATH` and Node.js 22+ (for SeedASR + the shared Remotion runtime in `$VIDEO_CRAFT_REMOTION_HOME` or `~/.cache/video-craft/remotion-runtime/`).
 3. A transcription service of the user's own: online preferred — `DOUBAO_APP_ID` + `DOUBAO_ACCESS_TOKEN` for 豆包流式语音识别 2.0 (SeedASR) in `.env`. Optional alternatives: `ELEVENLABS_API_KEY` (Scribe, cross-check) or the local mlx-whisper extra. **The repo ships no credentials**; without any, transcription cannot run — see step 5.
 
 And one thing must be true about the current agent:
@@ -81,16 +81,16 @@ Use any Python 3.9+ interpreter (`python3`, or an active virtualenv). This Skill
 "$CATEGORY_PY" -m pip install -e "$CRAFT_SRC"
 ```
 
-### 3. Install ffmpeg + initialize External Runtime Shell (Remotion 4)
+### 3. Install ffmpeg + initialize the shared Remotion runtime (Remotion 4)
 
-`ffmpeg`, `ffprobe`, and Node.js 22+ are hard requirements (`yt-dlp` is optional). Motion projects use Remotion 4, installed into a single portable External Runtime Shell (`$VIDEO_CRAFT_REMOTION_HOME` or `~/.cache/video-craft/remotion-runtime/`) outside your video folders and cloud sync drives — **never install `node_modules` inside a video project**.
+`ffmpeg`, `ffprobe`, and Node.js 22+ are hard requirements (`yt-dlp` is optional). Motion projects use Remotion 4, installed into a single portable shared Remotion runtime (`$VIDEO_CRAFT_REMOTION_HOME` or `~/.cache/video-craft/remotion-runtime/`) outside your video folders and cloud sync drives — **never install `node_modules` inside a video project**.
 
 ```bash
 # macOS
 command -v ffmpeg >/dev/null || brew install ffmpeg
 command -v yt-dlp >/dev/null || brew install yt-dlp     # optional
 
-# Initialize the shared Remotion External Runtime Shell (idempotent; reuses installed Chrome/Chromium or $REMOTION_BROWSER_EXECUTABLE if present, avoiding unnecessary headless-shell downloads on restricted networks)
+# Initialize the shared Remotion runtime (idempotent; reuses installed Chrome/Chromium or $REMOTION_BROWSER_EXECUTABLE if present, avoiding unnecessary headless-shell downloads on restricted networks)
 "$CATEGORY_PY" "$CRAFT_SRC"/helpers/remotion_runtime.py setup
 # Optional: explicitly fetch Remotion's bundled Chrome Headless Shell on demand
 # "$CATEGORY_PY" "$CRAFT_SRC"/helpers/remotion_runtime.py setup --download-browser
@@ -142,15 +142,15 @@ If you can't tell which agent you're in, ask the user once: "which agent am I ru
 
 ### 5. Transcription: an online service is the default
 
-Word-level timing is the spine of cutting, captions, and delivery, so the default backend is an **online transcription service**: 豆包流式语音识别 2.0 (SeedASR SAUC, `volc.seedasr.sauc.duration`), driven by `helpers/_internal/transcribe_seedasr.py`. It returns per-word millisecond timestamps and does not invent words in silence. Read `GOTCHAS.md` #1 before choosing anything else.
+Word-level timing is the foundation of cutting, captions, and delivery, so the default backend is an **online transcription service**: 豆包流式语音识别 2.0 (SeedASR SAUC, `volc.seedasr.sauc.duration`), driven by `helpers/_internal/transcribe_seedasr.py`. It returns per-word millisecond timestamps and does not invent words in silence. See [captions-and-audio.md](references/captions-and-audio.md) for transcription and verification rules.
 
 | # | backend | credentials / runtime | role |
 |---|---|---|---|
 | 1 | **SeedASR 2.0 (online, `transcribe_seedasr.py`)** | `DOUBAO_APP_ID` + `DOUBAO_ACCESS_TOKEN` in `.env` — 火山引擎 **语音技术** console, old-style AppID/token pair — plus Node 22 and `ws` in the copy you run | **preferred**: the word-level source |
-| 2 | Scribe (ElevenLabs, `transcribe.py --backend scribe`) | `ELEVENLABS_API_KEY` | optional second engine for cross-checking (its tokens merge — GOTCHAS #2) |
+| 2 | Scribe (ElevenLabs, `transcribe.py --backend scribe`) | `ELEVENLABS_API_KEY` | optional second engine for cross-checking disputed words and timestamps |
 | 3 | mlx-whisper (local, `mlx_transcribe.py`) | `pip install -e '.[mlx]'` | offline last resort |
 
-`transcribe.py --backend auto` runs Scribe only when `ELEVENLABS_API_KEY` is present and fails clearly when missing or unauthorized (it never falls back to `mlx` or any multimodal LLM — `--backend ark` has been physically removed). Use `--backend mlx` only for explicit offline fallback. Word-level transcription always goes through `transcribe_seedasr.py`. The SeedASR pair and an Ark LLM key are **different accounts** — an Ark key cannot stand in for the speech-console pair.
+`transcribe.py --backend auto` runs Scribe only when `ELEVENLABS_API_KEY` is present and fails clearly when missing or unauthorized (it never falls back to `mlx` or any generic multimodal LLM). Use `--backend mlx` only for explicit offline fallback. Word-level transcription always goes through `transcribe_seedasr.py`. The SeedASR pair and an Ark LLM key are **different accounts** — an Ark key cannot stand in for the speech-console pair.
 
 Check what the user already has before asking for anything:
 
@@ -247,7 +247,7 @@ Tell the user, in one short message:
   the run had to borrow it via `NODE_PATH`. Install it in whatever copy you
   actually run from.
 - The preferred SeedASR backend needs a speech-console `DOUBAO_APP_ID` + `DOUBAO_ACCESS_TOKEN` pair in `.env` (an Ark LLM key is a different account and will not work; the full check list is step 5).
-- Remotion 4 (via the shared External Runtime Shell managed by `helpers/remotion_runtime.py`) is the single animation engine for `motion` projects; all dependencies live under `$VIDEO_CRAFT_REMOTION_HOME` or `~/.cache/video-craft/remotion-runtime/` and are injected automatically when running live-stage preview, `remotion still`, or `remotion render`. (Frozen legacy HyperFrames projects are archived at git tag `v3-hyperframes-archive`.)
+- Remotion 4 (via the shared Remotion runtime managed by `helpers/remotion_runtime.py`) is the single animation engine for `motion` projects; all dependencies live under `$VIDEO_CRAFT_REMOTION_HOME` or `~/.cache/video-craft/remotion-runtime/` and are injected automatically when running live preview, `remotion still`, or `remotion render`.
 - Never run transcription as part of install verification unless the user explicitly asks — SeedASR and Scribe both bill per call.
 - If the user is on Linux without a package manager Claude recognizes, print the manual `ffmpeg` install URL and wait rather than guessing.
 

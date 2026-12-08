@@ -33,7 +33,6 @@ FAST_TESTS: tuple[str, ...] = (
     "tests/test_edl_preview_source.py",
     "tests/test_fingerprint_nested.py",
     "tests/test_geometry.py",
-    "tests/test_gotchas.py",
     "tests/test_no_published_credentials.py",
     "tests/test_no_stale_helper_refs.py",
     "tests/test_paths.py",

@@ -4,19 +4,19 @@
 
 ## 1. 接手与版本依据
 
-读取上游 `handoff-context.md`（或 `_idea/brief.md`）、`deliverable/script.md`、`visual-brief.md`、可选静态参考页与真实素材。已有 Story 的同名交付可直接接收，不重跑 Idea。对比既有 `edit/project.md`，把本轮目标、来源与替代关系记在最前。
+读取上游 `handoff-context.md`（或 `_idea/brief.md`）、`deliverable/script.md`、`visual-brief.md`、可选静态参考页与真实素材。已有 Story 的同名交付可直接接收，不重跑前置调研。对比既有 `edit/project.md`，把本轮目标、来源与替代关系记在最前。
 
-接手后按 [author-spec.md](author-spec.md) 运行 Style Card v3 风格库解析器（解析 `style.md`、`palette`、`anchors`、`patterns`、可选 `preferred_frame` 与全局 `G01–G05`/`V01–V05`，未挂载时自动回退开源六套风格基准，且不锁死能力组合与正交画框）：
+接手后按 [author-spec.md](author-spec.md) 运行风格库解析器（解析`风格卡（Style Card）`的 `style.md`、`palette`、`anchors`、`patterns`、可选画框建议与全局视觉/口播底线；未挂载时自动回退开源六套风格基准，不锁死`能力组合`与独立`画框`）：
 
 ```bash
 python3 "<craft>/helpers/_internal/resolve_vault.py" --style "<style_id>" [--frame "<frame_id>"]
 ```
 
-按 [SKILL.md](../SKILL.md) 的能力组合矩阵确认本项目的 **`capabilities`**（底座 `剪口播` + 可自由叠加 `footage` / `motion` / `screen-demo`）与 **`frame`**（由 `helpers/frame.py resolve` 解析），写入 `edit/project.md` 与 `production-plan.md`。
+按 [SKILL.md](../SKILL.md) 的`能力组合`总览确认本项目的 **`capabilities`**（底座 `剪口播` + 可选 `footage` / `motion` / `screen-demo`）与 **`frame`**（由 `helpers/frame.py resolve` 解析），写入 `edit/project.md` 与 `production-plan.md`。
 
 ### 按需导入静态参考页（SVG 目录，可选）
 
-当上游提供静态关键帧 SVG 参考页时，使用 `python3 "<craft>/helpers/film.py" import-svg "<project>" --source "<svg或目录>"` 包装为带平滑运镜的 Remotion 场景（`remotion/src/scenes/StaticSvgReference.tsx`）；静态页仅作风格、比例与构图参考。工作区找静态参考页按此顺序停在首条命中（无静态参考时开启 `motion` 直接走 [visual-grammar.md](visual-grammar.md) 的 Look-Dev Gate 与思维模型动效）：
+当上游提供静态关键帧 SVG 参考页时，使用 `python3 "<craft>/helpers/film.py" import-svg "<project>" --source "<svg或目录>"` 包装为带平滑运镜的 Remotion 场景（`remotion/src/scenes/StaticSvgReference.tsx`）；静态页仅作风格、比例与构图参考。工作区找静态参考页按此顺序停在首条命中（无静态参考时开启 `motion` 直接走 [visual-grammar.md](visual-grammar.md) 的 Look-Dev 门禁与思维模型动效）：
 1. 项目内 `scenes/`、`deliverable/scenes/`、`input/scenes/`
 2. 项目根 `.pages` 或 `.snapshot` 指针（指向 `snapshot.json` 或 `_internal/02_svg_source`）
 3. 作者提供的 PPT 目录 `<ppt>/_internal/02_svg_source/`
@@ -26,9 +26,9 @@ python3 "<craft>/helpers/_internal/resolve_vault.py" --style "<style_id>" [--fra
 **没有音频也要完成接入**：产出 `edit/project.md`、`production-plan.md`（逐 Beat 列声音来源、画面过程、必要动作、素材与缺口、预计时长及估计依据、转场关系）、代表切片 `previs/`（标 `planned`）及录制分工空间；暂缓依赖真音频的转写/EDL/逐字审阅，不造假转写。录音到位后保留视觉设计，回第 3 步按 [visual-timeline.md](visual-timeline.md) 重绑时间。
 
 已有剪定录音后：
-- EDL 路径使用 `helpers/timeline_derive.py <edit> --grouping <project>/timeline/grouping.json` 派生唯一时间脊柱；
-- 外部音频 + SRT 使用 `helpers/_internal/import_srt_timeline.py` 标 `srt-import`，严禁冒充 `measured`；
-- 每个视觉 Step 只引用一个 `sourceBlueprintId`/`screenId`；无口播演示窗口以独立 `speechless: true` 视觉槽承载，写在 `production-plan.md` 与 `storyboard.json`，不伪造字幕 cue；
+- EDL 路径使用 `helpers/timeline_derive.py <edit> --grouping <project>/timeline/grouping.json` 派生`统一时间轴`；
+- 外部音频 + SRT 使用 `helpers/_internal/import_srt_timeline.py` 标 `srt-import`，不冒充 `measured`；
+- 每个视觉 Step 只引用一个 `sourceBlueprintId`/`screenId`；无口播演示窗口以独立 `speechless: true` 无口播视觉槽承载，写在 `production-plan.md`、`grouping.json` 与 `storyboard.json`，不伪造字幕 cue；
 - 口播删改或漏句回内容讨论，时长冲突可通过留白、演示长度、取舍或局部重录解决，不为迁就估时强行加速原声。
 
 ## 3. 素材真实与表现能力导航
@@ -46,18 +46,18 @@ python3 "<craft>/helpers/_internal/resolve_vault.py" --style "<style_id>" [--fra
 
 ### 表现能力有限检索
 
-先写清观众应经历的变化，再挑选最匹配的表现机制（通常每片只用 1–2 类核心能力，同类段落复用同一视觉语言；具体 Remotion 创作心法与组件规范见 [remotion-engine.md](remotion-engine.md)，音频素材按需检索 `media-use`）：
+先写清观众应经历的变化，再挑选最匹配的表现机制（通常每片只用 1–2 类核心能力，同类段落复用同一视觉语言；Remotion 创作心法与组件规范见 [remotion-engine.md](remotion-engine.md)，音频素材按需检索 `media-use`）：
 
 - **证据与实操**：实操录屏局部聚焦、前后对比、原物↔模型往返；
-- **差异与规模**：同位对比、遮罩揭示、差值变化、数据驱动分布（严禁动效编造数据关系）；
-- **流程与关系**：状态推进、路径追踪、同一场景Shell内渐进改变关系；
+- **差异与规模**：同位对比、遮罩揭示、差值变化、数据驱动分布（数据关系基于真实事实）；
+- **流程与关系**：状态推进、路径追踪、同一场景内渐进改变关系；
 - **氛围与声音**：声音双轨规范见 [captions-and-audio.md](captions-and-audio.md)（人声润色 `audio_mix.py`、画面声景 `sound_design.py`），BGM 按需通过外部 `media-use` 补充；
-- **静态阅读**：清晰排版与留白停留即可，静止可以是有意设计，复杂动效不自动更好；
-- **默认主动效运行时**：采用 **Remotion 4**（外部运行壳与兼容边界见 [remotion-engine.md](remotion-engine.md)），不引入未在本环境验证/集成的外部渲染栈。
+- **静态阅读**：清晰排版与留白停留即可，静止可以是有意设计；
+- **主动效运行时**：统一采用 **Remotion 4**（`共享 Remotion 运行环境`与门禁见 [remotion-engine.md](remotion-engine.md)）。
 
-## 4. 版式 / 画框规格（`frame.py`，正交横切层）
+## 4. 版式 / 画框规格（`frame.py`，独立横切层）
 
-> 适用条件：任何能力组合（`footage` / `motion` / `screen-demo`）需要横/竖屏版式或人物孔位约束时使用，与能力组合及风格完全正交。
+> 适用条件：任何`能力组合`（`footage` / `motion` / `screen-demo`）需要横/竖屏版式或人物孔位约束时使用，与画面模块及风格彼此独立。
 
 ### 从参考页到唯一几何真源
 
@@ -69,8 +69,8 @@ python3 "<craft>/helpers/_internal/resolve_vault.py" --style "<style_id>" [--fra
 python3 "<craft>/helpers/frame.py" resolve "<project>" [--tokens "<frame.json>"] [--json]
 ```
 
-- `resolve` 返回当前项目唯一画框几何（`canvas`、`personSlot`、`captionSafe`、`stageArea`），供 Remotion 场景、录屏裁切、`check_visual.py`、`deliver.py` 与审阅页同源读取（兼容 16:9 横屏、9:16 竖屏及自定义预设）。
-- 字体固定回退顺序：`Hiragino Sans GB` → `STHeiti Medium` → `Songti`（全无则报错退出）；注意 `✓ ✗ ☑ ✕` 在 `Hiragino Sans GB` 会变成 notdef 带叉方框，必须抽帧核对符号（[GOTCHAS.md](../GOTCHAS.md) #4）。
+- `resolve` 返回当前项目唯一画框几何（`canvas`、`personSlot`、`captionSafe`、`stageArea`），供 Remotion 场景、录屏裁切、`check_visual.py`、`deliver.py` 与`审阅面（Review Surface）`同源读取（兼容 16:9 横屏、9:16 竖屏及自定义预设）。
+- **字体回退与符号防缺字**：字体固定回退顺序为 `Hiragino Sans GB` → `STHeiti Medium` → `Songti`（全无则报错退出）。`Hiragino Sans GB` 不含 `✓ ✔ ✗ ✘ ✕ ☑`（会统一渲染成带叉豆腐块 notdef，易被误读为拒绝标记）；对勾与叉号请改用实存字形 **`√`（`U+221A`）与 `×`（`U+00D7`）**，并在出片前抽帧比对符号 mask 与 notdef 确认可读。
 
 ### 竖屏 `1080×1920` 实测参考示例
 

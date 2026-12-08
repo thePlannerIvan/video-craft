@@ -155,13 +155,14 @@ class SkillMdStatesTheServiceAndTheEnvironment(unittest.TestCase):
         self.assertIn("仓库根的 `.env`", self.skill)
         for key in ("DOUBAO_APP_ID", "DOUBAO_ACCESS_TOKEN", "ELEVENLABS_API_KEY"):
             self.assertIn(key, self.skill)
-        self.assertIn("已物理移除 `--backend ark`", self.skill)
+        self.assertIn("通用多模态大模型不参与词级转写", self.skill)
+        self.assertNotIn("--backend ark", self.skill)
         self.assertIn("npm install ws", self.skill)
 
     def test_install_md_orders_seedasr_before_scribe_and_flags_ark(self):
         seedasr = self.install.index("SeedASR 2.0 (online")
         scribe = self.install.index("Scribe (ElevenLabs, `transcribe.py")
-        ark = self.install.index("`--backend ark` has been physically removed")
+        ark = self.install.index("Ark LLM key")
         self.assertLess(seedasr, scribe)
         self.assertLess(scribe, ark)
         self.assertIn("cannot stand in for", self.install)

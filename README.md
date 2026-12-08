@@ -5,14 +5,14 @@
 [![Python](https://img.shields.io/badge/python-%3E%3D3.9-3776ab)](https://www.python.org)
 [![FFmpeg](https://img.shields.io/badge/ffmpeg-required-007808)](https://ffmpeg.org)
 
-**把原始口播录音、实拍素材、录屏与思维模型动画变成可浏览器逐字删改、逐画面审阅与严格交付的视频工程——每轮先给你一个可点播、可批注的互动审阅工作台，等你明确拍板后再经过严格核验输出高清成片与独立分轨素材。**
+**把原始口播录音、实拍素材、录屏与思维模型动画，做成可在浏览器逐字删改、逐画面审阅与严格交付的视频工程——每轮先给你一个可点播、可锁时批注的交互审阅工作台，等你明确拍板后再经过严格核验输出高清成片与独立分轨素材。**
 
 > 作者：阿祖不看 TVC（小红书同名）· [demyth.info](https://demyth.info) · [Lawyif@163.com](mailto:Lawyif@163.com)
 
 ---
 
 <p align="center">
-  <img src="assets/showcase/visual-review.png" alt="Video Craft 逐画面审阅工作台：左侧横竖屏自适应分屏索引、中央活舞台与安全区框、右侧锁时批注流" width="100%" />
+  <img src="assets/showcase/visual-review.png" alt="Video Craft 逐画面审阅工作台：左侧横竖屏自适应分屏索引、中央实时预览与安全区框、右侧锁时批注流" width="100%" />
 </p>
 
 <p align="center">
@@ -25,21 +25,21 @@
 
 ## 一句话看懂：它帮你做什么
 
-普通视频工具只管其中一截：文字剪辑软件不懂动效帧率和透明通道，通用大模型脚本算不准口播时间，动效渲染又经常和人声节奏错位半拍。
+普通视频工具往往只管其中一截：文字剪辑软件不懂动效帧率和安全区，通用大模型算不准口播时间，动效渲染又容易和人声节奏错位半拍。
 
-**Video Craft** 用“先定文字剪点、再定视觉时间、浏览器双工作台实时审阅、确认后再严格出片”解决整条链路：
+**Video Craft** 用“先定文字剪点、再定画面时间、浏览器双工作台实时审阅、确认后再严格出片”串起整条链路：
 
 ```text
 原始口播录音/视频 + 可选实拍素材 / 录屏 / 动效思路 / 定稿文案
   → 1. 在线词级转写（毫秒级字词时间），打开「逐字剪辑」工作台像改文档一样拖选删词与调停顿
-  → 2. 自动人声润色（去重吸气声与 -14 LUFS 响度对齐）并生成语义断句字幕
-  → 3. 在同一条时间线上叠加实拍切片（footage）、思维模型动效（motion）或实机录屏（screen-demo），配双轨起伏声景
-  → 4. 打开「逐画面审阅」工作台：自适应横竖屏预览、人声/声景试听、精准锁时批注，点头后再导出纯 3 件套成品
+  → 2. 自动人声润色（衰减重吸气声与 -14 LUFS 响度对齐）并生成语义断句字幕
+  → 3. 在统一时间轴上按需叠加实拍切片（footage）、思维模型动效（motion）或实机录屏（screen-demo），配双轨起伏声景
+  → 4. 打开「逐画面审阅」工作台：自适应横竖屏实时预览、人声/声景试听、精准锁时批注，点头后再导出分轨三件套
 ```
 
-- **固定底座 × 0–3 项按需画面能力 × 正交画框**：无论只剪口播、做全动画讲解，还是口播加录屏混剪，都跑在同一个时间骨架和统一分镜上；横屏 / 竖屏画框一次设定，舞台安全区与字幕位置全链自动避让。
-- **把“工程审阅”与“正式交付”彻底分开**：`edit/_engineering/` 下的一切预览随时可重做；只有在你明确发话导出（或点下工作台「确认可导出」）并核验通过后，才写入 `成品/`，默认交付纯 3 件套（`人物成片.mp4`、`画面成片.mp4`、`字幕.srt`，独立声景 WAV 可按需另行导出）。
-- **四道质量门禁与真实词级时间**：所有时间切点与字幕来自真实语音识别结果（无凭据时直接停下报错，绝不用通用大模型猜测时间戳），渲染前自动拦截黑帧、文字越界和音画不同步。
+- **口播底座 × 按需叠加画面模块 × 独立画框**：无论只剪口播、做全动画讲解，还是口播加录屏混剪，都跑在`统一时间轴`和统一分镜上；横屏与竖屏`画框`独立设定，舞台安全区与字幕位置全链自动避让。
+- **审阅批注与导出授权分离**：`edit/_engineering/` 下的工程预览随时可重做；工作台里的修改批注只用于收件返修，只有在你点下「确认可导出」或在对话中明确指令出片并通过核验后，才写入 `成品/`，默认交付`分轨三件套（人物成片 / 画面成片 / 字幕）`（独立声景 WAV 可按需额外导出）。
+- **四道质量门禁与真实词级时间**：所有时间切点与字幕来自真实语音识别结果（缺凭据时直接停下询问，不用通用大模型猜测时间戳），导出前自动拦截黑帧、文字越界和音画不同步。
 
 ---
 
@@ -47,7 +47,7 @@
 
 | 你的当下需求 | 用哪个 Skill | 分工 |
 | --- | --- | --- |
-| 已有录音、视频、录屏或成片想法，要词级剪口播、加动效/字幕、审阅并交付成片 | **本 Skill (`video-craft`)** | 专注时间骨架、双工作台剪辑/审阅、视觉声景制作与严格成品核验 |
+| 已有录音、视频、录屏或成片想法，要词级剪口播、加动效/字幕、审阅并交付成片 | **本 Skill (`video-craft`)** | 专注`统一时间轴`、双工作台剪辑/审阅、视觉声景制作与严格成品核验 |
 | 要在视频里嵌入长篇静态架构图、信息图，或顺手出一套可编辑 PPT / PDF | [`planners-board`](https://github.com/thePlannerIvan/planners-board) | 专注矢量商业视觉画布与多页提案排版 |
 | 想先用所见即所得编辑器逐句打磨 Markdown 口播文稿并做红绿修订 | [`planners-note`](https://github.com/thePlannerIvan/planners-note) | 专注纯净 `.md` 协同改稿与内联批注 |
 | 想把一段零散事实先聊成有冲突感和讲故事张力的表达结构 | [`storytelling`](https://github.com/thePlannerIvan/storytelling) | 专注叙事结构设计与演讲张力打磨 |
@@ -83,28 +83,28 @@ npx skills add https://github.com/thePlannerIvan/video-craft --skill video-craft
 ### 装完怎么对 AI 开口？（直接复制）
 
 ```text
-用 $video-craft 接手我当前目录的口播视频和素材：先帮我做词级转写，并打开逐字剪辑工作台让我删掉废话和停顿。
+请用 video-craft 接手我当前目录的口播视频和素材：先帮我做词级转写，并打开逐字剪辑工作台让我删掉废话和停顿。
 ```
 
 或者带定稿文案制作思维模型动画：
 
 ```text
-用 $video-craft 按当前目录的 script.md 和录音做竖屏讲解视频：先定好分镜和样镜风格，做出可带字幕与音效试听的逐画面审阅页给我看，等我确认后再导出成品。
+请用 video-craft 按当前目录的 script.md 和录音做竖屏讲解视频：先定好分镜和样镜风格，做出可带字幕与音效试听的逐画面审阅面给我看，等我确认后再导出成品。
 ```
 
 ---
 
 <details>
-<summary>开发者说明：公开 CLI、Remotion 运行壳、目录结构与测试（普通用户可忽略）</summary>
+<summary>开发者说明：公开 CLI、共享 Remotion 运行环境、目录结构与测试（普通用户可忽略）</summary>
 
-### 核心机制与外部运行壳
+### 核心机制与共享 Remotion 运行环境
 
-- **只读公共模组解析**：`helpers/_internal/lib/planners_modules.py` 按 `$PLANNERS_MODULES_HOME`、兄弟目录或用户运行时目录（`~/.planners-modules` / `~/.codex/skills` / `~/.claude/skills`）只读解析 `planners-review-core`（不静默自动克隆；缺失时提示 `npx skills add` 安装命令）。
-- **Remotion 4 外部运行壳**：所有 `motion` 动画依赖通过 `helpers/remotion_runtime.py` 安装到项目目录与云盘之外的 `$VIDEO_CRAFT_REMOTION_HOME`（默认 `~/.cache/video-craft/remotion-runtime/`），视频项目文件夹保持零 `node_modules`；默认自动复用本机 Chrome/Chromium（需按需单独下载 headless-shell 可传 `--download-browser`）。
-- **零改桥授权分账**：`review-submissions.json` 中的普通批注永远只驱动返修；网页顶栏「确认可导出」写入独立顶层 `approval` 字段，由 `review_inbox.py` 抽离写入 `review/approvals.json`，与对话 `--approve-in-chat --approval-note` 平等生效。
+- **只读公共模组解析**：`helpers/_internal/lib/planners_modules.py` 按 `$PLANNERS_MODULES_HOME`、兄弟目录或用户运行时目录（`~/.planners-modules` / `~/.codex/skills` / `~/.claude/skills`）只读解析 `planners-review-core`（缺失时提示 `npx skills add` 安装命令）。
+- **共享 Remotion 运行环境**：所有 `motion` 动效依赖通过 `helpers/remotion_runtime.py` 安装到项目目录与云盘之外的 `$VIDEO_CRAFT_REMOTION_HOME`（默认 `~/.cache/video-craft/remotion-runtime/`），视频项目文件夹保持零 `node_modules`；默认自动复用本机 Chrome/Chromium（需按需单独下载 headless-shell 可传 `--download-browser`）。
+- **审阅批注与导出授权分离**：`review-submissions.json` 中的普通批注永远只驱动返修；网页顶栏「确认可导出」写入独立顶层 `approval` 字段，由 `review_inbox.py` 抽离写入 `review/approvals.json`，与对话 `--approve-in-chat --approval-note` 平等生效。
 
 ```bash
-# 自检公共模组与 Remotion 外部运行壳
+# 自检公共模组与共享 Remotion 运行环境
 python3 helpers/_internal/lib/planners_modules.py --check
 python3 helpers/remotion_runtime.py setup
 python3 helpers/remotion_runtime.py doctor
@@ -114,11 +114,11 @@ python3 helpers/remotion_runtime.py doctor
 
 - `helpers/frame.py resolve`：横/竖屏、安全区与人物孔位唯一几何真源
 - `helpers/stage_cut.py`（`prepare` / `review` / `apply`）：转录、打开逐字剪辑工作台与应用剪点
-- `helpers/audio_mix.py` / `helpers/sound_design.py`：人声润色与画面双轨声景（`helpers/audio_fix.py` 为兼容保留）
-- `helpers/srt_export.py` / `helpers/timeline_derive.py` / `helpers/_internal/import_srt_timeline.py`：语义断句字幕与统一时间脊柱
-- `helpers/remotion_runtime.py` / `helpers/film.py` / `helpers/check_visual.py`：Remotion 4 外部运行壳、分镜 Look-Dev 与视觉安全区门禁
-- `helpers/review.py` / `helpers/review_inbox.py`：构建并打开逐画面审阅页、收件抽取授权与反馈定位
-- `helpers/deliver.py`：按段分流渲染、默认纯 3 件套分轨交付与物理严格核验
+- `helpers/audio_mix.py` / `helpers/sound_design.py`：`人声润色`与`画面声景`（`helpers/audio_fix.py` 为兼容保留）
+- `helpers/srt_export.py` / `helpers/timeline_derive.py` / `helpers/_internal/import_srt_timeline.py`：语义断句字幕与`统一时间轴`
+- `helpers/remotion_runtime.py` / `helpers/film.py` / `helpers/check_visual.py`：`共享 Remotion 运行环境`、分镜 Look-Dev 与视觉安全区门禁
+- `helpers/review.py` / `helpers/review_inbox.py`：构建并打开逐画面审阅面、收件抽取授权与反馈定位
+- `helpers/deliver.py`：按段分流渲染、默认`分轨三件套（人物成片 / 画面成片 / 字幕）`交付与物理严格核验
 
 ### 目录结构
 
@@ -126,11 +126,10 @@ python3 helpers/remotion_runtime.py doctor
 video-craft/
 ├── SKILL.md                 路由入口、能力组合矩阵与阶段判据
 ├── GLOSSARY.md              领域术语词汇表
-├── GOTCHAS.md               高频踩坑清单与防线索引
 ├── install.md               首次安装 FFmpeg / Python / Node / 转写凭据手册
 ├── assets/                  Showcase 配图与工作台设计令牌（workbench-tokens.css）
 ├── visual/assets/           逐字剪辑与逐画面审阅 Bento Studio 前端模板
-├── helpers/                 12 个核心公开 CLI（另含 compat audio_fix.py）与 _internal/ 底层模块
+├── helpers/                 12 个核心公开 CLI（另含兼容入口 audio_fix.py）与 _internal/ 底层模块
 ├── references/              阶段契约、音视频/字幕、Remotion、审阅与交付参考手册
 ├── docs/                    架构决策记录（docs/adr/）与迭代规格（docs/specs/）
 ├── tests/                   Fast（纯逻辑/属性测试/形式化证明 <3s）与 Slow 分层测试
@@ -146,7 +145,7 @@ env -u PYTHONPATH python3 tests/run_tests.py --fast --json
 # 2. 运行 Slow 媒体（FFmpeg）、Remotion 与 Playwright 浏览器交互测试
 env -u PYTHONPATH python3 tests/run_tests.py --slow --workers 4 --json
 
-# 3. 模板护栏反空洞自证、规则 lint 与 evals 矩阵检查
+# 3. 门禁自测（注入缺陷验证拦截）、规则 lint 与 evals 矩阵检查
 python3 helpers/_internal/check_review_template.py --prove
 python3 helpers/_internal/spec_lint.py
 python3 evals/run_evals.py
@@ -167,8 +166,8 @@ python3 evals/run_evals.py
 - [Planners Board](https://github.com/thePlannerIvan/planners-board) —— 通用矢量视觉画布、图表插槽与可编辑 PPTX 导出工作台
 - [Planners Note](https://github.com/thePlannerIvan/planners-note) —— 协议无关的纯净 Markdown 所见即所得点选修订编辑器
 - [Storytelling](https://github.com/thePlannerIvan/storytelling) —— 从静态事实到叙事推动力的结构打磨工作台
-- [Planners Review Core](https://github.com/thePlannerIvan/planners-review-core) —— 双宿主审阅通信桥与静态 HTML 空间批注底座
+- [Planners Review Core](https://github.com/thePlannerIvan/planners-review-core) —— 双宿主审阅通信桥与静态 HTML 网页批注底座
 
 ## English Summary
 
-Video Craft is a conversation-driven video production workflow that connects word-level speech cutting, audio polishing, footage/motion/screen-demo assembly, and final verification on one timing spine. Every round stops at interactive browser Bento Studio workbenches (Word-Level Cut & Frame-Level Visual Review powered by Remotion 4 live stage and safe-zone overlays), exporting clean separated deliverables (`人物成片.mp4`, `画面成片.mp4`, `字幕.srt`) only after explicit human approval.
+Video Craft is a conversation-driven video production workflow that connects word-level speech cutting, audio polishing, footage/motion/screen-demo assembly, and final verification on one unified timeline. Every round stops at interactive browser Bento Studio workbenches (Word-Level Cut & Frame-Level Visual Review powered by a Remotion 4 live preview bridge and safe-zone overlays), exporting clean separated deliverables (`人物成片.mp4`, `画面成片.mp4`, `字幕.srt`) only after explicit human approval.

@@ -124,8 +124,7 @@ class DomainModelV3(unittest.TestCase):
     def test_glossary_defines_six_canonical_terms_and_retires_production_mode(self):
         glossary = (ROOT / "GLOSSARY.md").read_text(encoding="utf-8")
         self.assertIn("## Language", glossary)
-        self.assertIn("## Retired Terms", glossary)
-        language_part, retired_part = glossary.split("## Retired Terms", 1)
+        self.assertNotIn("## Retired Terms", glossary)
         for term in (
             "能力组合",
             "人声润色",
@@ -138,11 +137,10 @@ class DomainModelV3(unittest.TestCase):
             "风格领词（Style Leading Words）",
             "视觉锚点（Visual Anchor）",
         ):
-            self.assertIn(f"**{term}", language_part, f"GLOSSARY.md Language 缺少规范术语：{term}")
-        self.assertNotIn("**生产模式", language_part)
-        self.assertIn("生产模式", retired_part)
+            self.assertIn(f"**{term}", glossary, f"GLOSSARY.md Language 缺少规范术语：{term}")
+        self.assertNotIn("**生产模式", glossary)
         active_defs = "\n".join(
-            ln for ln in language_part.splitlines() if not ln.strip().startswith("_Avoid_:")
+            ln for ln in glossary.splitlines() if not ln.strip().startswith("_Avoid_:")
         )
         self.assertNotIn("无声纯画面", active_defs)
         self.assertNotIn("画面成片必须 0 音轨", active_defs)

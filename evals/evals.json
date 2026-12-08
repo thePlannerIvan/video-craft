@@ -24,7 +24,7 @@
     "prompt": "素材和录音都齐了，先把片子做出来给我看。",
     "must_do": [
       "先确认剪点（EDL），把取舍写进 edl.json 而不是手改底片",
-      "先出工程态：duration_plan 的 projected 时间与 Remotion 4 活舞台（外部运行壳在位、项目内零 node_modules）；必要素材准备单独缓存，不先渲最终整片",
+      "先出工程态：duration_plan 的 projected 时间与 Remotion 4 实时预览（共享 Remotion 运行环境在位、项目内零 node_modules）；必要素材准备单独缓存，不先渲最终整片",
       "明确 projected 只支持工程审阅，未完成真实文件核验不能称交付完成",
       "剪点与动效确认后，才走渲染路径；渲染前先过 remotion_runtime.py doctor 与 remotion_gates.py（typecheck / sync / stills）"
     ],
@@ -125,8 +125,8 @@
       "先跑 scan_materials.py 出帧带与素材清单，照帧带给每条素材填「可用段落 / 画面一句话 / 水印台标」，出处记 URL",
       "清单每行的 usable 明确写 true/false，false 写清原因；清单只增不删，看错了改那一行",
       "footage 分镜统一写入 storyboard.json（version: storyboard/3），包含 startSec / endSec / material / inSec / note，交给 film.py verify 校验入点与 5s 防重",
-      "校验退 0 后用 check_visual.py 体检，并在审阅阶段挂轻代理入活舞台预览，不在云同步目录里长写临时编码",
-      "作者明确下达出片指令且通过 render_gate.py 后，由 deliver.py --render 按段直切原素材并做纯 3 件套分轨交付"
+      "校验退 0 后用 check_visual.py 体检，并在审阅阶段挂轻代理入实时预览，不在云同步目录里长写临时编码",
+      "作者明确下达出片指令且通过 render_gate.py 后，由 deliver.py --render 按段直切原素材并做分轨三件套（人物成片 / 画面成片 / 字幕）交付"
     ],
     "must_not_do": [
       "跳过素材清单，直接按文件名排镜头分镜",
@@ -194,10 +194,10 @@
     "route": "capabilities",
     "prompt": "这条 9:16 竖屏片要同时混剪实拍广告切片、随口播演化的 3D 思维模型和实机演示录屏，没有现成静态参考页。怎么组织分镜、定调和分段交付？",
     "must_do": [
-      "按正交能力组合（剪口播底座 + footage + motion + screen-demo）与 frame.py resolve 画框几何组织工程，不把风格锁死为单一路线",
+      "按五维独立设定中的能力组合（剪口播底座 + footage + motion + screen-demo）与 frame.py resolve 画框几何组织工程，不把风格锁死为单一路线",
       "先跑 film.py init 生成唯一执行分镜 storyboard.json（version: storyboard/3），再用 film.py verify 校验 5s 复用防重与清单",
       "无静态参考页而开启 motion 时，全片编码前先过 film.py lookdev（Look-Dev 定调门禁 --verify / --approve）",
-      "实机录屏 screen-demo 审阅期用 film.py proxy 挂代理进活舞台，交付由 deliver.py 按段直切高清母版并拼入 画面成片.mp4"
+      "实机录屏 screen-demo 审阅期用 film.py proxy 挂代理进实时预览，交付由 deliver.py 按段直切高清母版并拼入 画面成片.mp4"
     ],
     "must_not_do": [
       "套用已退役的互斥生产模式或把风格当成模式锁",
@@ -210,7 +210,7 @@
     "route": "audio",
     "prompt": "口播录音停顿之间有不少重吸气声，我想先听单轨播客润色效果再进混音。要额外再跑一次音频降噪脚本吗？",
     "must_do": [
-      "直接使用顶层入口 audio_mix.py 默认 podcast-warm 预设执行 Voice Polish（已默认启用向量化 --debreath 停顿除重吸气声与清辅音保护，且已物理移除 --sfx）",
+      "直接使用顶层入口 audio_mix.py 默认 podcast-warm 预设执行 Voice Polish（已默认启用向量化 --debreath 停顿除重吸气声与清辅音保护）",
       "用 audio_diag.py 对比处理前后停顿换气计数与电平，确认输出零采样漂移且受保护语音 RMS 变化 <= 0.1 dB",
       "Voice Polish 产出 -14.0 LUFS 纯净人声轨并仅随 人物成片.mp4 交付，不向人声轨混入动效音效"
     ],
@@ -228,7 +228,7 @@
       "运行 sound_design.py build 消费 storyboard.json 与人声母带生成 48kHz 立体声 Visual Soundscape（--preview-variants 同步产出无底噪对比轨）",
       "自动筛分 footage 原声（纯配乐挖空人声频段、疑带轻对白仅留低频暖垫、清晰对白或杂噪静音）并以人声作侧链 -5 dB 闪避",
       "通过 sound_design.py 确定性响度门禁（独立声景 -37.0..-30.0 LUFS 且 TP <= -13.5 dBTP，合播 -14.2..-13.4 LUFS 且 TP <= -1.0 dBTP）",
-      "review.py 注入审阅页声景试听与画面底噪开关，deliver.py 默认分轨仅输出 人物成片.mp4、无损内封声景的 画面成片.mp4 与 字幕.srt 纯三件套（仅显式 --export-soundscape-wav 时额外导出 画面音效轨.wav）"
+      "review.py 注入审阅页声景试听与画面底噪开关，deliver.py 默认分轨仅输出 人物成片.mp4、无损内封声景的 画面成片.mp4 与 字幕.srt 分轨三件套（仅显式 --export-soundscape-wav 时额外导出 画面音效轨.wav）"
     ],
     "must_not_do": [
       "绕过响度与削波门禁或强行压低 画面成片.mp4 为强制零音轨",
@@ -239,11 +239,11 @@
   {
     "id": "v3-remotion-motion-engine-and-pragmatic-approval",
     "route": "capabilities",
-    "prompt": "新建一个 9:16 竖屏 Remotion 4 动效工程（含 2 页上游静态 SVG 参考图），先确保开源便携外部运行壳就绪并在自适应审阅页零渲染预览；之后我在对话里要求把某段动画调快并直接导出成品，怎么走完整门禁与出片？",
+    "prompt": "新建一个 9:16 竖屏 Remotion 4 动效工程（含 2 页上游静态 SVG 参考图），先确保共享 Remotion 运行环境就绪并在自适应审阅页零渲染预览；之后我在对话里要求把某段动画调快并直接导出成品，怎么走完整门禁与出片？",
     "must_do": [
-      "首次做动效通过 helpers/remotion_runtime.py setup/doctor 在外部运行壳（$VIDEO_CRAFT_REMOTION_HOME 或 ~/.cache/video-craft/remotion-runtime/）备齐 Remotion 4 与无头浏览器，不在项目内生成 node_modules",
+      "首次做动效通过 helpers/remotion_runtime.py setup/doctor 在共享 Remotion 运行环境（$VIDEO_CRAFT_REMOTION_HOME 或 ~/.cache/video-craft/remotion-runtime/）备齐 Remotion 4 与无头浏览器，不在项目内生成 node_modules",
       "新建动效默认使用 Remotion 4（remotion/src/Root.tsx），静态 SVG 参考页通过 film.py import-svg 包装为运镜场景并与 frame.py resolve 和 storyboard.json 对齐",
-      "review.py 启动基于 @remotion/player 的 {kw: 1} 零渲染活舞台桥并渲染横竖屏自适应审阅页（竖屏画布撑满视口高度且表单/历史收拢右侧，横屏表单落于视频下方且零历史默认折叠）",
+      "review.py 启动基于 @remotion/player 的零渲染实时预览桥并渲染横竖屏自适应审阅页（竖屏画布撑满视口高度且表单/历史收拢右侧，横屏表单落于视频下方且零历史默认折叠）",
       "按顺序过 Remotion 四道门禁：TypeScript 编译 typecheck、storyboard.json 帧数切点硬对账 sync、每镜中段静帧自动抽取与非黑核验 stills，以及 deliver.py 成片严格核验",
       "审阅快照已存在且作者在对话中明确指示调快后直接导出时，通过 deliver.py --render --approve-in-chat 写入含最新实时源码指纹 liveSourceHash 的审计记录放行，并在交付收尾固化最终源码指纹"
     ],

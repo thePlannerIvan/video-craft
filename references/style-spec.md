@@ -1,7 +1,7 @@
-# 风格规范（Style Card v3 开源基准）
+# 风格规范（Style Card 开源基准）
 
 > 第 2 步定风格，第 7 步读对应那一节。若本机已挂载私有参考库（`python3 helpers/_internal/resolve_vault.py --style <style_id>` 返回 `available: true`），优先读取其返回的 `style_card_path`、`palette`、`anchors` 与 `patterns`；未挂载时以本开源基准为准。
-> **本文件按 Style Card v3 组织**：每套风格仅由风格领词（Style Leading Words）、镜头与声画语法、高频防线（0–4 条）构成，与能力组合（`footage` / `motion` / `screen-demo`）及画框（[intake-and-frames.md](intake-and-frames.md)）完全正交，不在风格卡内写死横竖屏、人像坐标或像素规则。
+> **本文件按风格卡（Style Card）组织**：每套风格由风格领词（Style Leading Words）、镜头与声画语法、高频防线（0–4 条正向规则）构成，与能力组合（`footage` / `motion` / `screen-demo`）及画框（[intake-and-frames.md](intake-and-frames.md)）彼此独立，不在风格卡内写死横竖屏、人像坐标或像素规则。
 > 跨风格底线见 [author-spec.md](author-spec.md)；实拍素材准入参见 [montage-route.md](montage-route.md)。每套风格 ≤ 45 行、高频防线 ≤ 4 条，由 `helpers/_internal/spec_lint.py` 强制。
 
 ## 风格清单
@@ -24,7 +24,7 @@
 
 ### 镜头与声画语法
 - 线条、游标与公式沿流程轴或坐标轴逐步自绘生长；同一画布展开新层时前序节点适度降透明度退居次位。
-- 停顿期间保持主视觉模型轻微呼吸或漂移演化，始终维持单一清晰视觉中心。
+- 停顿期间保持主视觉模型轻微呼吸或漂移微动，始终维持单一清晰视觉中心。
 
 ### 高频防线
 - **图号与刻度角标保留**：静态工程参考页拆解时保留图号与坐标刻度角标，确保工程语境完整。
@@ -85,7 +85,7 @@
 
 ### 镜头与声画语法
 - 实拍镜头与极简空间模型或 UI 卡组围绕口播核心判断无缝切换；重音定性大字紧扣词头帧干脆切入。
-- 静态历史照片施以缓慢微推镜保持画面呼吸感，与正交画框预设自由组合。
+- 静态历史照片施以缓慢微推镜保持画面呼吸感，与独立画框预设自由组合。
 
 ### 高频防线
 - **真图真品优先且单屏聚焦**：提及真实品牌与产品时使用官方真图与真实轮廓，聚焦单一视觉中心不回退多宫格堆砌。

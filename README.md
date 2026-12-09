@@ -12,6 +12,16 @@
 ---
 
 <p align="center">
+  <a href="https://demyth.info/skills/#video-craft" title="点击观看 1080p 有声完整产品演示">
+    <img src="https://demyth.info/skills/media/video-craft-preview-v1.webp" alt="Video Craft 产品交互演示：像改文档一样，剪口播视频" width="100%" />
+  </a>
+</p>
+
+<p align="center">
+  <em>像改文档一样，剪口播视频：删字即剪片，点帧即微调 · <a href="https://demyth.info/skills/#video-craft">观看 1080p 有声完整演示 ↗</a></em>
+</p>
+
+<p align="center">
   <img src="assets/showcase/visual-review.png" alt="Video Craft 逐画面审阅工作台：左侧横竖屏自适应分屏索引、中央实时预览与安全区框、右侧锁时批注流" width="100%" />
 </p>
 

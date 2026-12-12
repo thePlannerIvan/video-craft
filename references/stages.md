@@ -38,7 +38,7 @@
 
 在 `production-plan.md` 写明：`能力组合`（底座 `剪口播` + 可选 `footage` / `motion` / `screen-demo`）、风格、声音来源与预设、画幅与版式（`helpers/frame.py resolve` 解析，见 [intake-and-frames.md](intake-and-frames.md)）、画面过程（开启 `motion` / `screen-demo` 读 [visual-grammar.md](visual-grammar.md)；开启 `footage` 读 [montage-route.md](montage-route.md)）、字幕交付形态（[captions-and-audio.md](captions-and-audio.md)）与时间证据等级。
 
-改动内容主张或口播定稿须先在上游确认；仅在需要长篇静态图文或可编辑 PPT 时按需由 `planners-board` 介入。
+改动内容主张或口播定稿须先在上游确认；动效与信息可视化统一在 `video-craft` 内通过原生 Remotion 4 组件构建（与静态幻灯片画布解耦）。
 
 **完成标准**：`production-plan.md` 已落盘且获创作者拍板，方案未定前不进入剪辑与分镜编码。
 
@@ -81,7 +81,7 @@
 
 所有附加画面模块共享唯一机器真源 `storyboard.json`（`helpers/film.py verify` 校验，`film.py summary` 派生人读概览），坐标统一读自 `helpers/frame.py resolve`：
 - **开启 `footage`**：按 [montage-route.md](montage-route.md) 完成 `_internal/scan_materials.py` 素材清单与 5 秒防重校验；审阅挂轻代理，交付直切高清母版。
-- **开启 `motion` / `screen-demo`**：按 [remotion-engine.md](remotion-engine.md) 与 [visual-grammar.md](visual-grammar.md) 先过 `helpers/remotion_runtime.py doctor` 及 `helpers/film.py init` + `verify`（无静态参考页开启 `motion` 时先过 `film.py lookdev --verify` **Look-Dev** 门禁；静态 SVG 走 `film.py import-svg`）；编写 `remotion/src/**`（`screen-demo` 审阅挂 `film.py proxy`），再用 `helpers/check_visual.py "<project>"` 体检。
+- **开启 `motion` / `screen-demo`**：按 [remotion-engine.md](remotion-engine.md) 与 [visual-grammar.md](visual-grammar.md) 先过 `helpers/remotion_runtime.py doctor` 及 `helpers/film.py init` + `verify`（开启 `motion` 时先过 `film.py lookdev --verify` **Look-Dev** 门禁，复用成熟风格卡除外）；编写原生 `remotion/src/**`（`screen-demo` 审阅挂 `film.py proxy`），再用 `helpers/check_visual.py "<project>"` 体检。
 - **Visual Soundscape（开启 `motion` 或 `footage` 时）**：调用 `helpers/sound_design.py build` 生成声景并过 `sound_design.py verify` 响度门禁（标准见 [captions-and-audio.md](captions-and-audio.md)）。
 
 **完成标准**：`film.py verify`（含按需 `lookdev --verify`）、`check_visual.py` 与 `sound_design.py verify` 均退出 0；通过后进入第 8 步工程审阅。

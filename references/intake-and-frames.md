@@ -4,7 +4,7 @@
 
 ## 1. 接手与版本依据
 
-读取上游 `handoff-context.md`（或 `_idea/brief.md`）、`deliverable/script.md`、`visual-brief.md`、可选静态参考页与真实素材。已有 Story 的同名交付可直接接收，不重跑前置调研。对比既有 `edit/project.md`，把本轮目标、来源与替代关系记在最前。
+读取上游 `handoff-context.md`（或 `_idea/brief.md`）、`deliverable/script.md`、`visual-brief.md` 与真实素材。已有 Story 的同名交付可直接接收，不重跑前置调研。对比既有 `edit/project.md`，把本轮目标、来源与替代关系记在最前。
 
 接手后按 [author-spec.md](author-spec.md) 运行风格库解析器（解析`风格卡（Style Card）`的 `style.md`、`palette`、`anchors`、`patterns`、可选画框建议与全局视觉/口播底线；未挂载时自动回退开源六套风格基准，不锁死`能力组合`与独立`画框`）：
 
@@ -12,14 +12,7 @@
 python3 "<craft>/helpers/_internal/resolve_vault.py" --style "<style_id>" [--frame "<frame_id>"]
 ```
 
-按 [SKILL.md](../SKILL.md) 的`能力组合`总览确认本项目的 **`capabilities`**（底座 `剪口播` + 可选 `footage` / `motion` / `screen-demo`）与 **`frame`**（由 `helpers/frame.py resolve` 解析），写入 `edit/project.md` 与 `production-plan.md`。
-
-### 按需导入静态参考页（SVG 目录，可选）
-
-当上游提供静态关键帧 SVG 参考页时，使用 `python3 "<craft>/helpers/film.py" import-svg "<project>" --source "<svg或目录>"` 包装为带平滑运镜的 Remotion 场景（`remotion/src/scenes/StaticSvgReference.tsx`）；静态页仅作风格、比例与构图参考。工作区找静态参考页按此顺序停在首条命中（无静态参考时开启 `motion` 直接走 [visual-grammar.md](visual-grammar.md) 的 Look-Dev 门禁与思维模型动效）：
-1. 项目内 `scenes/`、`deliverable/scenes/`、`input/scenes/`
-2. 项目根 `.pages` 或 `.snapshot` 指针（指向 `snapshot.json` 或 `_internal/02_svg_source`）
-3. 作者提供的 PPT 目录 `<ppt>/_internal/02_svg_source/`
+按 [SKILL.md](../SKILL.md) 的`能力组合`总览确认本项目的 **`capabilities`**（底座 `剪口播` + 可选 `footage` / `motion` / `screen-demo`）与 **`frame`**（由 `helpers/frame.py resolve` 解析），写入 `edit/project.md` 与 `production-plan.md`。开启 `motion` 时不再导入跨仓静态 SVG 幻灯片，统一按 [visual-grammar.md](visual-grammar.md) 先过 **Look-Dev** 样镜定调，再在 Remotion 4 中编写原生思维模型动效（外部参考图像或锚点截图仅用于提取配色、比例与材质秩序）。
 
 ## 2. 上游交接、未录音预演与对齐边界
 

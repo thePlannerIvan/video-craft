@@ -26,7 +26,7 @@ python3 "<craft>/helpers/film.py" proxy   "<project>" [--json]
   3. `motion` / `model`（思维模型动效）：`engine: "remotion"`；无现成静态参考页时，构建随口播推进持续演化的单一空间概念模型与结构关系动画（卡片边框颜色与材质由当前`风格卡（Style Card）`自定，顶部仅留极简几何装饰）。
   4. `card-deck` / `xhs`（3D 卡片组）：`engine: "remotion"`；同步声明 `soundCues` 驱动 [captions-and-audio.md](captions-and-audio.md) 中的 `sound_design.py` Visual Soundscape 起伏配音。
   5. `screen-demo`（实机演示录屏）：`engine: "ffmpeg-cut"`；审阅期跑 `film.py proxy` 在 `review/demo_proxies/` 生成低码率代理进`实时预览桥`（原录屏放在项目素材区，不放进 `remotion/public/assets/`），交付期 `deliver.py` 按 `demo.source` + `inSec/outSec/speed` 直切高清原录屏。
-- **轻量样镜定调（Look-Dev Gate）**：仅当开启 `motion` 且上游未提供静态参考页时触发；在全片编码前先跑 `film.py lookdev` 输出极简配比意图清单与 1 个匹配口播节奏的代表性思维模型样镜交创作者拍板（`--approve`），`--verify` 通过后再展开全片；已有静态参考页（可走 `film.py import-svg` 包装为 Remotion 运镜场景）或成熟风格时自动跳过。
+- **轻量样镜定调（Look-Dev Gate）**：开启 `motion` 时触发；在全片编码前先跑 `film.py lookdev` 输出极简配比意图清单与 1 个匹配口播节奏的代表性思维模型样镜交创作者拍板（`--approve`），`--verify` 通过后再展开全片；显式声明复用成熟风格卡（`reuseMatureStyle: true`）或未开启 `motion` 时自动豁免。
 - **人读概览同源派生**：跑 `film.py summary` 从 `storyboard.json` 确定性生成 `edit/storyboard-overview.md`，避免图文两张皮。
 
 ## 3. 画框几何唯一真源（`frame.py resolve`）
@@ -65,4 +65,4 @@ python3 "<craft>/helpers/frame.py" resolve "<project>" --json
 
 - **锚点层与步进层分离**：`<g id="{page_key}-anchor" data-role="anchor">` 放全程静止骨架；`<g id="{page_key}-step-N" data-step="N" data-anim="...">` 放分步子件；全片内联 id 带 `{page_key}-` 前缀防冲突。
 - **复合子件连锁**：每组含 2–3 层子件（如 `draw-stroke` 先画开放 `<path class="anim-stroke" pathLength="1">` 再弹簧弹出末端卡片；`polaroid-slap` 先落相纸同步收阴影最后抹胶带；`cursor-wipe` / `meter-halt` / `slot-push` / `stagger-cards` / `stamp-in` / `paper-unroll` / `cursor-click` / `number-ticker` / `card-expand` / `spotlight-sweep`）。
-- **时钟所有权边界**：在 Remotion 场景中按 `useCurrentFrame()` / `evolvePath()` / `spring()` 映射分步子件（静态 SVG 参考页由 `film.py import-svg` 包装入场）；有侧栏人物孔位时从 `frame.py resolve` 读取人物区宽度边界，防止元素侵入人物区。
+- **时钟所有权边界**：在 Remotion 场景中按 `useCurrentFrame()` / `evolvePath()` / `spring()` 映射分步子件；有侧栏人物孔位时从 `frame.py resolve` 读取人物区宽度边界，防止元素侵入人物区。

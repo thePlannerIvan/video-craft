@@ -71,13 +71,12 @@ class StageShells(unittest.TestCase):
         self._tmp.cleanup()
 
     def test_help_is_available(self):
-        for script in ("stage_cut.py", "stage_deliver.py"):
-            self.assertEqual(run(script, "--help").returncode, 0, script)
+        self.assertEqual(run("stage_cut.py", "--help").returncode, 0)
+        self.assertFalse((ROOT / "helpers" / "_internal" / "stage_deliver.py").exists())
 
     def test_missing_project_is_a_prerequisite_not_a_crash(self):
-        for script in ("stage_cut.py", "stage_deliver.py"):
-            proc = run(script, "status", "--project", str(self.project / "nope"))
-            self.assertEqual(proc.returncode, 2, proc.stderr)
+        proc = run("stage_cut.py", "status", "--project", str(self.project / "nope"))
+        self.assertEqual(proc.returncode, 2, proc.stderr)
 
     def test_status_is_machine_readable(self):
         proc = run("stage_cut.py", "status", "--project", str(self.project), "--json")
@@ -97,23 +96,6 @@ class StageShells(unittest.TestCase):
         proc = run("stage_cut.py", "apply", "--project", str(self.project))
         self.assertEqual(proc.returncode, 2)
         self.assertIn("selections.json", proc.stderr)
-
-    def test_deliver_fingerprint_requires_subaction(self):
-        proc = run("stage_deliver.py", "fingerprint", "--project", str(self.project))
-        self.assertEqual(proc.returncode, 2)
-        self.assertIn("--fingerprint-action", proc.stderr)
-
-    def test_verify_forwards_no_audio_and_run_rejects_it(self):
-        sys.path.insert(0, str(ROOT / "helpers"))
-        sys.path.insert(0, str(ROOT / "helpers" / "_internal"))
-        import stage_deliver
-        calls = []
-        with patch.object(stage_deliver.Stage, "run", side_effect=lambda *args: calls.append(args) or 0), redirect_stdout(io.StringIO()):
-            self.assertEqual(stage_deliver.main(["verify", "--project", str(self.project), "--no-audio"]), 0)
-        self.assertIn("--no-audio", calls[0])
-        proc = run("stage_deliver.py", "run", "--project", str(self.project), "--no-audio", "--json")
-        self.assertEqual(proc.returncode, 2)
-        self.assertIn("verify", json.loads(proc.stdout)["error"])
 
     def test_prepare_without_edl_does_not_send_user_to_review(self):
         sys.path.insert(0, str(ROOT / "helpers"))
@@ -135,16 +117,6 @@ class StageShells(unittest.TestCase):
         data = json.loads(proc.stdout)
         self.assertFalse(data["state"]["preview_current"])
         self.assertFalse(data["state"]["stage_complete"])
-
-    def test_existing_delivery_files_do_not_imply_capture_is_safe(self):
-        (self.project / "review").mkdir()
-        (self.project / "review/review-submissions.json").write_text('{}')
-        (self.project / "成品").mkdir()
-        (self.project / "成品/failed-report.json").write_text('{"ok":false}')
-        proc = run("stage_deliver.py", "status", "--project", str(self.project), "--json")
-        data = json.loads(proc.stdout)
-        self.assertFalse(data["state"]["stage_complete"])
-        self.assertNotIn("fingerprint capture", data["next"])
 
     def test_preview_current_matches_canonical_edl_digest_across_path_and_whitespace_changes(self):
         sys.path.insert(0, str(ROOT / "helpers" / "_internal"))

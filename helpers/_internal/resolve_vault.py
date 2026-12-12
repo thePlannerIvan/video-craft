@@ -14,6 +14,8 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +30,53 @@ STYLE_ALIASES = {
     "vans-harley": "lifestyle-cult",
     "harley-vans": "lifestyle-cult",
 }
+_RESERVED_IDS = frozenset({"_manager", "_video-vault"})
+_SECTION_RE = re.compile(r"^##\s+(.+?)\s*$")
+_BULLET_RE = re.compile(r"^(?:[-*]|\d+\.)\s+(.+?)\s*$")
+_TERM_DESC_RE = re.compile(r"^\*\*(.+?)\*\*\s*[：:]\s*(.*)$")
+_PLAIN_KV_RE = re.compile(r"^([^：:]+?)\s*[：:]\s*(.*)$")
+
+
+def _validate_safe_id(raw: str, kind: str) -> str:
+    if not isinstance(raw, str) or not raw.strip():
+        raise ValueError(f"无效 {kind}（标识不能为空）。")
+    if raw != raw.strip():
+        raise ValueError(f"无效 {kind} {raw!r}：首尾不能包含空白字符。")
+    if "/" in raw or "\\" in raw or "\x00" in raw or ".." in raw or raw.startswith(".") or raw in _RESERVED_IDS:
+        raise ValueError(f"无效 {kind} {raw!r}：禁止路径分隔符、`..`、`.` 开头或保留目录名。")
+    return raw
+
+
+def _parse_leading_words(style_md: Path) -> list[dict[str, str]]:
+    if not style_md.is_file():
+        return []
+    try:
+        lines = style_md.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    in_lw = False
+    out: list[dict[str, str]] = []
+    for line in lines:
+        sec_m = _SECTION_RE.match(line)
+        if sec_m:
+            in_lw = sec_m.group(1).strip().lower() == "style leading words"
+            continue
+        if not in_lw:
+            continue
+        bm = _BULLET_RE.match(line.strip())
+        if not bm:
+            continue
+        body = bm.group(1).strip()
+        m_bold = _TERM_DESC_RE.match(body)
+        if m_bold:
+            out.append({"term": m_bold.group(1).strip(), "description": m_bold.group(2).strip()})
+            continue
+        m_plain = _PLAIN_KV_RE.match(body)
+        if m_plain:
+            out.append({"term": m_plain.group(1).strip(), "description": m_plain.group(2).strip()})
+        else:
+            out.append({"term": body, "description": ""})
+    return out
 
 
 def find_vault_root(explicit: str | Path | None = None) -> Path | None:
@@ -150,12 +199,17 @@ def resolve_vault(
     frame_id: str | None = None,
     vault_root: str | Path | None = None,
 ) -> dict[str, Any]:
-    raw_style = (style_id or "line-art").strip()
+    raw_style = _validate_safe_id((style_id or "line-art").strip(), "style_id")
     normalized = STYLE_ALIASES.get(raw_style, raw_style)
-    requested_frame = frame_id.strip() if isinstance(frame_id, str) and frame_id.strip() else None
+    requested_frame = (
+        _validate_safe_id(frame_id.strip(), "frame_id")
+        if isinstance(frame_id, str) and frame_id.strip()
+        else None
+    )
     resolved_vault_root = find_vault_root(vault_root)
 
     if resolved_vault_root is None:
+        fallback_author = str(DEFAULT_REFS / "author-spec.md")
         return {
             "available": False,
             "mode": "open-source-fallback",
@@ -164,10 +218,15 @@ def resolve_vault(
             "schema_version": "3.0.0",
             "requested_style": raw_style,
             "style_id": normalized,
+            "style_exists": False,
+            "name": normalized,
+            "version": None,
             "default_capabilities": [],
-            "author_spec_path": str(DEFAULT_REFS / "author-spec.md"),
+            "author_spec_path": fallback_author,
             "voice_profile_path": None,
+            "global": {"author_spec_path": fallback_author, "voice_profile_path": None},
             "style_card_path": str(DEFAULT_REFS / "style-spec.md"),
+            "leading_words": [],
             "preferences_path": str(DEFAULT_REFS / "preferences.md"),
             "palette": {},
             "anchors_dir": None,
@@ -175,6 +234,7 @@ def resolve_vault(
             "patterns_dir": None,
             "patterns": [],
             "preferred_frame": None,
+            "frame": requested_frame,
             "frame_preset": requested_frame,
             "frame_preset_path": None,
             "frame_preset_paths": [],
@@ -187,16 +247,16 @@ def resolve_vault(
 
     manifest = _read_json_obj(resolved_vault_root / "manifest.json")
     style_dir = resolved_vault_root / "styles" / normalized
-    if not style_dir.is_dir():
-        normalized = "line-art"
-        style_dir = resolved_vault_root / "styles" / normalized
+    style_exists = style_dir.is_dir()
 
-    meta = _read_json_obj(style_dir / "style.json")
+    meta = _read_json_obj(style_dir / "style.json") if style_exists else {}
     author_spec = resolved_vault_root / "global" / "author-spec.md"
     voice_profile = resolved_vault_root / "global" / "voice-profile.md"
     style_md = style_dir / "style.md"
     anchors_dir = style_dir / "anchors"
     patterns_dir = style_dir / "patterns"
+    author_spec_str = str(author_spec if author_spec.is_file() else (DEFAULT_REFS / "author-spec.md"))
+    voice_profile_str = str(voice_profile) if voice_profile.is_file() else None
 
     raw_palette = meta.get("palette")
     palette = (
@@ -232,19 +292,26 @@ def resolve_vault(
         "schema_version": str(meta.get("schema_version") or manifest.get("schema_version") or "3.0.0"),
         "requested_style": raw_style,
         "style_id": normalized,
+        "style_exists": style_exists,
         "name": meta.get("name", normalized),
         "version": meta.get("version"),
         "default_capabilities": default_capabilities,
-        "author_spec_path": str(author_spec if author_spec.is_file() else (DEFAULT_REFS / "author-spec.md")),
-        "voice_profile_path": str(voice_profile) if voice_profile.is_file() else None,
-        "style_card_path": str(style_md if style_md.is_file() else (DEFAULT_REFS / "style-spec.md")),
+        "author_spec_path": author_spec_str,
+        "voice_profile_path": voice_profile_str,
+        "global": {
+            "author_spec_path": author_spec_str,
+            "voice_profile_path": voice_profile_str,
+        },
+        "style_card_path": str(style_md if (style_exists and style_md.is_file()) else (DEFAULT_REFS / "style-spec.md")),
+        "leading_words": _parse_leading_words(style_md) if style_exists else [],
         "preferences_path": str(DEFAULT_REFS / "preferences.md"),
         "palette": palette,
-        "anchors_dir": str(anchors_dir) if anchors_dir.is_dir() else None,
-        "anchors": _resolve_anchors(style_dir, meta.get("anchors")),
-        "patterns_dir": str(patterns_dir) if patterns_dir.is_dir() else None,
-        "patterns": _resolve_patterns(style_dir, meta.get("patterns")),
+        "anchors_dir": str(anchors_dir) if (style_exists and anchors_dir.is_dir()) else None,
+        "anchors": _resolve_anchors(style_dir, meta.get("anchors")) if style_exists else [],
+        "patterns_dir": str(patterns_dir) if (style_exists and patterns_dir.is_dir()) else None,
+        "patterns": _resolve_patterns(style_dir, meta.get("patterns")) if style_exists else [],
         "preferred_frame": preferred_frame,
+        "frame": active_frame,
         "frame_preset": active_frame,
         "frame_preset_path": frame_preset_path,
         "frame_preset_paths": [frame_preset_path] if frame_preset_path else [],
@@ -260,7 +327,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true", help="Output JSON (default)")
     args = parser.parse_args(argv)
 
-    info = resolve_vault(args.style, args.frame, vault_root=args.vault)
+    try:
+        info = resolve_vault(args.style, args.frame, vault_root=args.vault)
+    except ValueError as exc:
+        print(f"错误：{exc}", file=sys.stderr)
+        return 2
     print(json.dumps(info, ensure_ascii=False, indent=2))
     return 0
 

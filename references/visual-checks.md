@@ -34,7 +34,7 @@
 
 ## 3. 合成事实契约（兼容上游 `design_direction`）
 
-当老项目或 `planners-board` 随包写入 `design_direction.md` JSON 块 / `grouping.json` 单屏覆盖时，跨 Skill 共用三个字段名（优先级：`单屏 grouping.json > 整片 design_direction.md > 默认`）：
+当历史存量项目在 `design_direction.md` JSON 块 / `grouping.json` 写入单屏覆盖时，共用三个字段名（优先级：`单屏 grouping.json > 整片 design_direction.md > 默认`）：
 
 | 键 | 取值 | 默认 | 含义与落点 |
 |---|---|---|---|

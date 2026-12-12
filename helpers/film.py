@@ -16,7 +16,6 @@
     python3 helpers/film.py summary    <project> [--out PATH] [--json]
     python3 helpers/film.py lookdev    <project> [--verify|--approve] [--json]
     python3 helpers/film.py proxy      <project> [--max-width N] [--crf N] [--json]
-    python3 helpers/film.py import-svg <project> --source <svg_or_dir> [--json]
 
 退出码：0 = 通过；1 = 有缺口（逐条列出）；2 = 前置缺失。
 """
@@ -57,7 +56,6 @@ SHOT_KINDS = ("talk-only", *FOOTAGE_KINDS, *MOTION_KINDS, *DEMO_KINDS)
 ENGINES = ("ffmpeg-cut", "remotion")
 SOUND_BEDS = ("auto", "on", "off", "mute", "duck")
 IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp")
-STATIC_REF_SUFFIXES = (".svg", ".png", ".jpg", ".jpeg", ".webp", ".md", ".html")
 LOOKDEV_REL = "lookdev"
 LOOKDEV_MANIFEST = "lookdev-manifest.json"
 LOOKDEV_SAMPLE = "sample-model.json"
@@ -978,22 +976,9 @@ def cmd_summary(project: Path, out: Path | None, as_json: bool) -> int:
     return 0
 
 
-def _has_static_pages_reference(project: Path, sb_doc: dict | None) -> tuple[bool, str]:
-    for rel in ("pages", "deliverable/pages"):
-        pdir = project / rel
-        if pdir.is_dir():
-            files = [
-                f for f in pdir.rglob("*")
-                if f.is_file() and f.suffix.lower() in STATIC_REF_SUFFIXES and not f.name.startswith(".")
-            ]
-            if files:
-                return True, f"存在静态参考页目录 {rel}/（{len(files)} 个文件）"
-    if isinstance(sb_doc, dict):
-        if sb_doc.get("staticReference") is True or sb_doc.get("reuseMatureStyle") is True:
-            return True, "storyboard.json 已声明静态参考或沿用成熟风格"
-        ref = sb_doc.get("reference")
-        if isinstance(ref, dict) and (ref.get("keyframeSvgs") or ref.get("pages")):
-            return True, "storyboard.json reference 已提供静态参考页"
+def _has_mature_style_reuse(sb_doc: dict | None) -> tuple[bool, str]:
+    if isinstance(sb_doc, dict) and sb_doc.get("reuseMatureStyle") is True:
+        return True, "storyboard.json 已声明沿用成熟风格卡（reuseMatureStyle=true）"
     return False, ""
 
 
@@ -1050,14 +1035,14 @@ def cmd_lookdev(
         print(json.dumps(payload, ensure_ascii=False, indent=1) if as_json else f"○ {payload['detail']}")
         return 0
 
-    has_static_ref, ref_reason = _has_static_pages_reference(project, sb_doc)
-    if has_static_ref:
+    has_mature_reuse, reuse_reason = _has_mature_style_reuse(sb_doc)
+    if has_mature_reuse:
         payload = {
             "ok": True,
             "required": False,
             "exempt": True,
-            "reason": "static-reference-present",
-            "detail": f"自动豁免 Look-Dev 定调：{ref_reason}",
+            "reason": "mature-style-reuse",
+            "detail": f"自动豁免 Look-Dev 定调：{reuse_reason}",
         }
         print(json.dumps(payload, ensure_ascii=False, indent=1) if as_json else f"○ {payload['detail']}")
         return 0
@@ -1269,7 +1254,7 @@ def main(argv=None) -> int:
     p_proxy.add_argument("--crf", type=int, default=28)
     p_proxy.add_argument("--json", action="store_true")
 
-    p_verify = sub.add_parser("verify", help="闸门：校验 storyboard.json")
+    p_verify = sub.add_parser("verify", help="门禁：校验 storyboard.json")
     p_verify.add_argument("project", type=Path)
     p_verify.add_argument("--json", action="store_true")
 
@@ -1286,26 +1271,8 @@ def main(argv=None) -> int:
     p_lookdev.add_argument("--sample-shot", default=None, help="指定作为代表样镜的镜号 id")
     p_lookdev.add_argument("--json", action="store_true")
 
-    p_import_svg = sub.add_parser("import-svg", help="将静态 SVG 参考页导入为 Remotion 运镜场景")
-    p_import_svg.add_argument("project", type=Path)
-    p_import_svg.add_argument("--source", type=Path, required=True, action="append", help="SVG 文件或目录（可多次传）")
-    p_import_svg.add_argument("--seconds-per-slide", type=float, default=4.0)
-    p_import_svg.add_argument("--json", action="store_true")
-
     args = parser.parse_args(argv)
     project = args.project.expanduser().resolve()
-    if args.cmd == "import-svg":
-        from remotion_svg_scene import import_svg_pages_to_remotion  # noqa: E402
-        res = import_svg_pages_to_remotion(
-            project,
-            [p.expanduser().resolve() for p in args.source],
-            seconds_per_slide=args.seconds_per_slide,
-        )
-        if args.json:
-            print(json.dumps(res, ensure_ascii=False, indent=2))
-        else:
-            print(f"✓ 已包装 {len(res['slides'])} 页静态 SVG 为 Remotion 场景 → {res['sceneFile']}")
-        return 0
     if args.cmd == "init":
         return cmd_init(project, args.overwrite, args.json, frame_preset=args.frame_preset)
     if args.cmd == "proxy":

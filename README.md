@@ -58,7 +58,7 @@
 | 你的当下需求 | 用哪个 Skill | 分工 |
 | --- | --- | --- |
 | 已有录音、视频、录屏或成片想法，要词级剪口播、加动效/字幕、审阅并交付成片 | **本 Skill (`video-craft`)** | 专注`统一时间轴`、双工作台剪辑/审阅、视觉声景制作与严格成品核验 |
-| 要在视频里嵌入长篇静态架构图、信息图，或顺手出一套可编辑 PPT / PDF | [`planners-board`](https://github.com/thePlannerIvan/planners-board) | 专注矢量商业视觉画布与多页提案排版 |
+| 要做独立单页商业信息图、多页提案画布，或导出一套可编辑 PPT / PDF | [`planners-board`](https://github.com/thePlannerIvan/planners-board) | 专注独立矢量商业视觉画布与多页提案排版 |
 | 想先用所见即所得编辑器逐句打磨 Markdown 口播文稿并做红绿修订 | [`planners-note`](https://github.com/thePlannerIvan/planners-note) | 专注纯净 `.md` 协同改稿与内联批注 |
 | 想把一段零散事实先聊成有冲突感和讲故事张力的表达结构 | [`storytelling`](https://github.com/thePlannerIvan/storytelling) | 专注叙事结构设计与演讲张力打磨 |
 | 只想让一份现成 HTML 报告或页面加上框选批注功能 | [`planners-review-core`](https://github.com/thePlannerIvan/planners-review-core) | 轻量化静态 HTML 审阅宿主与跨平台通信桥 |

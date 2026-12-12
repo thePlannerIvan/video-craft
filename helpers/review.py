@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """`审阅` —— 一条命令把工程变成**能给人看的**页面，不绿不放行。
 
-它藏起来的是四件零件 + 两道闸门
+它藏起来的是四件零件 + 两道门禁
 --------------------------------
 旧流程要调用者自己拼：`check_live_stage.py` → `live_stage.py` → `build_review.py` →
 `review_surface.py` →（可选）`review_inbox.py`。拿到手的是一堆输出，而不是"能给人看"的结果：
@@ -10,11 +10,11 @@
 
 接口（只有这一个）
 ------------------
-    python3 helpers/review.py <project> [--open] [--no-live] [--json]
+    python3 helpers/review.py <project> [--open|--no-open] [--no-live] [--json]
 
 它保证（否则退出非 0 并指出该修哪一层）：
-1. 活舞台契约通过（`check_live_stage.py`，退 0）；
-2. 页面构建完成，并给出 surface 绝对路径（有 `review_open` 插件时直接交给它，没有就起本地宿主）；
+1. 实时预览桥契约通过（`check_live_stage.py`，退 0）；
+2. 审阅面构建完成，并给出 surface 绝对路径（有 `review_open` 插件时直接交给它，没有就起本地宿主）；
 3. **运行时判据通过**（`check_review_playable.py`）：挂上哪条播放通道、时间轴真的构建了、
    时长相符、能 seek 出画面、有声音且未静音。
 
@@ -100,7 +100,7 @@ def _same_project(expected: float | None, served: float | None,
 
 
 def _served_timeline_duration(stage_url: str, *, info: dict | None = None) -> float | None:
-    """从 Remotion 活舞台服务端元数据读时长。"""
+    """从 Remotion 实时预览桥服务端元数据读时长。"""
     import urllib.request
     if info and info.get("engine") == "remotion":
         if isinstance(info.get("duration"), (int, float)) and info["duration"] > 0:
@@ -117,11 +117,34 @@ def _served_timeline_duration(stage_url: str, *, info: dict | None = None) -> fl
     return None
 
 
+def _requires_live_stage(project: Path) -> bool:
+    """判断工程态审阅是否需要启动 Remotion 实时预览桥。"""
+    import remotion_stage
+    engine, _ = remotion_stage.detect_motion_engine(project)
+    if engine == "remotion":
+        return True
+    if (project / "recompose.json").is_file():
+        return True
+    for cand in (project / "storyboard.json", project / "edit" / "storyboard.json"):
+        if cand.is_file():
+            try:
+                doc = json.loads(cand.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                return False
+            for shot in (doc.get("shots") or []) if isinstance(doc, dict) else []:
+                if not isinstance(shot, dict):
+                    continue
+                if shot.get("kind") in ("motion", "model", "card-deck", "xhs") or shot.get("engine") == "remotion":
+                    return True
+            return False
+    return False
+
+
 def resolve_review_mode(project: Path, final_cut: bool = False) -> str:
     """这个工程该按哪种形态审：`recompose`（工程态）还是 `final-cut`（成片态）。
 
-    page 十步页已退休：仅含预渲染/直切视频的 `storyboard.json` 和只渲好了成片的
-    项目，审的就是那份成片；含 Remotion (`remotion/src/Root.tsx`) 的走活舞台工程态。
+    含 Remotion (`remotion/src/Root.tsx`) 或 `storyboard.json` / `recompose.json` 的项目默认走工程态预览；
+    仅含已导出成片或显式传入 `--final-cut` 时走成片态。
     """
     import remotion_stage
     engine, _ = remotion_stage.detect_motion_engine(project)
@@ -132,9 +155,9 @@ def resolve_review_mode(project: Path, final_cut: bool = False) -> str:
     if final_cut:
         return "final-cut"
     if (project / "storyboard.json").is_file() or (project / "edit" / "storyboard.json").is_file():
-        return "final-cut"
+        return "recompose"
     print("✗ 这个工程既没有 remotion/src/Root.tsx、recompose.json 也没有 storyboard.json —— "
-          "审阅页只支持活舞台工程态或成片态（final-cut）。", file=sys.stderr)
+          "审阅面只支持工程态预览或成片态（final-cut）。", file=sys.stderr)
     print(f"  · 有 recompose 工程：先跑 python3 helpers/_internal/recompose_plan.py init {project}", file=sys.stderr)
     print("  · 有统一执行分镜：先跑 python3 helpers/film.py init " + str(project), file=sys.stderr)
     print("  · 只有渲好的成片：加 --final-cut 再跑（成片态审阅不要求工程态）", file=sys.stderr)
@@ -196,13 +219,13 @@ def review(project: Path, open_surface: bool = True, live: bool = True,
     info = {}
     import remotion_stage
     detected_engine, detected_dir = remotion_stage.detect_motion_engine(project)
-    # 成片态没有动效工程，活舞台步骤直接跳过，不假装在审工程态。
-    live = bool(live) and build_mode == "recompose"
+    # 成片态或纯实拍/录屏分镜（无 Remotion 动效）直接跳过实时预览桥，构建工程合成审阅面。
+    live = bool(live) and build_mode == "recompose" and _requires_live_stage(project)
     # 1) 静态契约 + 统一画面质量体检
     if live:
         code, out = _run([str(INTERNAL / "check_live_stage.py"), str(project)])
-        if not step("活舞台契约（静态）", code == 0, out.strip().splitlines()[-1] if out.strip() else "",
-                    "remotion/src：入口定义与外部运行壳需就绪"):
+        if not step("实时预览桥契约（静态）", code == 0, out.strip().splitlines()[-1] if out.strip() else "",
+                    "remotion/src：入口定义与共享运行环境需就绪"):
             if not as_json:
                 print("\n".join(out.strip().splitlines()[-8:]))
             return stop()
@@ -236,7 +259,7 @@ def review(project: Path, open_surface: bool = True, live: bool = True,
                     "live_stage.py：重新证明当前工程的编译路由；时长相同不证明身份"):
             return stop()
 
-    # 2) 构建审阅页
+    # 2) 构建审阅面
     build_args = [str(INTERNAL / "build_review.py"), str(project), "--mode", "auto", "--slices", "off"]
     if build_mode == "final-cut":
         build_args.append("--final-cut")
@@ -250,7 +273,7 @@ def review(project: Path, open_surface: bool = True, live: bool = True,
         except (OSError, ValueError):
             soundscape_meta = None
     build_detail = "review/index.html" + ("（含画面声景试听）" if soundscape_meta else "")
-    if not step("审阅页构建", code == 0 and built, build_detail,
+    if not step("审阅面构建", code == 0 and built, build_detail,
                 "build_review.py（看它报的 mediaNotes / 缺的输入）"):
         if not as_json:
             print("\n".join(out.strip().splitlines()[-10:]))
@@ -340,10 +363,14 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("project", type=Path)
-    parser.add_argument("--no-open", dest="open_surface", action="store_false",
-                        help="只准备 surface，不起宿主、不交给 review_open")
+    open_grp = parser.add_mutually_exclusive_group()
+    open_grp.add_argument("--open", dest="open_surface", action="store_true",
+                          help="构建后起本地宿主或交给 review_open（默认行为）")
+    open_grp.add_argument("--no-open", dest="open_surface", action="store_false",
+                          help="只准备 surface，不起宿主、不交给 review_open")
+    parser.set_defaults(open_surface=True)
     parser.add_argument("--no-live", dest="live", action="store_false",
-                        help="跳过活舞台（成片/预览通道项目用）")
+                        help="跳过实时预览桥（成片/预览通道项目用）")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--port", type=int, default=None,
                         help="编译服务端口；默认自动挑空闲端口。三条片共用同一 project id，"

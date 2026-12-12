@@ -57,6 +57,8 @@ class NestedDeliverables(unittest.TestCase):
             srt = out / "final.srt"
             srt.write_text("1\n00:00:00,000 --> 00:00:01,000\nold\n", encoding="utf-8")
             saved = fingerprint.capture(project)
+            self.assertNotIn("pages", saved)
+            self.assertFalse(hasattr(fingerprint, "head_revisions"))
             paths = {d["path"] for d in saved["deliverables"]}
             self.assertTrue(any(p.endswith("subtitles/final.srt") for p in paths), paths)
 

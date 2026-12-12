@@ -1,14 +1,13 @@
 """The screen-text gate: the surface it must see, and the names it must not know.
 
-① 视频路线的画面源是 `_internal/02_svg_source/*.svg`。不扫这里，做画面接手之后
-   闸门会把「一个字都没查」报成 OK —— 这正是它今天最贵的那种通过。
+① 工程内的画面 SVG（`remotion/**/*.svg`、`visual/**/*.svg` 与根级 `*.svg`）必须纳入扫描，不依赖已退役的外部画布私有目录。
 ② 上屏文字与花字的声明归上游内容契约（`deliverable/visual-plan.json`）：花字层、
-   标了「文字：」的 `must_show`、以及整条都算字的 `exact_labels`。闸门只读它，
+   标了「文字：」的 `must_show`、以及整条都算字的 `exact_labels`。门禁只读它，
    不另立第二份声明（旧的 `on_screen_text.json` 没有任何生产者）。
 ③ 过程材料按**结构**跳过，不按上游的名字：上游正在合并改名，任何硬编码的上游
    目录名或产物名都会在改名当天静默失效。
 ④ 判定只拦「在任何风格里都是缺陷」的东西。`样张/预览/草稿/审阅/缺口` 在别的题材
-   里是正当代词，只报不拦；声明与渲染的差集同样只报不拦。禁词表归闸门自己，
+   里是正当代词，只报不拦；声明与渲染的差集同样只报不拦。禁词表归门禁自己，
    且不许误伤普通文字（`beat` 只在编号形态下是工程话，`EDL`/`HF` 只在成词时命中）。
 """
 from __future__ import annotations
@@ -68,10 +67,11 @@ class GateCase(unittest.TestCase):
 
 
 class PictureSource(GateCase):
-    """① 做画面产出的画面必须进扫描面。"""
+    """① 工程内产出的画面 SVG 必须进扫描面（不依赖已退役的外部画布内部路径）。"""
 
     def test_picture_source_svg_is_scanned(self):
-        self.write("_internal/02_svg_source/screen-beat-01.svg",
+        self.assertFalse(hasattr(GATE, "SVG_SOURCE_DIR"))
+        self.write("remotion/public/assets/screen-beat-01.svg",
                    '<svg xmlns="http://www.w3.org/2000/svg">'
                    '<text x="10" y="20">10× 加速 · 中段停一下</text></svg>')
         code, out = run_gate(str(self.root))
@@ -80,7 +80,7 @@ class PictureSource(GateCase):
         self.assertIn("1 个 SVG", out)
 
     def test_legend_text_in_svg_is_scanned(self):
-        self.write("_internal/02_svg_source/page-07.svg",
+        self.write("visual/assets/chart-07.svg",
                    '<svg xmlns="http://www.w3.org/2000/svg">'
                    '<text x="0" y="0">真实评论</text>'
                    '<text x="0" y="40"><tspan>待补拍</tspan></text></svg>')
@@ -89,7 +89,7 @@ class PictureSource(GateCase):
         self.assertIn("待补拍", out)
 
     def test_svg_metadata_is_not_on_screen(self):
-        self.write("_internal/02_svg_source/page-01.svg",
+        self.write("remotion/public/assets/diagram-01.svg",
                    '<svg xmlns="http://www.w3.org/2000/svg">'
                    '<title>样张：这一屏怎么排</title><desc>审阅用的排布草图</desc>'
                    '<text x="10" y="20">真实评论</text></svg>')
@@ -205,7 +205,7 @@ class ReportOnly(GateCase):
 
 
 class Rules(GateCase):
-    """⑤ 禁词表是闸门自己的，并且不许误伤普通文字。"""
+    """⑤ 禁词表是门禁自己的，并且不许误伤普通文字。"""
 
     def test_plain_beat_passes_but_beat_ids_fail(self):
         self.write("visual/index.html", "<html><body><div>beat the odds</div></body></html>")

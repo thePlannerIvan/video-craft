@@ -801,7 +801,7 @@ def legacy_srt(edit_dir: Path, edl_path: Path | None, out_path: Path,
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Article-first SRT builder for video-use")
+    parser = argparse.ArgumentParser(description="Article-first SRT builder for video-craft")
     parser.add_argument("edit_dir", type=Path, help="edit directory containing edl.json and transcripts/")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--prepare", action="store_true", help="extract caption_words.json and one complete captions_article.txt")

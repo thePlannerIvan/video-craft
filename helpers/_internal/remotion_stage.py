@@ -349,7 +349,7 @@ type CompProps = {
   defaultProps?: Record<string, any>;
 };
 
-let mountedPrimary = false;
+let primaryInstance: symbol | null = null;
 
 export const Composition: React.FC<CompProps> = ({
   id,
@@ -362,14 +362,20 @@ export const Composition: React.FC<CompProps> = ({
 }) => {
   const playerRef = useRef<PlayerRef | null>(null);
   const [playbackRate, setPlaybackRate] = useState<number>(1);
-  const [isPrimary] = useState<boolean>(() => {
-    if (mountedPrimary) return false;
-    mountedPrimary = true;
-    return true;
-  });
+  const instanceRef = useRef<symbol | null>(null);
+  if (instanceRef.current === null) {
+    instanceRef.current = Symbol(id || "composition");
+  }
+  if (primaryInstance === null) {
+    primaryInstance = instanceRef.current;
+  }
+  const isPrimary = primaryInstance === instanceRef.current;
 
   useEffect(() => {
-    if (!isPrimary) return;
+    if (primaryInstance === null) {
+      primaryInstance = instanceRef.current;
+    }
+    if (primaryInstance !== instanceRef.current) return;
     const duration = fps > 0 ? durationInFrames / fps : 0;
     let tickTimer: ReturnType<typeof setInterval> | null = null;
     let playing = false;
@@ -557,6 +563,9 @@ export const Composition: React.FC<CompProps> = ({
         pInst.removeEventListener("play", onPlay as any);
         pInst.removeEventListener("pause", onPause as any);
         pInst.removeEventListener("ended", onEnded as any);
+      }
+      if (primaryInstance === instanceRef.current) {
+        primaryInstance = null;
       }
     };
   }, [durationInFrames, fps, height, id, isPrimary, width]);

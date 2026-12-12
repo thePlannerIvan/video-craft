@@ -1349,25 +1349,30 @@ def deliver(project: Path, visuals: Path | None, person: Path | None, audio: Pat
     elif _how != "digest":
         note(f"时间轴按名义时长：没有与当前剪辑匹配的渲染记录（{_how}）；字幕优先，画面时间点可能偏移")
 
-    # 0) 渲染闸门
+    # 0) 渲染门禁
     if not skip_gate:
+        import render_gate
         if approve_in_chat:
-            import render_gate
             gate_report = render_gate.record_chat_approval(project, approval_note)
             if not gate_report.get("ok"):
-                reasons = "；".join(gate_report.get("reasons") or ["渲染闸门拒绝放行"])
-                check("渲染闸门", False, reasons)
+                reasons = "；".join(gate_report.get("reasons") or ["渲染门禁拒绝放行"])
+                check("渲染门禁", False, reasons)
                 return stop()
             detail = "；".join(gate_report.get("notes") or []) or "会话授权覆盖当前快照（chat-approval 已留档）"
-            check("渲染闸门", True, detail)
-            note("渲染闸门已记录会话授权（chat-approval）")
+            check("渲染门禁", True, detail)
+            note("渲染门禁已记录会话授权（chat-approval）")
         else:
-            code, = (_run([sys.executable, str(INTERNAL / "render_gate.py"), str(project)]).returncode,)
-            if code != 0:
-                if not check("渲染闸门", False, "没有人审覆盖当前快照（先 review.py 交给人审；夹具用 --skip-gate）"):
+            gate_report = render_gate.evaluate(project, None, False)
+            if not gate_report.get("ok"):
+                reasons = "；".join(
+                    gate_report.get("reasons")
+                    or ["没有人审覆盖当前快照（先 review.py 交给人审；夹具用 --skip-gate）"]
+                )
+                if not check("渲染门禁", False, reasons):
                     return stop()
             else:
-                check("渲染闸门", True, "有人审覆盖当前快照")
+                detail = "；".join(gate_report.get("notes") or []) or "有人审覆盖当前快照"
+                check("渲染门禁", True, detail)
 
     try:
         preflight_ok, workers = _preflight(project, check, note)
@@ -1746,7 +1751,7 @@ def main(argv=None) -> int:
     parser.add_argument("project", type=Path)
     parser.add_argument("--visuals", type=Path, help="已有画面层 mp4（跳过渲染）")
     parser.add_argument('--visuals-confirm-current', action='store_true',
-                        help='明确人工确认现有画面层属于当前来源；旧缓存/外部画面补记来源，不代替审阅闸门')
+                        help='明确人工确认现有画面层属于当前来源；旧缓存/外部画面补记来源，不代替审阅门禁')
     parser.add_argument("--person", type=Path, help="人物素材")
     parser.add_argument("--audio", type=Path, help="声音")
     parser.add_argument("--visual-audio", type=Path, default=None,

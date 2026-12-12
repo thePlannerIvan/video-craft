@@ -105,6 +105,32 @@ class FinalCutBuildModeTests(unittest.TestCase):
         proc = self.build("--allow-page")
         self.assertNotEqual(proc.returncode, 0)
 
+    def test_pure_live_action_storyboard_builds_engineering_recompose_mode_without_final_cut(self) -> None:
+        """无 remotion/ 的纯实拍/录屏 storyboard.json 走工程预览（recompose），不强退到依赖成品的 final-cut。"""
+        (self.project / "edit" / "final.mp4").unlink()
+        (self.project / "review" / "media.json").unlink()
+        (self.project / "edit" / "_engineering").mkdir(parents=True, exist_ok=True)
+        shutil.copy(self._template, self.project / "edit" / "_engineering" / "cut.mp4")
+        (self.project / "storyboard.json").write_text(
+            json.dumps(
+                {
+                    "version": "storyboard/3",
+                    "canvas": {"width": 1080, "height": 1920, "fps": 30},
+                    "shots": [
+                        {"id": "S01", "kind": "talk-only", "engine": "ffmpeg-cut", "startSec": 0.0, "endSec": 1.0},
+                        {"id": "S02", "kind": "footage", "engine": "ffmpeg-cut", "startSec": 1.0, "endSec": 2.0},
+                    ],
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        proc = self.build()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        data = self.review_data()
+        self.assertEqual(data["buildMode"], "recompose")
+        self.assertEqual(data["media"]["speakerVideo"], "edit/_engineering/cut.mp4")
+
 
 if __name__ == "__main__":
     unittest.main()
@@ -139,4 +165,31 @@ class ReviewEntryModeTests(unittest.TestCase):
         with self.assertRaises(SystemExit) as ctx:
             self.review.resolve_review_mode(self.root)
         self.assertEqual(ctx.exception.code, 2)
+
+    def test_storyboard_without_remotion_resolves_to_recompose_and_cli_accepts_open_flag(self) -> None:
+        (self.root / "storyboard.json").write_text(
+            json.dumps(
+                {
+                    "version": "storyboard/3",
+                    "shots": [
+                        {"id": "S01", "kind": "talk-only", "engine": "ffmpeg-cut", "startSec": 0.0, "endSec": 2.0},
+                        {"id": "D01", "kind": "screen-demo", "engine": "ffmpeg-cut", "startSec": 2.0, "endSec": 5.0},
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        self.assertEqual(self.review.resolve_review_mode(self.root), "recompose")
+        self.assertEqual(self.review.resolve_review_mode(self.root, final_cut=True), "final-cut")
+        self.assertFalse(self.review._requires_live_stage(self.root))
+
+        help_proc = subprocess.run(
+            [sys.executable, str(HELPERS / "review.py"), "--help"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(help_proc.returncode, 0, help_proc.stderr)
+        self.assertIn("--open", help_proc.stdout)
+        self.assertIn("--no-open", help_proc.stdout)
 

@@ -113,10 +113,10 @@ def _next_step(state: dict) -> str:
     if not state["edl"]:
         return "模型先确定取舍，再用 edl_from_keep.py / edl_edit.py 建 EDL；prepare 不代做剪辑决定"
     if not state["preview_current"]:
-        return "出逐字审阅页：stage_cut.py review --project <项目>"
+        return "出逐字审阅面：stage_cut.py review --project <项目>"
     if state["selections"] and not state["selection_applied"]:
         return "应用作者选择：stage_cut.py apply --project <项目>"
-    return "核对当前逐字审阅页；作者确认剪点后进入时间与字幕（stages 步骤 5–6）"
+    return "核对当前逐字审阅面；作者确认剪点后进入时间与字幕（stages 步骤 5–6）"
 
 
 def do_status(project: Path, edit: Path, as_json: bool) -> int:
@@ -176,7 +176,7 @@ def do_prepare(project: Path, edit: Path, source: str | None, backend: str, as_j
             stage.run("check_edl.py", edit, "--max-pause", "0.8")
     else:
         stage.note("转写已打包；还没有 edl.json，剪辑尚未完成")
-    stage.next = (f"出逐字审阅页：stage_cut.py review --project {project}" if edl_file.is_file() else
+    stage.next = (f"出逐字审阅面：stage_cut.py review --project {project}" if edl_file.is_file() else
                   "模型先确定取舍，再用 edl_from_keep.py / edl_edit.py 建 EDL；完成后再 review")
     return stage.finish("prepare", as_json)
 
@@ -242,8 +242,8 @@ def do_review(project: Path, edit: Path, as_json: bool, surface_only: bool = Fal
             stage.extra["surface"] = str(surface_target)
             stage.extra["host_started"] = True
             stage.extra["host"] = host
-            stage.note(f"逐字审阅页已交付：{host}")
-            stage.next = f"作者在侧栏逐字审阅页确认后应用选择：stage_cut.py apply --project {project}"
+            stage.note(f"逐字审阅面已交付：{host}")
+            stage.next = f"作者在侧栏逐字审阅面确认后应用选择：stage_cut.py apply --project {project}"
         except Exception:
             host = None
 
@@ -270,7 +270,7 @@ def do_review(project: Path, edit: Path, as_json: bool, surface_only: bool = Fal
 
 def do_apply(project: Path, edit: Path, as_json: bool) -> int:
     if not (edit / "selections.json").is_file():
-        raise Prereq(f"还没有 {edit / 'selections.json'}：先让作者在逐字审阅页提交选择")
+        raise Prereq(f"还没有 {edit / 'selections.json'}：先让作者在逐字审阅面提交选择")
     stage = Stage("cut")
     receipt = _receipt(edit)
     selection_digest = _digest(edit / "selections.json")

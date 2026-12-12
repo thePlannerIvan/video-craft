@@ -478,21 +478,29 @@ class LookDevGateTests(unittest.TestCase):
             self.assertFalse(payload["required"])
             self.assertTrue(payload["exempt"])
 
-    def test_lookdev_exempts_project_with_static_pages_reference(self) -> None:
+    def test_import_svg_subcommand_is_retired_and_static_pages_do_not_bypass_lookdev(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             proj = Path(td)
             doc = _mixed_storyboard(proj)
             (proj / "storyboard.json").write_text(json.dumps(doc), encoding="utf-8")
             pages = proj / "pages"
             pages.mkdir(parents=True)
-            (pages / "page_01.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"/>', encoding="utf-8")
+            svg_file = pages / "page_01.svg"
+            svg_file.write_text('<svg xmlns="http://www.w3.org/2000/svg"/>', encoding="utf-8")
 
+            # 1) import-svg subcommand is retired and rejected by CLI
+            imp = _run_film("import-svg", str(proj), "--source", str(svg_file))
+            self.assertNotEqual(imp.returncode, 0)
+
+            # 2) Non-empty pages/*.svg directory or staticReference field no longer exempts Look-Dev gate
+            doc_with_static = dict(doc, staticReference=True, reference={"pages": ["pages/page_01.svg"]})
+            (proj / "storyboard.json").write_text(json.dumps(doc_with_static), encoding="utf-8")
             res = _run_film("lookdev", str(proj), "--verify", "--json")
-            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
             payload = json.loads(res.stdout)
-            self.assertTrue(payload["ok"])
-            self.assertFalse(payload["required"])
-            self.assertTrue(payload["exempt"])
+            self.assertFalse(payload["ok"])
+            self.assertTrue(payload["required"])
+            self.assertFalse(payload["exempt"])
 
 
 class StoryboardInitAndProxyTests(unittest.TestCase):

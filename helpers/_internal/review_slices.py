@@ -144,7 +144,7 @@ def load_manifest(project_root: Path) -> dict | None:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="按步切片，供审阅页只加载当前窗口")
+    ap = argparse.ArgumentParser(description="按步切片，供审阅面只加载当前窗口")
     ap.add_argument("project_root", type=Path)
     ap.add_argument("--composite", default=None, help="相对项目根的复合片路径")
     ap.add_argument("--edit", type=Path, default=None)

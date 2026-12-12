@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""断言：这份审阅页**真的能给人看** —— 时长对、能 seek 出画面、有声音。
+"""断言：这份审阅面**真的能给人看** —— 时长对、能 seek 出画面、有声音。
 
 为什么要有这条
 --------------
@@ -8,7 +8,7 @@
 
 2026-10-21 的 XHS 三条片里，这三件事同时发生：
 
-- 活舞台：player 报出 **0 秒**（页面 `NaN:NaN`），舞台区全黑，右侧人物照常播；
+- 实时预览舞台：player 报出 **0 秒**（页面 `NaN:NaN`），舞台区全黑，右侧人物照常播；
 - 合成成片通道：页面判定"合成成片尚未导出"，挂不上；
 - 人物轨：页面按静音轨处理 —— 画面有了，**声音没有**；
 - 结果用户拿到的是一个"能提交反馈、但看不到也听不到"的页面。为了让他听到声音，
@@ -160,7 +160,7 @@ def _usable_audio(channels: list[dict]) -> list[dict]:
 
 
 def _stage_frame_audio(page) -> dict:
-    """检查 Remotion 活舞台 iframe 内的音频轨。"""
+    """检查 Remotion 实时预览舞台 iframe 内的音频轨。"""
     for frame in page.frames:
         try:
             if not frame.evaluate("()=>!!document.querySelector('#remotion-stage-root')"):
@@ -356,7 +356,7 @@ def run(project: Path, points: list[float], keep_host: bool, verbose: bool) -> i
                 "页面挂上了一条播放通道",
                 ready and channel != "none",
                 f"channel={channel} ready={ready}；stderr={console[:3]}",
-                "审阅页装配（build_review 的 liveStage / media.json 通道）",
+                "审阅面装配（build_review 的 liveStage / media.json 通道）",
             )
 
             if channel == "live":
@@ -385,10 +385,10 @@ def run(project: Path, points: list[float], keep_host: bool, verbose: bool) -> i
                     except Exception:
                         continue
                 report.add(
-                    "活舞台的时间轴真的构建了（不是只回显 data-duration）",
+                    "实时预览舞台的时间轴真的构建了（不是只回显 data-duration）",
                     isinstance(comp_dur, (int, float)) and float(comp_dur) > 0 and rendered > 0,
                     f"timeline.duration={comp_dur} 已渲染元素={rendered}",
-                    "remotion/src：活舞台未成功挂载或未渲染可见元素",
+                    "remotion/src：实时预览舞台未成功挂载或未渲染可见元素",
                 )
 
             if expected is not None:
@@ -398,7 +398,7 @@ def run(project: Path, points: list[float], keep_host: bool, verbose: bool) -> i
                     "播放器时长与 timeline 一致",
                     got > 0 and abs(got - expected) <= DURATION_TOLERANCE,
                     f"player={got:.2f}s expected={expected:.2f}s (channel={channel})",
-                    "活舞台的 composition（内联脚本被改写 / 时间轴未构建）或 media.json 通道",
+                    "实时预览舞台的 composition（内联脚本被改写 / 时间轴未构建）或 media.json 通道",
                 )
             else:
                 report.add("播放器时长与 timeline 一致", False,
@@ -415,7 +415,7 @@ def run(project: Path, points: list[float], keep_host: bool, verbose: bool) -> i
                 if luma is None:                      # live 通道拿不到 canvas，退回截图亮度
                     luma = _mean_luma(shot)
                 if channel == "live":
-                    # 活舞台截到的是 player 外框，全黑舞台也会有一点噪声亮度。
+                    # 实时预览舞台截到的是 player 外框，全黑舞台也会有一点噪声亮度。
                     # 真正要看的是 composition 里到底有没有东西被建出来。
                     ok_frame = seeked and rendered > 0
                 else:
@@ -429,11 +429,11 @@ def run(project: Path, points: list[float], keep_host: bool, verbose: bool) -> i
                 )
 
             if len(seeks) >= 2 and channel == "live":
-                # 活舞台：帧差来自 player 外框噪声，不可信。用"真的渲染了元素"代替。
+                # 实时预览舞台：帧差来自 player 外框噪声，不可信。用"真的渲染了元素"代替。
                 report.add(
                     "两个时间点画面不同（seek 真的在换帧）",
                     rendered > 0,
-                    f"rendered_elements={rendered}（活舞台以「渲染了多少元素」替代像素帧差）",
+                    f"rendered_elements={rendered}（实时预览舞台以「渲染了多少元素」替代像素帧差）",
                     "composition 没有建出 DOM（见上一条时间轴断言）",
                 )
             elif len(seeks) >= 2:
@@ -442,7 +442,7 @@ def run(project: Path, points: list[float], keep_host: bool, verbose: bool) -> i
                 if len(sigs) == 2 and all(sigs):
                     delta = sum(abs(a - b) for a, b in zip(*sigs)) / len(sigs[0])
                 else:
-                    # 活舞台拿不到 canvas（跨 iframe），退回两帧截图的像素差
+                    # 实时预览舞台拿不到 canvas（跨 iframe），退回两帧截图的像素差
                     a = tmp / f"at-{seeks[0]}.png"
                     b = tmp / f"at-{seeks[1]}.png"
                     if a.exists() and b.exists():
@@ -495,9 +495,9 @@ def run(project: Path, points: list[float], keep_host: bool, verbose: bool) -> i
                 for c in (stage_audio or {}).get("usable", [])
             ]
             if page_level:
-                source = "页面级口播通道（" + " / ".join(c["name"] for c in voice_unmuted) + "）" + (" + 活舞台内音轨" if comp_level else "")
+                source = "页面级口播通道（" + " / ".join(c["name"] for c in voice_unmuted) + "）" + (" + 实时预览舞台内音轨" if comp_level else "")
             elif comp_level:
-                source = "活舞台内音轨：" + "；".join(usable_detail[:2])
+                source = "实时预览舞台内音轨：" + "；".join(usable_detail[:2])
             else:
                 source = ""
 
@@ -514,8 +514,8 @@ def run(project: Path, points: list[float], keep_host: bool, verbose: bool) -> i
                 report.add(
                     "有声音且未被静音",
                     False,
-                    f"缺少人声口播未静音通道：页面级={audio_state.get('channels')}；活舞台内={(stage_audio or {}).get('channels')}",
-                    "查 build_review.py 音轨发现（voice_polish / audio_mix）与活舞台口播回退路由",
+                    f"缺少人声口播未静音通道：页面级={audio_state.get('channels')}；实时预览舞台内={(stage_audio or {}).get('channels')}",
+                    "查 build_review.py 音轨发现（voice_polish / audio_mix）与实时预览舞台口播回退路由",
                 )
 
             page.screenshot(path=str(tmp / "page.png"))
@@ -530,7 +530,7 @@ def run(project: Path, points: list[float], keep_host: bool, verbose: bool) -> i
             if verbose or not item["ok"]:
                 print(f"{'✓' if item['ok'] else '✗'} {item['name']} — {item['detail']}")
         if not verbose and all(c["ok"] for c in report.checks):
-            print(f"✓ 审阅页可播可听（channel={channel}，截图在 {tmp}）")
+            print(f"✓ 审阅面可播可听（channel={channel}，截图在 {tmp}）")
 
     result = {
         "ok": report.ok,

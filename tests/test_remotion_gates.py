@@ -25,7 +25,6 @@ import film  # noqa: E402
 import remotion_gates  # noqa: E402
 import remotion_runtime  # noqa: E402
 import remotion_stage  # noqa: E402
-import remotion_svg_scene  # noqa: E402
 import render_gate  # noqa: E402
 import state_fingerprint  # noqa: E402
 from _edl import edl_digest  # noqa: E402
@@ -739,32 +738,13 @@ export const STEPS = {
             # 3) explicit_remotion missing Root.tsx returns (None, None) instead of blindly returning "remotion"
             self.assertEqual(remotion_stage.detect_motion_engine(hf_proj, explicit_remotion=str(root / "nonexistent")), (None, None))
 
-            # 4) SVG importer disambiguates colliding stems & asset basenames and wraps ET.ParseError
-            svg_proj = root / "svg_proj"
-            d1, d2 = root / "s1", root / "s2"
-            (d1 / "a").mkdir(parents=True)
-            (d1 / "b").mkdir(parents=True)
-            d2.mkdir(parents=True)
-            (d1 / "a" / "logo.png").write_bytes(b"pngA")
-            (d1 / "b" / "logo.png").write_bytes(b"pngB")
-            (d1 / "slide.svg").write_text(
-                '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
-                '<image href="a/logo.png"/><image href="b/logo.png"/></svg>',
-                encoding="utf-8",
+            # 4) Retired static SVG importer module & subcommand are gone
+            self.assertFalse((INTERNAL / "remotion_svg_scene.py").exists())
+            retired_cli = subprocess.run(
+                [sys.executable, str(FILM_SCRIPT), "import-svg", str(rem_proj), "--source", str(rem_proj)],
+                capture_output=True, text=True, check=False,
             )
-            (d2 / "slide.svg").write_text(
-                '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="10" height="10"/></svg>',
-                encoding="utf-8",
-            )
-            imp_res = remotion_svg_scene.import_svg_pages_to_remotion(svg_proj, [d1, d2])
-            self.assertEqual(len({s["key"] for s in imp_res["slides"]}), 2)
-            copied_logos = list((svg_proj / "remotion" / "public" / "assets" / "pages" / "slide").glob("logo*.png"))
-            self.assertEqual(len(copied_logos), 2)
-
-            bad_svg = root / "bad.svg"
-            bad_svg.write_text("<svg><broken", encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "bad\\.svg"):
-                remotion_svg_scene.import_svg_pages_to_remotion(root / "svg_err", [bad_svg])
+            self.assertNotEqual(retired_cli.returncode, 0)
 
 
 if __name__ == "__main__":

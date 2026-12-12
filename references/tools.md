@@ -15,7 +15,7 @@
 | **Visual Soundscape（画面声景）** | `helpers/sound_design.py {build\|verify\|make-sfx} -s "<storyboard.json>" -v "<人声WAV>" -o "<soundscape.wav>"` | 消费 `storyboard.json` 生成动效音效与筛分闪避底噪（含 `--preview-variants` 对照轨）并过响度门禁 |
 | **语义字幕** | `helpers/srt_export.py "<edit>" {--prepare\|--lock\|--build\|--check}` | Article-First 字幕准备、锁定全文、对齐词契约生成 `captions.json` / `subtitles.srt` 与校验 |
 | **统一时间轴** | `helpers/timeline_derive.py "<edit>"` | 由 EDL + 锁定字幕（可选 `--grouping` / `--alignment`）派生项目根 `timeline/timeline.json` |
-| **执行分镜与 Look-Dev** | `helpers/film.py {init\|verify\|summary\|lookdev\|proxy\|import-svg} "<project>"` | 校验 `storyboard.json`（含 5 秒防重）、生成 `summary`、过 `lookdev` 样镜门禁、出 `proxy` 与将静态 SVG 包装为 Remotion 场景 |
+| **执行分镜与 Look-Dev** | `helpers/film.py {init\|verify\|summary\|lookdev\|proxy} "<project>"` | 校验 `storyboard.json`（含 5 秒防重）、生成 `summary`、过 `lookdev` 样镜门禁与出实机演示 `proxy` |
 | **版式画框** | `helpers/frame.py resolve "<project>"` | 横/竖屏画幅、人物孔位与安全区唯一几何真源解析 |
 | **统一画面体检** | `helpers/check_visual.py "<project>"` | 统一画面环境、`实时预览桥`、Remotion 质量门禁、Canvas/SVG 安全区与像素检查入口 |
 | **工程审阅构建** | `helpers/review.py "<project>"` | 构建横竖屏自适应逐画面审阅面（启动`实时预览桥` + `typecheck,sync` + 声景试听开关）、校验 Playable 判据并准备`审阅面（Review Surface）` |

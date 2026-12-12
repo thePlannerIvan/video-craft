@@ -40,7 +40,7 @@ PREVIOUS_DIR = ".previous"
 # 其余记录按 `chapterId` 折成 `feedback/<chapterId>.jsonl`（见 record_filename）。
 STORYBOARD_FILE = "storyboard.jsonl"
 OVERALL_FILE = "overall.jsonl"
-# 审阅页必须带的宿主注入点。**这是那个守卫在新世界里的形状**：
+# 审阅面必须带的宿主注入点。**这是那个守卫在新世界里的形状**：
 # 旧世界它认 `fetch("/api/feedback"`（页面能不能把意见送进文件），
 # 新世界页面不再自己 POST，能送进文件的唯一方式是被宿主 serve 时注入桥 ——
 # 所以判据是「有没有留注入点」。它同时挡住两种过期的副本：
@@ -157,7 +157,7 @@ def check_project(project: Path) -> list[str]:
     page = project / PAGE_REL
     if not page.is_file():
         problems.append(
-            f"缺少审阅页 {page}——先把 visual/assets/review-page-template.html "
+            f"缺少审阅面 {page}——先把 visual/assets/review-page-template.html "
             "复制到 <project>/review/index.html（见 references/review-and-delivery.md）"
         )
     elif PAGE_BRIDGE_MARKER not in page.read_text(encoding="utf-8", errors="replace"):
@@ -165,12 +165,12 @@ def check_project(project: Path) -> list[str]:
         # 页面看起来好好的、按保存什么都没有。整页拒绝，并说清是哪一种过期。
         if LEGACY_SAVE_MARKER in page.read_text(encoding="utf-8", errors="replace"):
             problems.append(
-                f"{page} 是直存时代的审阅页（自己 POST 到已退役的 /api/feedback）——"
+                f"{page} 是直存时代的审阅面（自己 POST 到已退役的 /api/feedback）——"
                 "重新复制 visual/assets/review-page-template.html 覆盖它"
             )
         else:
             problems.append(
-                f"{page} 是剪贴板时代的审阅页（只写剪贴板，连不上审阅宿主）——"
+                f"{page} 是剪贴板时代的审阅面（只写剪贴板，连不上审阅宿主）——"
                 "重新复制 visual/assets/review-page-template.html 覆盖它"
             )
     data_path = project / 'review/review_data.json'

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""静态断言：Remotion 4 工程能否进审阅页活舞台（不启动浏览器）。
+"""静态断言：Remotion 4 工程能否进审阅面实时预览舞台（不启动浏览器）。
 
 退出 0 = 没有 error（warning 不影响放行）；退出 1 = 至少一条 error；
 退出 2 = 找不到 remotion 工程。
@@ -138,7 +138,7 @@ def _inspect_remotion(root: Path, remotion_dir: Path) -> Report:
         report.add(
             "media-budget",
             False,
-            f"{len(big)} 个 remotion 内媒体超过活舞台单件预算 {LIVE_STAGE_ASSET_MB:.0f}MB：{sample}",
+            f"{len(big)} 个 remotion 内媒体超过实时预览舞台单件预算 {LIVE_STAGE_ASSET_MB:.0f}MB：{sample}",
             hint="建议保持公共媒体轻量或走 review/proxies/",
             level="warning",
         )
@@ -170,7 +170,7 @@ def print_report(report: Report) -> None:
         rel_comp = report.comp.relative_to(report.project)
     except ValueError:
         pass
-    print(f"活舞台契约检查 · {report.project}")
+    print(f"实时预览舞台契约检查 · {report.project}")
     print(f"  remotion = {rel_comp}")
     for check in report.checks:
         mark = "✓" if check["ok"] else ("!" if check["level"] == "warning" else "×")
@@ -189,7 +189,7 @@ def print_report(report: Report) -> None:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(
-        description="静态断言 Remotion 工程是否符合审阅页活舞台契约（不启动浏览器）",
+        description="静态断言 Remotion 工程是否符合审阅面实时预览舞台契约（不启动浏览器）",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="退出码：0 无 error；1 有 error；2 找不到 Remotion 工程。")
     ap.add_argument("project", help="项目根（也可以是 edit/ 或 remotion/）")

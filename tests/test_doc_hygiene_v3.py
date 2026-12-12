@@ -19,6 +19,7 @@ def _active_docs() -> dict[str, str]:
         if p.name == "gotchas-index.md":
             continue
         paths.append(p)
+    paths.extend(sorted((ROOT / "docs" / "adr").glob("*.md")))
     return {str(p.relative_to(ROOT)): p.read_text(encoding="utf-8") for p in paths if p.is_file()}
 
 
@@ -64,6 +65,19 @@ class DocHygieneV3Tests(unittest.TestCase):
             "keyframe-svg",
             "生产模式",
             "三选一",
+            "import-svg",
+            "remotion_svg_scene",
+            "StaticSvgReference",
+            "--route video",
+            "pages/*.svg",
+            "_internal/02_svg_source",
+            "高频防线",
+            "渲染闸门",
+            "审阅闸门",
+            "活舞台",
+            "审阅页",
+            "项目身份证",
+            "全片型通用",
         )
         hits: list[str] = []
         for rel, text in docs.items():
@@ -161,8 +175,9 @@ class DocHygieneV3Tests(unittest.TestCase):
                 self.assertIn(marker, text, f"{rel} missing v3 CLI/capability marker `{marker}`")
 
         tools_md = docs["references/tools.md"]
-        for marker in ("lookdev", "summary", "import-svg", "make-sfx", "--help"):
+        for marker in ("lookdev", "summary", "make-sfx", "--help"):
             self.assertIn(marker, tools_md, f"references/tools.md missing v3 CLI subcommand/marker `{marker}`")
+        self.assertNotIn("import-svg", tools_md)
         self.assertRegex(
             tools_md,
             r"兼容[^\n]*audio_fix\.py",
@@ -193,7 +208,19 @@ class DocHygieneV3Tests(unittest.TestCase):
         )
         for marker in ("storyboard.json", "Look-Dev", "podcast-warm", "--debreath", "sound_design.py", "-14.2..-13.4 LUFS"):
             self.assertIn(marker, blob, f"evals.json missing v3 marker `{marker}`")
-        for retired in ("pure-talking", "footage-montage", "keyframe-svg", "生产模式", "三选一"):
+        for retired in (
+            "pure-talking",
+            "footage-montage",
+            "keyframe-svg",
+            "生产模式",
+            "三选一",
+            "import-svg",
+            "StaticSvgReference",
+            "活舞台",
+            "渲染闸门",
+            "审阅闸门",
+            "高频防线",
+        ):
             self.assertNotIn(retired, blob, f"evals.json active prompt/must_do contains retired `{retired}`")
         run_evals = ROOT / "evals" / "run_evals.py"
         proc = subprocess.run([sys.executable, str(run_evals)], capture_output=True, text=True)

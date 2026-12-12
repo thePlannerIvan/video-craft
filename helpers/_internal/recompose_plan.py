@@ -2,8 +2,8 @@
 """Recompose build mode: line-level visual budget + project config.
 
 This is an **internal build mode**, not a user-facing route. The human workflow is
-unchanged: approve the board in planners-board, record, then review the film. The only
-difference is that the approved board is a reference the agent may re-compose.
+unchanged: record, build engineering preview, then review the film. The only
+difference is that line-level visual density proposals may be tracked in `recompose/`.
 
 Artifacts:
   recompose.json            mode marker + draft/composition/person/caption facts
@@ -164,7 +164,7 @@ def init_project(project: Path, args) -> dict:
         "captionSafe": caption_safe,
         "canvas": canvas,
         "board": args.board or None,
-        "note": "board 是 planners-board 批准过的视觉参考；final film 允许重排。",
+        "note": "board 为可选历史视觉参考；工程态允许按口播重排。",
     }
     write_json(cfg_path, cfg)
     write_json(lines_path, {

@@ -228,7 +228,7 @@ class SkillRepoHygieneTests(unittest.TestCase):
     def test_no_retired_script_imports_or_invocations(self):
         """Active helpers must not import or invoke retired v3.2 scripts/assets."""
         retired_modules = (
-            "auto_choreography", "import_svg_page", "encode_transparent",
+            "auto_choreography", "import_svg_page", "remotion_svg_scene", "stage_deliver", "encode_transparent",
             "snapshot_input", "check_alpha", "check_overlay", "preview_layers",
             "render_layer", "measure_offset", "mirror_edl", "check_motion",
             "check_motion_targets", "check_render_env", "check_render_fidelity",
@@ -237,6 +237,7 @@ class SkillRepoHygieneTests(unittest.TestCase):
         )
         retired_files = (
             "auto_choreography.py", "generate-composition.py", "import_svg_page.py",
+            "remotion_svg_scene.py", "stage_deliver.py",
             "align-visual-plan.py", "encode_transparent.py", "snapshot_input.py",
             "svg-anim-engine.js", "composition-embed-bridge.js", "composition-studio-hook.js",
             "gsap-3.14.2.min.js", "poster.html", "check_alpha.py", "check_overlay.py",
@@ -246,6 +247,14 @@ class SkillRepoHygieneTests(unittest.TestCase):
             "studio_notes.py", "export_video.py", "check_montage.py", "montage.py",
             "planners_modules_install.py",
         )
+        for retired_file in ("remotion_svg_scene.py", "stage_deliver.py"):
+            self.assertFalse((ROOT / "helpers" / "_internal" / retired_file).exists(), f"已退役模块仍存在: {retired_file}")
+        self.assertFalse((ROOT / "manifest.json").exists(), "陈旧根级 manifest.json 必须清理移除")
+        self.assertFalse((ROOT / "uv.lock").exists(), "陈旧根级 uv.lock 必须清理移除")
+        pyproject_text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertIn('name = "video-craft"', pyproject_text)
+        for stale_tok in ("video-use", "manim", "Claude Code", "HyperFrames"):
+            self.assertNotIn(stale_tok, pyproject_text)
         import_re = re.compile(
             r"^\s*(?:import|from)\s+(?:" + "|".join(re.escape(m) for m in retired_modules) + r")\b"
         )

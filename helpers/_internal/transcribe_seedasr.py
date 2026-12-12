@@ -15,7 +15,7 @@ Usage:
   python3 helpers/_internal/transcribe_seedasr.py <video> <edit_dir>    # 位置参数（旧调用）
 
 Requirements:
-  - Node.js 22+ and the `ws` npm package (npm install ws) in the video-use repo
+  - Node.js 22+ and the `ws` npm package (npm install ws) in the video-craft repo
     (or anywhere node can resolve it).
   - Credentials of your own in <repo>/.env (speech console, old-style):
       DOUBAO_APP_ID=<your speech-console AppID>

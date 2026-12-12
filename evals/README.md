@@ -41,5 +41,5 @@ python3 evals/run_evals.py     # 从 Skill 根跑；退码 0 = 全过，1 = 有�
 
 1. 一条用例只压一个判断，`prompt` 写成作者真的会说的话；
 2. `must_do` / `must_not_do` 写成**可观察的动作**：跑到哪个命令、写了哪个字段、停在哪一步；
-3. 写清终点是审阅页还是交付件——`edit/_engineering/` 是审阅素材，`成品/` 才是交付件；
+3. 写清终点是审阅面还是交付件——`edit/_engineering/` 是审阅素材，`成品/` 才是交付件；
 4. 跑 `python3 evals/run_evals.py`，确认路线与话题矩阵都满足下限。

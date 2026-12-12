@@ -10,7 +10,7 @@ description: 视频剪辑与工程制作：词级粗剪与语义字幕、定稿�
 ## OKR 与职责边界
 
 - **核心目标（O）**：完成声音处理、逐字粗剪、实测`统一时间轴`、语义字幕、实拍/动效/录屏同轨制作、交互审阅返修与交付核验。核心顺序是**先定剪点、再定画面时间**，剪点变动后立即重派生时间轴、字幕与审阅快照。
-- **上游与宿主边界**：上游口播定稿与可选风格包（`script.md`、`visual-brief.md`、`handoff-context.md` 与`风格卡（Style Card）`）提供内容与审美起点（改核心主张或重录回上游口播阶段）；[Planners Board](https://github.com/thePlannerIvan/planners-board) 负责按需静态参考页与 PPTX/PDF 导出；[`planners-review-core`](https://github.com/thePlannerIvan/planners-review-core) 提供双宿主`审阅接缝（Review Seam）`。
+- **上游与宿主边界**：上游口播定稿与可选风格包（`script.md`、`visual-brief.md`、`handoff-context.md` 与`风格卡（Style Card）`）提供内容与审美起点（改核心主张或重录回上游口播阶段）；本 Skill 与静态幻灯片画布正交解耦（零跨仓静态 SVG 导入，动效统一由 Remotion 4 原生构建）；[`planners-review-core`](https://github.com/thePlannerIvan/planners-review-core) 提供双宿主`审阅接缝（Review Seam）`。
 - **审阅批注与导出授权分离**：每轮默认终点是可播放的工程`审阅面（Review Surface）`（`edit/_engineering/**` 为可重渲审阅素材）；写入 `成品/**` 必须经创作者明确指令导出并通过导出授权门禁，完整规则见 [review-and-delivery.md](references/review-and-delivery.md)「3. 按段分流交付、分轨三件套与导出授权」。
 
 ## 常见来料起点与重入路由
@@ -34,7 +34,7 @@ description: 视频剪辑与工程制作：词级粗剪与语义字幕、定稿�
 | **固定底座 · 剪口播（第 3–6 步）** | `stage_cut.py`、`audio_mix.py`、`srt_export.py`、`timeline_derive.py` | 词级剪辑、逐字剪辑台、**Voice Polish**（`podcast-warm` 含向量化 `--debreath`）、语义字幕与`统一时间轴` | [stages.md](references/stages.md)、[captions-and-audio.md](references/captions-and-audio.md) |
 | **独立画框（第 1–2 步）** | `frame.py`（`resolve`） | 唯一横/竖屏、舞台安全区与人物孔位几何真源，独立于风格与画面模块 | [intake-and-frames.md](references/intake-and-frames.md) |
 | **可选模块 · `footage`（第 7 步）** | `film.py`、`storyboard.json`、`check_visual.py` | 素材清单扫描、5 秒复用防重与分镜切片；审阅挂轻代理、交付直切原片 | [montage-route.md](references/montage-route.md)、[visual-checks.md](references/visual-checks.md) |
-| **可选模块 · `motion`（第 7 步）** | `remotion_runtime.py`、`film.py`、`check_visual.py` | 唯一主动效引擎 **Remotion 4**（`共享 Remotion 运行环境`）；无参考页先过 **Look-Dev**；SVG 走 `import-svg` | [remotion-engine.md](references/remotion-engine.md)、[visual-grammar.md](references/visual-grammar.md)、[visual-checks.md](references/visual-checks.md) |
+| **可选模块 · `motion`（第 7 步）** | `remotion_runtime.py`、`film.py`、`check_visual.py` | 唯一主动效引擎 **Remotion 4**（`共享 Remotion 运行环境`）；全片编码前先过 **Look-Dev** 样镜定调 | [remotion-engine.md](references/remotion-engine.md)、[visual-grammar.md](references/visual-grammar.md)、[visual-checks.md](references/visual-checks.md) |
 | **可选模块 · `screen-demo`（第 7 步）** | `film.py proxy`、`check_visual.py`、`deliver.py` | 审阅挂轻代理，交付直切高清原录屏（开清晰文字保护）并守卫静态资产区 | [visual-grammar.md](references/visual-grammar.md)、[visual-checks.md](references/visual-checks.md) |
 | **可选声景 · 声景双轨（第 7 步）** | `sound_design.py`（`build` / `verify`） | 消费 `storyboard.json` 生成 **Visual Soundscape** 起伏声景与闪避底噪 | [captions-and-audio.md](references/captions-and-audio.md) |
 | **审阅与交付（第 8–10 步）** | `review.py`、`review_inbox.py`、`deliver.py` | 双工作台`实时预览桥`与`审阅批注与导出授权分离`；获准后默认输出`分轨三件套（人物成片 / 画面成片 / 字幕）` | [review-and-delivery.md](references/review-and-delivery.md)、[visual-timeline.md](references/visual-timeline.md)、[visual-checks.md](references/visual-checks.md)、[preferences.md](references/preferences.md) |

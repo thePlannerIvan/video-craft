@@ -654,14 +654,16 @@ class ReviewFixesIntegrationTests(unittest.TestCase):
             )
             self.assertTrue(json.loads(vq_proc.stdout)["ok"])
 
-            # 4) review.resolve_review_mode & build_review -> picks final-cut & surfaces demoProxies
+            # 4) review.resolve_review_mode & build_review -> picks engineering recompose & surfaces demoProxies
             import review
-            self.assertEqual(review.resolve_review_mode(proj), "final-cut")
+            self.assertEqual(review.resolve_review_mode(proj), "recompose")
+            self.assertEqual(review.resolve_review_mode(proj, final_cut=True), "final-cut")
             br_proc = subprocess.run(
                 [sys.executable, str(INTERNAL / "build_review.py"), str(proj), "--mode", "auto", "--slices", "off"],
                 capture_output=True, text=True, check=True,
             )
             rev_data = json.loads((proj / "review" / "review_data.json").read_text(encoding="utf-8"))
+            self.assertEqual(rev_data["buildMode"], "recompose")
             self.assertEqual(len(rev_data["media"]["demoProxies"]), 1)
             self.assertEqual(rev_data["media"]["demoProxies"][0]["proxy"], "review/demo_proxies/D01.mp4")
 

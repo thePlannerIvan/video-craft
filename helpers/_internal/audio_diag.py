@@ -202,7 +202,7 @@ def main() -> None:
         try:
             _chart(args.inputs, args.chart)
         except ImportError:
-            print("--chart needs matplotlib (video-use venv has it)", file=sys.stderr)
+            print("--chart needs matplotlib (video-craft venv has it)", file=sys.stderr)
 
 
 def _chart(inputs: list[Path], out: Path) -> None:

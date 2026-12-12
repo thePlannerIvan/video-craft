@@ -23,12 +23,12 @@ Usage
 
 Rendered sources
 ----------------
-  * `<dir>/visual/**/*.html`                 — composition text nodes
-  * `<dir>/*.html`                           — the same, at project root
-  * `<dir>/_internal/02_svg_source/**/*.svg` — 做画面 gives the video route its
-    pictures here. Before this directory was scanned, a project whose pictures
-    all came from there got a green light while nothing was checked.
-  * `--caption`                              — PIL 花字 passed on the command line
+  * `<dir>/visual/**/*.html`  — composition text nodes
+  * `<dir>/*.html`            — the same, at project root
+  * `<dir>/remotion/**/*.svg` — SVG assets inside native Remotion scenes
+  * `<dir>/visual/**/*.svg`   — SVG assets inside visual compositions
+  * `<dir>/*.svg`             — root-level SVG assets
+  * `--caption`               — PIL 花字 passed on the command line
 
 Declaration (`--plan`, read-only)
 ---------------------------------
@@ -84,7 +84,7 @@ def _pattern(word: str) -> str:
     return re.escape(word)
 
 
-# 画面只放内容，不放「制作过程的话」——这张表是本闸门自己的判定依据。
+# 画面只放内容，不放「制作过程的话」——这张表是本门禁自己的判定依据。
 # 上游把某个产物改叫什么，与本表无关：一条规则说的是「这句话在讲怎么做的」，
 # 不是「上游管它叫这个名字」。所以它既不会被改名悄悄关掉，也不替上游背书。
 BLOCKING_RULES: list[tuple[str, str, str]] = [
@@ -111,7 +111,7 @@ BLOCKING_RULES: list[tuple[str, str, str]] = [
 
 # 只报不拦：这五个词在别的题材里是正当代词 —— 印刷样张、软件预览、写作草稿、
 # 编辑审阅、市场缺口。没有任何匹配式能把这两种意思分开，所以它们进报告、不进
-# 判定：闸门只拦「在任何风格里都是缺陷」的东西。要安静，用 `--allow`。
+# 判定：门禁只拦「在任何风格里都是缺陷」的东西。要安静，用 `--allow`。
 ADVISORY_RULES: list[tuple[str, str, str]] = [
     ("样张", _pattern("样张"), "工作流"),
     ("预览", _pattern("预览"), "工作流"),
@@ -131,16 +131,14 @@ SVG_META = re.compile(r"<(title|desc)\b.*?</\1>", re.S | re.I)
 # 过程材料的结构标记：任一条命中即跳过。认出的是「这一页会做什么」，不是名字。
 PROCESS_MARKER = ".process-material"
 SELF_MARK = re.compile(r"<!--\s*process-material\s*-->|data-process-material", re.I)
-# 审阅页会把作者反馈交给宿主，画面不会 —— 这是本 skill 自己已经在用的判据。
-# 三种形状都算审阅页，旧的那两种留着认历史产物：
-#   · `{{REVIEW_BRIDGE}}` —— 现在的审阅页：留一个注入点，由 planners-review-core 的宿主
+# 审阅面会把作者反馈交给宿主，画面不会 —— 这是本 skill 自己已经在用的判据。
+# 三种形状都算审阅面，旧的那两种留着认历史产物：
+#   · `{{REVIEW_BRIDGE}}` —— 现在的审阅面：留一个注入点，由 planners-review-core 的宿主
 #     在 serve 时换成桥（`visual_review_feedback.py` 的守卫也认它）
 #   · `/__review/` —— 桥连上之后的说话路径
 #   · `/api/feedback`、`/api/save` —— 直存时代自己 POST 的副本（服务已退役）
 FEEDBACK_ENDPOINTS = ("{{REVIEW_BRIDGE}}", "/__review/", "/api/feedback", "/api/save")
-
-# 做画面那一步把画面写成这里的 SVG；视频路线的画面只能从这里来。
-SVG_SOURCE_DIR = ("_internal", "02_svg_source")
+_EXCLUDED_SVG_PARTS = frozenset({"node_modules", "_render", "renders", "out", "build", ".git", ".cache"})
 
 # `must_show` 里用这个前缀标出「这一条是要原样上屏的字」；没标的只是在说画面要
 # 表达什么。`exact_labels` 不用这个前缀 —— 它整条就是字。
@@ -180,7 +178,7 @@ def process_material(path: Path, root: Path, body: str) -> str | None:
         return "页面自述为过程材料"
     for endpoint in FEEDBACK_ENDPOINTS:
         if endpoint in body:
-            return f"审阅页（会把反馈回传 {endpoint}）"
+            return f"审阅面（会把反馈回传 {endpoint}）"
     return None
 
 
@@ -276,7 +274,16 @@ def main() -> int:
     advisory = compile_advisory()
 
     html_files = sorted(list(root.glob("visual/**/*.html")) + list(root.glob("*.html")))
-    svg_files = sorted(root.joinpath(*SVG_SOURCE_DIR).glob("**/*.svg"))
+    svg_candidates: dict[Path, Path] = {}
+    for pattern in ("remotion/**/*.svg", "visual/**/*.svg", "*.svg"):
+        for p in root.glob(pattern):
+            if not p.is_file():
+                continue
+            rel_parts = p.relative_to(root).parts
+            if _EXCLUDED_SVG_PARTS.intersection(rel_parts):
+                continue
+            svg_candidates[p.resolve()] = p
+    svg_files = sorted(svg_candidates.values())
 
     surface: list[tuple[str, str]] = []        # (source, text) — 真的会画出来的字
     skipped: list[tuple[str, str]] = []        # (path, reason)

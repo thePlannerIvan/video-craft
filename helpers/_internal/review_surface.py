@@ -8,12 +8,12 @@
   2. 建文档 → 交给模组落盘并校验；
   3. 起/复用/停宿主 —— 直接调模组，本文件**不再实现**（曾经和 ppt-hell 各一份，已经漂移过：
      僵尸判据、SIGKILL 升级）；
-  4. `open_review` 里那点**业务前置**：审阅页与时间轴在不在（`check_project`），以及
+  4. `open_review` 里那点**业务前置**：审阅面与时间轴在不在（`check_project`），以及
      `--surface-only` 这个 CLI 开关。
 
-`dir` 为什么是项目根：审阅页在 `<project>/review/index.html`，而它读的时间轴在
+`dir` 为什么是项目根：审阅面在 `<project>/review/index.html`，而它读的时间轴在
 `<project>/timeline/timeline.json`。这两处的最近公共祖先是项目根，所以 `dir` 只能取项目根 ——
-把审阅页搬进项目根或把时间轴复制进 `review/` 都会改动既有的 `review/` 目录约定（见
+把审阅面搬进项目根或把时间轴复制进 `review/` 都会改动既有的 `review/` 目录约定（见
 `references/architecture.md` 6.4），不在这一轮里做。宿主仍然做包含性校验。
 
 **页面里所有 `rel` 都相对 `dir`（＝项目根）**；`review-surface.json` 里声明的路径（含 `watch`）
@@ -119,7 +119,7 @@ def open_review(root, port=0, open_browser=True, surface_only=False):
       · 默认 —— **没有那个工具时走这条**：起无插件宿主（`serve-review.mjs`）并打开浏览器。
     """
     root = Path(root)
-    # 业务前置：审阅页与时间轴在不在。缺了就别起宿主 —— 不给人一个存不进去的页面。
+    # 业务前置：审阅面与时间轴在不在。缺了就别起宿主 —— 不给人一个存不进去的页面。
     problems = check_project(root)
     if problems:
         raise ValueError('现在还不能开审阅：\n  ' + '\n  '.join(problems))
@@ -142,7 +142,10 @@ def main(argv=None):
         description='视觉审阅面：写 review-surface.json，交给公共缝的宿主')
     parser.add_argument('project', help='视频项目目录（含 review/ timeline/）')
     parser.add_argument('--port', type=int, default=0, help='无插件宿主的端口（默认 0＝自动选）')
-    parser.add_argument('--no-open', action='store_true', help='不自动打开浏览器')
+    open_grp = parser.add_mutually_exclusive_group()
+    open_grp.add_argument('--open', dest='no_open', action='store_false', help='自动打开浏览器（默认）')
+    open_grp.add_argument('--no-open', dest='no_open', action='store_true', help='不自动打开浏览器')
+    parser.set_defaults(no_open=False)
     parser.add_argument('--surface-only', '--no-host', dest='surface_only', action='store_true',
                         help='只写并校验 surface，报出绝对路径，不起宿主（宿主有 review_open 工具时用这条）')
     args = parser.parse_args(argv)

@@ -1,7 +1,7 @@
 [project]
-name = "video-use"
-version = "0.1.0"
-description = "Conversation-driven video editor skill for Claude Code"
+name = "video-craft"
+version = "3.2.0"
+description = "Word-level rough cut, semantic captions, Remotion motion & split-track video production skill"
 license = { file = "LICENSE" }
 requires-python = ">=3.9"
 dependencies = [
@@ -13,7 +13,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-animations = ["manim"]
 mlx = ["mlx-whisper"]  # local transcription fallback (transcribe.py --backend mlx)
 
 [build-system]

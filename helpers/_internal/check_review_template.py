@@ -194,7 +194,7 @@ def s6_step_click_plays(html: str) -> list[str]:
     if "compVid.currentTime" in body and "compVid.play()" not in body:
         return ["selectAndPlayStep() seek 了成片播放器却未调用 compVid.play()"]
     if "liveStage.seek" in body and "liveStage.play()" not in body:
-        return ["selectAndPlayStep() seek 了活舞台却未调用 liveStage.play()"]
+        return ["selectAndPlayStep() seek 了实时预览舞台却未调用 liveStage.play()"]
     return []
 
 
@@ -554,7 +554,7 @@ def main() -> int:
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=2))
     else:
-        print(f"审阅页模板静态检查：{path}")
+        print(f"审阅面模板静态检查：{path}")
         for r in report["checks"]:
             if r["ok"]:
                 print(f"  ✓ {r['code']} {r['title']}")

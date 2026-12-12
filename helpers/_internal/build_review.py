@@ -99,10 +99,11 @@ DEFAULT_REVIEW_COPY_MB = 80.0
 # every use is reported, because guessing is how a full-length 720p copy named
 # `anim_preview.mp4` got picked as the "演示动画" track on the 图拉斯 project.
 _MEDIA_GUESSES = {
-    "speakerVideo": ["cut.mp4", "cut_subbed.mp4", "base_preview.mp4",
+    "speakerVideo": ["cut.mp4", "_engineering/cut.mp4", "_engineering/person_master.mp4",
+                     "cut_subbed.mp4", "base_preview.mp4",
                      "成品/01_口播视频_剪辑成片.mp4", "preview.mp4"],
     "previewVideo": ["成品/03_演示动画.mp4", "screen_final.mp4", "anim_preview.mp4"],
-    "compositeVideo": ["final.mp4", "screen_final.mp4", "preview.mp4"],
+    "compositeVideo": ["final.mp4", "_engineering/composite_preview.mp4", "screen_final.mp4", "preview.mp4"],
     "guideAudio": ["guide_audio.mp3", "guide_audio.mp3", "audio.wav",
                    "input/audio.mp3", "input/audio.wav"],
 }
@@ -173,23 +174,23 @@ def _resolve_live_stage(project_root: Path, notes: list, *,
     state = project_root / LIVE_STAGE_STATE
     if not state.is_file():
         if expected:
-            notes.append(f"没有 {LIVE_STAGE_STATE} —— 拿不到 Remotion 活舞台地址，"
+            notes.append(f"没有 {LIVE_STAGE_STATE} —— 拿不到 Remotion 实时预览舞台地址，"
                          "这一次审的不是当前 Remotion 工程。"
                          "要工程态审阅就先跑 helpers/_internal/live_stage.py <project>")
         return None
     try:
         doc = json.loads(state.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        notes.append(f"{LIVE_STAGE_STATE} 读不出来 —— 这一次不进活舞台，"
+        notes.append(f"{LIVE_STAGE_STATE} 读不出来 —— 这一次不进实时预览舞台，"
                      "重跑 helpers/_internal/live_stage.py <project> 可重建")
         return None
     url, server = doc.get("stageUrl"), doc.get("serverUrl")
     if not (doc.get("ok") and url and server):
         notes.append(f"{LIVE_STAGE_STATE} 内容不完整（缺 ok/stageUrl/serverUrl）—— "
-                     "这一次不进活舞台，重跑 helpers/_internal/live_stage.py <project> 可重建")
+                     "这一次不进实时预览舞台，重跑 helpers/_internal/live_stage.py <project> 可重建")
         return None
     if doc.get("engine") != "remotion":
-        notes.append(f"{LIVE_STAGE_STATE} 的引擎为 {doc.get('engine')!r}，已退休；仅支持 Remotion 活舞台")
+        notes.append(f"{LIVE_STAGE_STATE} 的引擎为 {doc.get('engine')!r}，已退休；仅支持 Remotion 实时预览舞台")
         return None
     meta_ok = False
     import urllib.error
@@ -201,8 +202,8 @@ def _resolve_live_stage(project_root: Path, notes: list, *,
     except (urllib.error.URLError, OSError, ValueError):
         meta_ok = False
     if not meta_ok:
-        notes.append(f"Remotion 活舞台服务 {server} 现在没有响应（{LIVE_STAGE_STATE} 是上一次会话留下的）"
-                     "—— 页面会退回静态舞台或合成成片。要看活舞台，"
+        notes.append(f"Remotion 实时预览舞台服务 {server} 现在没有响应（{LIVE_STAGE_STATE} 是上一次会话留下的）"
+                     "—— 页面会退回静态舞台或合成成片。要看实时预览舞台，"
                      "先跑 helpers/_internal/live_stage.py <project>")
         return None
     return {
@@ -313,11 +314,11 @@ def resolve_review_media(project_root: Path, edit_dir: Path, *,
     has_motion_stage = (engine == "remotion")
     media["liveStage"] = _resolve_live_stage(project_root, notes, expected=has_motion_stage)
 
-    # 有动效工程却没有活舞台：降级本身可以接受，**无声**降级不行。
+    # 有动效工程却没有实时预览舞台：降级本身可以接受，**无声**降级不行。
     if media["liveStage"] is None and has_motion_stage:
-        notes.append("**这一版审阅没有活舞台**：页面会退回静态舞台/成片，审的不是当前动效源。"
-                     "要看活舞台：先跑 helpers/_internal/live_stage.py <project>，再重建审阅。")
-        print("  ! 这个工程有动效定义，但没有活舞台 —— 这一版审的不是当前合成，"
+        notes.append("**这一版审阅没有实时预览舞台**：页面会退回静态舞台/成片，审的不是当前动效源。"
+                     "要看实时预览舞台：先跑 helpers/_internal/live_stage.py <project>，再重建审阅。")
+        print("  ! 这个工程有动效定义，但没有实时预览舞台 —— 这一版审的不是当前合成，"
               "先跑 helpers/_internal/live_stage.py 再重建（详见 review_data.json 的 mediaNotes）")
 
     if declared_at is not None and declared:
@@ -502,13 +503,15 @@ def build_density(project_root: Path, beats: list, captions: list) -> dict:
 
 
 def resolve_build_mode(project_root: Path, *, final_cut: bool = False) -> str:
-    """审阅页用哪种构建模式：recompose（活舞台工程态）、final-cut（成片态）或 retired page。"""
+    """审阅面用哪种构建模式：recompose（工程态预览）、final-cut（成片态）或 retired page。"""
     import remotion_stage
     engine, _engine_dir = remotion_stage.detect_motion_engine(project_root)
+    if final_cut and engine != "remotion" and not recompose_plan.enabled(project_root):
+        return "final-cut"
     if recompose_plan.enabled(project_root):
         return "recompose"
     if (project_root / "storyboard.json").is_file() or (project_root / "edit" / "storyboard.json").is_file():
-        return "recompose" if engine == "remotion" else "final-cut"
+        return "recompose"
     if engine == "remotion":
         return "recompose"
     if final_cut:
@@ -798,7 +801,7 @@ def build_review_data(project_root: Path, edit_dir: Path, requested_mode: str = 
         try:
             path.relative_to(project_root)
         except ValueError:
-            raise ValueError(f"SVG 在审阅目录之外：{path}；审阅页只供应项目内资产。")
+            raise ValueError(f"SVG 在审阅目录之外：{path}；审阅面只供应项目内资产。")
         watched.append(path)
         scene_assets[key] = {}
         tree = ET.fromstring(svg_map[key])
@@ -900,7 +903,7 @@ def build_review_data(project_root: Path, edit_dir: Path, requested_mode: str = 
             "speakerVideo": speaker_video_rel,
             "previewVideo": preview_video_rel,
             "compositeVideo": composite_video_rel,
-            # 活 composition 的入口（审阅页据此直接演工程态的源）。这份白名单是手写的，
+            # 活 composition 的入口（审阅面据此直接演工程态的源）。这份白名单是手写的，
             # 新字段不会自己进来 —— 加字段时这里和 resolve_review_media 要同时改。
             "liveStage": media.get("liveStage"),
             "transcriptSurface": (os.path.relpath(edit_dir / "edl_review_surface.json", project_root)
@@ -1057,9 +1060,9 @@ def main():
     parser.add_argument("--mode", choices=["auto", "composite", "speaker_only", "animation_only"],
                         default="auto", help="审阅模式（默认 auto 自动识别）")
     parser.add_argument("--allow-static", action="store_true",
-                        help="允许在没有活舞台时仍构建（默认拒绝：有 Remotion 工程却审成片是流程错误）")
+                        help="允许在没有实时预览舞台时仍构建（默认拒绝：有 Remotion 工程却审成片是流程错误）")
     parser.add_argument("--final-cut", action="store_true",
-                        help="只有渲好的成片的项目：按成片态构建审阅页")
+                        help="只有渲好的成片的项目：按成片态构建审阅面")
     args = parser.parse_args()
 
     project_root, edit_dir = resolve_project_paths(Path(args.project))
@@ -1077,15 +1080,15 @@ def main():
                              slices=args.slices, final_cut=args.final_cut)
 
     if data["buildMode"] == "page":
-        print("✗ 旧十步审阅页（page 模式）已退休。审阅页仅支持活舞台工程态或成片态（--final-cut）。", file=sys.stderr)
+        print("✗ 旧十步审阅面（page 模式）已退休。审阅面仅支持实时预览舞台工程态或成片态（--final-cut）。", file=sys.stderr)
         sys.exit(2)
 
-    # 有 composition 却没有活舞台 = 审的不是当前合成。静默退回成片态是流程错误：
+    # 有 composition 却没有实时预览舞台 = 审的不是当前合成。静默退回成片态是流程错误：
     # 作者会对着一个“看起来正常”的页面提意见。默认拒绝，只留显式降级。
     import remotion_stage
     engine, _engine_dir = remotion_stage.detect_motion_engine(project_root)
     if engine == "remotion" and not data["media"].get("liveStage") and not args.allow_static:
-        print("✗ 这个工程有动效源，但活舞台没有就绪——这一版审的不是工程态。", file=sys.stderr)
+        print("✗ 这个工程有动效源，但实时预览舞台没有就绪——这一版审的不是工程态。", file=sys.stderr)
         print("  先跑：python3 helpers/review.py <项目>（或先 helpers/_internal/live_stage.py <项目> 再重建）", file=sys.stderr)
         print("  确实只要静态页/成片态时，显式加 --allow-static。", file=sys.stderr)
         sys.exit(2)

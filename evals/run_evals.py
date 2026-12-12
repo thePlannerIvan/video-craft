@@ -26,7 +26,7 @@ HERE = Path(__file__).resolve().parent
 EVALS = HERE / "evals.json"
 
 ROUTES = ("motion", "footage", "frame", "capabilities", "audio", "shared")
-# 每条路线至少要有几条用例。shared 是横切片型/路线都成立的用例（工程态、返修、交付）。
+# 每条路线至少要有几条用例。shared 是横切各能力组合都成立的用例（工程态、返修、交付）。
 ROUTE_MINIMUM = {
     "motion": 1,
     "footage": 1,
@@ -58,8 +58,8 @@ TOPICS = (
     ("画面声景与纯三件套交付", ("sound_design.py", "-14.2..-13.4 LUFS", "--export-soundscape-wav")),
     ("返修闭环与授权分账", ("review_inbox", "approvals.json", "应用剪辑", "重建快照")),
     ("终态分级", ("_engineering", "成品/", "审阅素材", "交付件")),
-    ("Remotion与运行壳", ("remotion_runtime.py", "Remotion", "import-svg")),
-    ("活舞台与自适应审阅", ("{kw: 1}", "横竖屏", "自适应")),
+    ("Remotion与运行环境", ("remotion_runtime.py", "Remotion", "Root.tsx")),
+    ("实时预览与自适应审阅", ("实时预览桥", "{kw: 1}", "横竖屏", "自适应")),
     ("Remotion门禁与会话授权", ("typecheck", "静帧", "--approve-in-chat")),
     ("Remotion视觉质量与录屏门禁", ("check_visual.py", "remotion/public/assets", "Q1", "Q3", "DEMO_IN_ASSETS")),
     ("会话授权明确原话凭证", ("--approval-note", "作者原话", "占位符")),

@@ -1,10 +1,10 @@
 # Remotion 4 主动效引擎、共享运行环境与四道门禁（`remotion-engine.md`）
 
-> 什么时候读：开启 `motion`（做动效）或通过 `film.py import-svg` 导入静态视觉参考页时读本页。`能力组合`总览见 [SKILL.md](../SKILL.md)，阶段顺序见 [stages.md](stages.md)，命令语法见 [tools.md](tools.md)。
+> 什么时候读：开启 `motion`（做动效）编写原生 Remotion 4 场景时读本页。`能力组合`总览见 [SKILL.md](../SKILL.md)，阶段顺序见 [stages.md](stages.md)，命令语法见 [tools.md](tools.md)。
 
 ## 1. 引擎定位与工程目录约定
 
-**Remotion 4** 是所有 `motion` 与静态视觉参考页导入项目的唯一主动效引擎，由 `helpers/_internal/remotion_stage.py::detect_motion_engine()` 检测 `<project>/remotion/src/Root.*` 或 `storyboard.json` 的 `remotionDir`。
+**Remotion 4** 是所有 `motion` 项目的唯一主动效引擎，由 `helpers/_internal/remotion_stage.py::detect_motion_engine()` 检测 `<project>/remotion/src/Root.*` 或 `storyboard.json` 的 `remotionDir`。
 
 新建 Remotion 源码工程只存放轻量源码与少量静态引用资产，**项目目录内保持零 `node_modules`**：
 
@@ -18,19 +18,9 @@
 │   ├── components/       # 复用卡片、光标、背景与交互组件
 │   ├── utils/            # 弹簧配置、贝塞尔轨迹、音频频谱辅助
 │   └── data/             # anchors / 时序常量（与 timeline.json 对齐）
-├── public/assets/        # 仅放字体子集、静态参考页、必要音频/小图（大录屏放素材目录）
+├── public/assets/        # 仅放字体子集、必要音频与真图标/小图（大录屏放素材目录）
 └── tsconfig.json         # 可选工程配置（编译依赖由共享 Remotion 运行环境注入）
 ```
-
-### 静态 SVG 参考页导入
-
-上游提供静态关键帧 SVG 参考页时，用一键命令包装为带平滑推拉运镜与弹性入场的 Remotion 场景：
-
-```bash
-python3 "<craft>/helpers/film.py" import-svg "<project>" --source "<svg或目录>" [--seconds-per-slide 4.0] [--json]
-```
-
-底层由 `helpers/_internal/remotion_svg_scene.py` 校验 XML、改写并拷贝内联图片至 `remotion/public/assets/pages/`，并生成 `remotion/src/scenes/StaticSvgReference.tsx`。
 
 ## 2. 共享 Remotion 运行环境
 

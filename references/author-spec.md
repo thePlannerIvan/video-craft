@@ -1,7 +1,7 @@
 # 全局视觉与口播底线（全能力组合共用）
 
 > 第 1 步读全篇。若本机已挂载私有参考库（`python3 helpers/_internal/resolve_vault.py` 返回 `available: true`），优先读取其返回的 `author_spec_path` 与 `voice_profile_path`；未挂载时以本开源基准为准。准入、淘汰与谁批准在 [preferences.md](preferences.md)。
-> 风格卡在 [style-spec.md](style-spec.md)（或私有库 `styles/<style_id>/style.md`），以风格领词（Style Leading Words）、镜头与声画语法及高频防线约束视觉气质，与能力组合（`footage` / `motion` / `screen-demo`）及画框（[intake-and-frames.md](intake-and-frames.md)）彼此独立。
+> 风格卡在 [style-spec.md](style-spec.md)（或私有库 `styles/<style_id>/style.md`），以风格领词（Style Leading Words）、镜头与声画语法及高频规则约束视觉气质，与能力组合（`footage` / `motion` / `screen-demo`）及画框（[intake-and-frames.md](intake-and-frames.md)）彼此独立。
 > 上限：视觉底线 G01–G05 ≤ 5 条、口播底线 V01–V05 ≤ 5 条、总篇幅 ≤ 90 行，由 `helpers/_internal/spec_lint.py` 强制。
 
 ## 全局视觉底线（G01–G05）
@@ -29,7 +29,7 @@
 ## 全局口播底线（V01–V05）
 
 ### V01 开场第一句直入反差体感、锋利判断或可带走资产
-- 做法：起手直抛体感反差、行业错位或可交付判断，不做背景寒暄，全片型通用且不锁死具体秒数。
+- 做法：起手直抛体感反差、行业错位或可交付判断，不做背景寒暄，全能力组合通用且不锁死具体秒数。
 - 执行：judgment:读开场第一句是否直接抛出反差、判断或可带走资产
 
 ### V02 高阶概念与具象处境对撞

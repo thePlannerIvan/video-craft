@@ -36,7 +36,7 @@ python3 "<craft>/helpers/review_inbox.py" "<project>"
 
 `review_inbox.py` 会先抽离顶层 `approval` 写入 `review/approvals.json`（不混入普通意见流水），再输出意见收据中的 `imported`、`skipped`、`rejected` 与 `legacy_adjustments`（有 `rejected` 时先修绑定或重建审阅再重收）：
 1. 按时间读取 `feedback/*.jsonl`（整片意见在 `overall.jsonl`），对比当前`统一时间轴`与 `snapshot`，旧版意见先重定位再改源；
-2. 口播定稿改动回上游重定、按需静态构图改动回 `planners-board`、局部动效/镜头/声景直接在 `video-craft` 改源（`storyboard.json`、`remotion/src/**` 或 `sound_design.py` 参数）；
+2. 口播定稿改动回上游重定；局部动效、镜头、画框或声景直接在 `video-craft` 改源（`storyboard.json`、`remotion/src/**`、`frame.json` 或 `sound_design.py` 参数）；
 3. 改完源后重跑 **`helpers/review.py`** 重建新快照交审；仅当作者在对话中明确指示改动后直接导出时，按第 3 节走`对话明确授权导出`进入交付。
 
 ## 3. 按段分流交付、分轨三件套与导出授权

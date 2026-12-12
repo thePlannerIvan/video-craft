@@ -220,8 +220,8 @@ def mlx_python() -> str:
         if venv.exists():
             return str(venv)
     sys.exit(
-        "mlx_whisper not importable and no <video-use>/.venv found.\n"
-        "Run `uv sync --extra mlx` inside the video-use repo (see install.md) "
+        "mlx_whisper not importable and no <video-craft>/.venv found.\n"
+        "Install `mlx-whisper` inside the video-craft venv (see install.md) "
         "to enable the local fallback.")
 
 

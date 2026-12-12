@@ -71,12 +71,12 @@ def main() -> int:
         use_port = 0 if "--port" not in sys.argv else args.port
         payload = remotion_stage.start_or_reuse_stage(root, target_dir, port=use_port)
     except Exception as exc:
-        print(f"✗ Remotion 活舞台启动失败：{exc}", file=sys.stderr)
+        print(f"✗ Remotion 实时预览桥启动失败：{exc}", file=sys.stderr)
         return 3
     if args.json:
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
-        print(f"Remotion 活舞台 {'已启动' if payload.get('started') else '已在运行'} · {payload.get('compositionId')}")
+        print(f"Remotion 实时预览桥 {'已启动' if payload.get('started') else '已在运行'} · {payload.get('compositionId')}")
         print(f"  嵌入地址  {payload.get('stageUrl')}")
         print(f"  时长      {payload.get('duration')}s ({payload.get('fps')}fps)")
         print("  停掉：helpers/_internal/live_stage.py <project> --stop")

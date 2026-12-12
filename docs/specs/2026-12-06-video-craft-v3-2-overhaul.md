@@ -1,6 +1,6 @@
 # Spec: Video Craft v3.2 极速管线、单引擎瘦身、形式化护栏与 Bento 工作台统一
 
-> 关联决策：[ADR-0007](../adr/0007-single-engine-split-approval-media-spine-and-workbench-ui.md) · 领域词表：[GLOSSARY.md](../../GLOSSARY.md) · 已确认规格与 5 个测试接缝（D8 沙盒项目：`AI组织文化与三层协作协议`），进入 `#01–#09` 票单执行。
+> 关联决策：[ADR-0001](../adr/0001-single-remotion-engine-and-shared-runtime-shell.md) · 领域词表：[GLOSSARY.md](../../GLOSSARY.md) · 已确认规格与 5 个测试接缝（D8 沙盒项目：`AI组织文化与三层协作协议`），进入 `#01–#09` 票单执行。
 
 ## Problem Statement
 

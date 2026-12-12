@@ -2,7 +2,7 @@
 
 Fallback backend for transcribe.py when Scribe quota is exhausted or
 unavailable. Output schema is byte-compatible with what Scribe's
-speech-to-text returns for the fields video-use consumes:
+speech-to-text returns for the fields video-craft consumes:
 
   {"text": ..., "language": ..., "words": [
       {"text": "这", "type": "word", "start": 1.2, "end": 1.5, "speaker": "S0"},
@@ -15,7 +15,7 @@ entries with type=="word" (text/start/end); the spacing entries keep the
 same alternation Scribe produces. No diarization (single speaker S0) and
 no audio-event tags — the EDL workflow doesn't consume them.
 
-Runs on Apple Silicon via the Metal MLX runtime; needs the video-use
+Runs on Apple Silicon via the Metal MLX runtime; needs the video-craft
 venv (has mlx_whisper). Cached like Scribe: existing transcript is
 never re-computed.
 
@@ -115,8 +115,8 @@ def main() -> None:
         transcribe_one(video, args.edit_dir.resolve(), args.language)
     except ImportError:
         sys.exit(
-            "mlx_whisper not installed in this Python. Run it from the video-use venv:\n"
-            "  <video-use>/.venv/bin/python helpers/_internal/mlx_transcribe.py ..."
+            "mlx_whisper not installed in this Python. Run it from the video-craft venv:\n"
+            "  <video-craft>/.venv/bin/python helpers/_internal/mlx_transcribe.py ..."
         )
 
 

@@ -286,6 +286,65 @@ class ResolveVaultTests(unittest.TestCase):
         ):
             self.assertNotIn(forbidden, src, f"resolve_vault.py still contains legacy symbol/ref `{forbidden}`")
 
+    def test_mounted_vault_preserves_unknown_style_id_matches_shared_schema_and_rejects_traversal(self):
+        with tempfile.TemporaryDirectory() as td:
+            vault = _make_temp_v3_vault(Path(td))
+            unknown = resolve_vault.resolve_vault("custom-unknown", vault_root=vault)
+            self.assertTrue(unknown["available"])
+            self.assertEqual(unknown["requested_style"], "custom-unknown")
+            self.assertEqual(unknown["style_id"], "custom-unknown")
+            self.assertFalse(unknown["style_exists"])
+            self.assertEqual(unknown["leading_words"], [])
+            self.assertEqual(unknown["palette"], {})
+            self.assertEqual(unknown["anchors"], [])
+            self.assertEqual(unknown["patterns"], [])
+
+            known = resolve_vault.resolve_vault("concept-film", vault_root=vault)
+            self.assertTrue(known["style_exists"])
+            self.assertEqual(len(known["leading_words"]), 2)
+            self.assertEqual(known["leading_words"][0]["term"], "Darkroom Precision Blueprint")
+            self.assertEqual(known["global"]["author_spec_path"], known["author_spec_path"])
+            self.assertEqual(known["frame"], "vertical-pip-top-left")
+
+            shared_keys = {
+                "available",
+                "mode",
+                "standalone",
+                "vault_root",
+                "schema_version",
+                "requested_style",
+                "style_id",
+                "style_exists",
+                "name",
+                "version",
+                "style_card_path",
+                "leading_words",
+                "default_capabilities",
+                "author_spec_path",
+                "voice_profile_path",
+                "global",
+                "palette",
+                "anchors_dir",
+                "anchors",
+                "patterns_dir",
+                "patterns",
+                "preferred_frame",
+                "frame",
+                "frame_preset",
+                "frame_preset_path",
+                "frame_preset_paths",
+            }
+            self.assertTrue(shared_keys.issubset(known.keys()), f"Missing keys: {shared_keys - known.keys()}")
+            fallback = resolve_vault.resolve_vault("custom-unknown", vault_root="none")
+            self.assertTrue(shared_keys.issubset(fallback.keys()), f"Missing fallback keys: {shared_keys - fallback.keys()}")
+
+            for bad_id in ("../escape", "nested/style", ".hidden", ".."):
+                with self.assertRaises(ValueError):
+                    resolve_vault.resolve_vault(bad_id, vault_root=vault)
+                self.assertNotEqual(resolve_vault.main(["--style", bad_id, "--vault", str(vault)]), 0)
+            with self.assertRaises(ValueError):
+                resolve_vault.resolve_vault("line-art", frame_id="../escape", vault_root=vault)
+
 
 if __name__ == "__main__":
     unittest.main()

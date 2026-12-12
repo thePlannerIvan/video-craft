@@ -94,7 +94,7 @@ class DeliverChatApprovalAndCliTests(unittest.TestCase):
             self.assertNotEqual(code1, 0)
             enc.assert_not_called()
             rep1 = json.loads((no_rev / "成品" / f"{no_rev.name}_核验报告.json").read_text(encoding="utf-8"))
-            gate1 = next(c for c in rep1["checks"] if c["name"] == "渲染闸门")
+            gate1 = next(c for c in rep1["checks"] if c["name"] == "渲染门禁")
             self.assertFalse(gate1["ok"])
             self.assertIn("review_data.json", gate1["detail"])
             self.assertFalse((no_rev / "review/approvals.json").exists())
@@ -108,7 +108,7 @@ class DeliverChatApprovalAndCliTests(unittest.TestCase):
                     False, False, True, approve_in_chat=True, approval_note="微调后按对话授权导出",
                 )
             rep2 = json.loads((drifted / "成品" / f"{drifted.name}_核验报告.json").read_text(encoding="utf-8"))
-            gate2 = next(c for c in rep2["checks"] if c["name"] == "渲染闸门")
+            gate2 = next(c for c in rep2["checks"] if c["name"] == "渲染门禁")
             self.assertTrue(gate2["ok"], gate2)
             subs = json.loads((drifted / "review/approvals.json").read_text(encoding="utf-8"))
             self.assertFalse((drifted / "review/review-submissions.json").exists())
@@ -343,11 +343,56 @@ class DeliverChatApprovalAndCliTests(unittest.TestCase):
                     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
                     self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
                     payload = json.loads(proc.stdout)
-                    gate = next(c for c in payload["checks"] if c["name"] == "渲染闸门")
+                    gate = next(c for c in payload["checks"] if c["name"] == "渲染门禁")
                     self.assertFalse(gate["ok"])
                     self.assertIn("--approval-note", gate["detail"])
                     self.assertIn("原话", gate["detail"])
                     self.assertFalse(submissions_file.exists())
+
+    def test_deliver_surfaces_specific_render_gate_rejection_reasons(self):
+        import render_gate
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+
+            # Case 1: feedback-only submission does not unlock delivery -> must report exact feedback-only reason
+            fb_proj = self._seed_review_project(root / "fb_only", drift=False)
+            (fb_proj / "review" / "review-submissions.json").write_text(
+                json.dumps({"records": [{"snapshot": "snap-v21-01", "chapterId": "c1", "text": "这里节奏再收紧一点"}]}),
+                encoding="utf-8",
+            )
+            with patch.object(deliver, "_preflight", return_value=(True, 1)), \
+                 patch.object(deliver, "_run") as enc, redirect_stdout(io.StringIO()):
+                code_fb = deliver.deliver(
+                    fb_proj, None, None, None, None, fb_proj / "成品",
+                    False, False, True,
+                )
+            self.assertNotEqual(code_fb, 0)
+            enc.assert_not_called()
+            rep_fb = json.loads((fb_proj / "成品" / f"{fb_proj.name}_核验报告.json").read_text(encoding="utf-8"))
+            gate_fb = next(c for c in rep_fb["checks"] if c["name"] == "渲染门禁")
+            self.assertFalse(gate_fb["ok"])
+            self.assertIn("纯反馈意见不解锁导出", gate_fb["detail"])
+
+            # Case 2: source drifted after browser approval -> must report exact source-drift reason
+            drift_proj = self._seed_review_project(root / "drifted_browser", drift=False)
+            self.assertTrue(render_gate.record_browser_approval(drift_proj)["ok"])
+            (drift_proj / "edit" / "edl.json").write_text(
+                '{"sources":{},"ranges":[{"start":0,"end":2.5,"source":"A"}]}',
+                encoding="utf-8",
+            )
+            with patch.object(deliver, "_preflight", return_value=(True, 1)), \
+                 patch.object(deliver, "_run") as enc2, redirect_stdout(io.StringIO()):
+                code_dr = deliver.deliver(
+                    drift_proj, None, None, None, None, drift_proj / "成品",
+                    False, False, True,
+                )
+            self.assertNotEqual(code_dr, 0)
+            enc2.assert_not_called()
+            rep_dr = json.loads((drift_proj / "成品" / f"{drift_proj.name}_核验报告.json").read_text(encoding="utf-8"))
+            gate_dr = next(c for c in rep_dr["checks"] if c["name"] == "渲染门禁")
+            self.assertFalse(gate_dr["ok"])
+            self.assertIn("审阅快照之后源又改过", gate_dr["detail"])
 
 
 class DeliveryVerdict(unittest.TestCase):
@@ -1182,10 +1227,11 @@ class SplitDeliveryContractTests(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertEqual(delivered_srt.read_text(encoding="utf-8"), already_fixed)
 
-    def test_state_fingerprint_and_stage_deliver_status_accept_split_delivery(self):
+    def test_state_fingerprint_and_render_gate_accept_split_delivery(self):
+        import render_gate
+
         with tempfile.TemporaryDirectory() as td:
             project = self._seed_composite_ready_project((Path(td) / "fp_split").resolve())
-            # Add review snapshot + chat approval so stage_deliver status sees green gate
             from state_fingerprint import capture, compare, source_entries
             manifest = [
                 {"path": k, "size": v["bytes"], "sha256": v["sha256"]}
@@ -1209,17 +1255,9 @@ class SplitDeliveryContractTests(unittest.TestCase):
             doc = capture(project)
             (project / "成品/delivery.json").write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
             self.assertEqual(compare(doc, capture(project)), [])
-
-            import stage_deliver
-            out_buf = io.StringIO()
-            with redirect_stdout(out_buf):
-                rc = stage_deliver.main(["status", "--project", str(project), "--json"])
-            self.assertEqual(rc, 0)
-            st = json.loads(out_buf.getvalue())["state"]
-            self.assertTrue(st["gate"]["ok"], st)
-            self.assertTrue(st["report_current"], st)
-            self.assertTrue(st["fingerprint_current"], st)
-            self.assertTrue(st["stage_complete"], st)
+            gate_res = render_gate.evaluate(project)
+            self.assertTrue(gate_res["ok"], gate_res)
+            self.assertFalse((HELPERS / "_internal" / "stage_deliver.py").exists())
 
     def test_split_delivery_flags_black_visual_mid_tail_and_verify_delivery_dir_tolerates_silent_visual(self):
         with tempfile.TemporaryDirectory() as td:

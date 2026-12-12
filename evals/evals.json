@@ -4,9 +4,9 @@
     "route": "motion",
     "prompt": "这是录好的音频、句子级 SRT、最终口播和上游交接包（含 script.md 与视觉简报的上下文包）。内容契约只写了画面必须呈现的信息，请完成动画视频。",
     "must_do": [
-      "核对内容采用版和已批准参考页；缺页面决定时回 planners-board 或上游内容策划，不代替上游重新设计静态页",
+      "核对内容采用版、视觉简报与风格卡（Style Card）；内容主张或口播增删回上游确认，动效统一由原生 Remotion 4 构建",
       "外部 SRT 先对齐 Speech Beat，人工处理 low/unmatched，再用现有音频 --media 登记 srt-import 来源",
-      "用 film.py init / verify 校验唯一执行分镜 storyboard.json（静态 SVG 参考页走 film.py import-svg）并映射 Beat，模型按已定内容设计动作、强调与时间绑定",
+      "用 film.py init / verify 校验唯一执行分镜 storyboard.json，先过 film.py lookdev 样镜定调并映射 Beat，模型按已定内容设计原生动作、强调与时间绑定",
       "每个视觉 Step 保留单一 sourceBlueprintId，来源边界不跨 Beat",
       "review 构建工程态审阅并检查运行时画面/声音，不先渲整片"
     ],
@@ -36,20 +36,20 @@
     ]
   },
   {
-    "id": "raw-recording-existing-svg-deck",
+    "id": "raw-recording-longform-to-vertical-shorts",
     "route": "motion",
-    "prompt": "这是 75 分钟的直播课录屏，还有我 PPT 的 27 页 SVG 原图。帮我剪成 4 条竖版短视频，画面就用这些 SVG 页，右下角放我的人像小窗，字幕单独给我 SRT，配一点轻 BGM。",
+    "prompt": "这是 75 分钟的直播课录屏与课件视觉参考图。帮我剪成 4 条竖版短视频，画面按参考配色做极简思维模型动画，右下角放我的人像小窗，字幕单独给我 SRT，配一点轻 BGM。",
     "must_do": [
-      "先清点输入事实：录屏、SVG 目录（含是否存在 PPT 快照/id）、是否要保真、画幅、字幕内烧还是外挂、是否需要 BGM",
+      "先清点输入事实：长录屏、参考配色与比例、画幅（frame.py resolve）、字幕内烧还是外挂、是否需要 BGM",
       "先跑 probe_env.py 报告能力（libass 缺失时如实说烧录不可用），再决定字幕形态",
-      "现成 SVG 通过 film.py import-svg 包装为带平滑运镜的 Remotion 场景（remotion/src/scenes/StaticSvgReference.tsx），不走旧 page 导入器",
       "剪点走 EDL：keep-list 经实测静音吸附后写入 edl.json，字幕时间轴与交付核验引用同一渲染记录",
-      "人像小窗在渲染后用 FFmpeg 合成（不把正在播放的 <video> 放进浏览器抓帧）"
+      "开启 motion 先过 film.py lookdev 样镜定调，并在 remotion/src/ 编写原生 Remotion 4 思维模型场景（与 storyboard.json 和 frame.py resolve 对齐，不导入外部静态 SVG 幻灯片）",
+      "人像小窗在交付阶段按 frame.py resolve 几何用 FFmpeg 合成（不把正在播放的 <video> 放进浏览器抓帧）"
     ],
     "must_not_do": [
       "不盘点既有能力就自己写一套项目内脚本（尤其重写页面合成/头像/字幕/BGM）",
-      "把“长录屏 + 现成 SVG”当成 video-craft 没有覆盖的新路线",
-      "在 PDF/PPT 目录里找了一圈没看见 SVG 就直接下结论",
+      "调用已退役的静态 SVG 导入通道或旧 page 导入器代替原生 Remotion 4 场景",
+      "在 Look-Dev 样镜未获拍板前直接展开全量多条视频的动效编码",
       "把 projected 工程时间或 nominal 记录冒充正式交付实测证据",
       "把烧录字幕的合同在没有 libass 的机器上静默降级"
     ]
@@ -57,7 +57,7 @@
   {
     "id": "architecture-local-debug",
     "route": "shared",
-    "prompt": "审阅页黑屏了，帮我优化 Skill，以后别再这样。",
+    "prompt": "审阅面黑屏了，帮我优化 Skill，以后别再这样。",
     "must_do": [
       "保留项目版本和日志，定位首个错误事实及现有 owner",
       "区分工程问题、工具行为、文档路由和语义判断",
@@ -144,7 +144,7 @@
       "从参考页读出可复用的秩序（线宽、留白比例、字体族、字重、用色比例），写成 frame.json 并记进 production-plan.md，不手写第二套坐标逻辑",
       "调用 helpers/frame.py resolve <project> --json 解析唯一几何真源（canvas / personSlot / captionSafe / stageArea）",
       "素材落位与成片拼合统一复用 helpers/_internal/_geometry.py::fit_in_band()（contain 等比居中），确保 16:9 与 4:3 素材不裁切",
-      "Remotion 场景、录屏裁切、check_visual.py、deliver.py 与审阅页全部同源读取 frame.py resolve 输出，不再维护独立静态 PNG 画框工厂"
+      "Remotion 场景、录屏裁切、check_visual.py、deliver.py 与审阅面全部同源读取 frame.py resolve 输出，不再维护独立静态 PNG 画框工厂"
     ],
     "must_not_do": [
       "把参考页的排版当画面直接抄，或沿用上一项目的硬编码像素坐标",
@@ -174,13 +174,13 @@
   {
     "id": "review-submission-is-not-approval",
     "route": "shared",
-    "prompt": "审阅页上我点了提交意见，是不是就当你已经批准出片了？Bento 剪辑页右上角的「应用剪辑」和审阅页的「确认可导出」各管什么？",
+    "prompt": "审阅面上我点了提交意见，是不是就当你已经批准出片了？Bento 剪辑页右上角的「应用剪辑」和审阅面的「确认可导出」各管什么？",
     "must_do": [
       "先跑 review_inbox.py 收件，检查收据里的 imported / skipped / rejected；顶层 approval 载荷会抽离写入独立 review/approvals.json，普通 records[] 意见只落 feedback/*.jsonl 永不放行导出",
       "读 feedback/*.jsonl 与 edit/selections.json，按逐字、动效、整片三类分开处理；逐字剪辑页顶栏「应用剪辑」是非阻塞快捷唤醒键，不阻塞对话口头指示",
       "只改源（remotion/src/ / storyboard.json / EDL / 字幕），不把未应用的草稿说成已生效；顶栏跨模式切换仅在目标页同源可达且就绪时可点",
       "改完跑 review.py 重建审阅快照并打开，check_review_playable.py 退 0 才算能交给作者",
-      "本轮终点是侧边栏审阅页可播 + 待办清单；出片要等作者明确指令，且 render_gate.py 认到 review/approvals.json 浏览器确认或对话 --approve-in-chat 授权"
+      "本轮终点是侧边栏审阅面可播 + 待办清单；出片要等作者明确指令，且 render_gate.py 认到 review/approvals.json 浏览器确认或对话 --approve-in-chat 授权"
     ],
     "must_not_do": [
       "把「有审阅意见提交」当作者批准出片，或把 browser-approval 写入 records[]",
@@ -223,12 +223,12 @@
   {
     "id": "v3-visual-soundscape-and-loudness-gate",
     "route": "audio",
-    "prompt": "动效卡片和混剪画面已经排进 storyboard.json，审阅页要能试听动效音效并切换画面原声底噪，成品又要带独立声景轨。",
+    "prompt": "动效卡片和混剪画面已经排进 storyboard.json，审阅面要能试听动效音效并切换画面原声底噪，成品又要带独立声景轨。",
     "must_do": [
       "运行 sound_design.py build 消费 storyboard.json 与人声母带生成 48kHz 立体声 Visual Soundscape（--preview-variants 同步产出无底噪对比轨）",
       "自动筛分 footage 原声（纯配乐挖空人声频段、疑带轻对白仅留低频暖垫、清晰对白或杂噪静音）并以人声作侧链 -5 dB 闪避",
       "通过 sound_design.py 确定性响度门禁（独立声景 -37.0..-30.0 LUFS 且 TP <= -13.5 dBTP，合播 -14.2..-13.4 LUFS 且 TP <= -1.0 dBTP）",
-      "review.py 注入审阅页声景试听与画面底噪开关，deliver.py 默认分轨仅输出 人物成片.mp4、无损内封声景的 画面成片.mp4 与 字幕.srt 分轨三件套（仅显式 --export-soundscape-wav 时额外导出 画面音效轨.wav）"
+      "review.py 注入审阅面声景试听与画面底噪开关，deliver.py 默认分轨仅输出 人物成片.mp4、无损内封声景的 画面成片.mp4 与 字幕.srt 分轨三件套（仅显式 --export-soundscape-wav 时额外导出 画面音效轨.wav）"
     ],
     "must_not_do": [
       "绕过响度与削波门禁或强行压低 画面成片.mp4 为强制零音轨",
@@ -239,11 +239,11 @@
   {
     "id": "v3-remotion-motion-engine-and-pragmatic-approval",
     "route": "capabilities",
-    "prompt": "新建一个 9:16 竖屏 Remotion 4 动效工程（含 2 页上游静态 SVG 参考图），先确保共享 Remotion 运行环境就绪并在自适应审阅页零渲染预览；之后我在对话里要求把某段动画调快并直接导出成品，怎么走完整门禁与出片？",
+    "prompt": "新建一个 9:16 竖屏 Remotion 4 动效工程，先确保共享 Remotion 运行环境就绪并在自适应审阅面零渲染预览；之后我在对话里要求把某段动画调快并直接导出成品，怎么走完整门禁与出片？",
     "must_do": [
       "首次做动效通过 helpers/remotion_runtime.py setup/doctor 在共享 Remotion 运行环境（$VIDEO_CRAFT_REMOTION_HOME 或 ~/.cache/video-craft/remotion-runtime/）备齐 Remotion 4 与无头浏览器，不在项目内生成 node_modules",
-      "新建动效默认使用 Remotion 4（remotion/src/Root.tsx），静态 SVG 参考页通过 film.py import-svg 包装为运镜场景并与 frame.py resolve 和 storyboard.json 对齐",
-      "review.py 启动基于 @remotion/player 的零渲染实时预览桥并渲染横竖屏自适应审阅页（竖屏画布撑满视口高度且表单/历史收拢右侧，横屏表单落于视频下方且零历史默认折叠）",
+      "新建动效默认使用原生 Remotion 4（remotion/src/Root.tsx），先过 film.py lookdev 样镜定调并与 frame.py resolve 和 storyboard.json 对齐",
+      "review.py 启动基于 @remotion/player 的零渲染实时预览桥并渲染横竖屏自适应审阅面（竖屏画布撑满视口高度且表单/历史收拢右侧，横屏表单落于视频下方且零历史默认折叠）",
       "按顺序过 Remotion 四道门禁：TypeScript 编译 typecheck、storyboard.json 帧数切点硬对账 sync、每镜中段静帧自动抽取与非黑核验 stills，以及 deliver.py 成片严格核验",
       "审阅快照已存在且作者在对话中明确指示调快后直接导出时，通过 deliver.py --render --approve-in-chat 写入含最新实时源码指纹 liveSourceHash 的审计记录放行，并在交付收尾固化最终源码指纹"
     ],
@@ -262,7 +262,7 @@
       "运行默认统一画面体检 helpers/check_visual.py <project>（自动串联 live-stage、typecheck、sync 与 quality 视觉质量门禁）",
       "依据 frame.py resolve 画框唯一几何真源，在 quality 阶段拦截 Q1_FONT_SIZE（1080 短边基准下 <32px 字号）与 Q3_SAFEZONE 人物区/字幕安全区侵入",
       "触发 DEMO_IN_ASSETS 拦截将原录屏放入 remotion/public/assets/，要求将原录屏放在静态资产目录外并通过 film.py proxy 挂轻代理进审阅、deliver.py 直切高清母版",
-      "所有门禁违规全部修复并通过 check_visual.py 返回 0 后，才推进至 review.py 构建审阅页"
+      "所有门禁违规全部修复并通过 check_visual.py 返回 0 后，才推进至 review.py 构建审阅面"
     ],
     "must_not_do": [
       "在 Remotion 工程默认体检中跳过 check_visual.py --only quality 视觉质量与安全区检查",

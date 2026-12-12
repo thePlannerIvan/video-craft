@@ -44,7 +44,7 @@
 | 声音（Voice Polish + Visual Soundscape） | `audio_mix.py`（Voice Polish）、`sound_design.py`（Visual Soundscape）；兼容入口 `audio_fix.py` | 负责人声除吸气/响度混音与声景闪避门禁；转写与底层声学诊断委托 `helpers/_internal/` |
 | 剪辑协同 | `stage_cut.py`（`prepare` / `review` / `apply`） | 统筹在线转写、逐字剪辑台与 EDL 写回，不直接生成交付成片 |
 | 时间与字幕 | `srt_export.py`、`timeline_derive.py` | 拥有 Article-First 语义字幕与 EDL `统一时间轴`（含 `speechless` 视觉槽）；外部 SRT 导入与时长规划委托内部模块 |
-| 分镜、画面与画框 | `film.py`（`storyboard.json` 校验、`summary`、`lookdev` 样镜门禁、`proxy`、`import-svg`）、`frame.py`（`resolve` 几何真源）、`remotion_runtime.py`（`共享 Remotion 运行环境`）、`check_visual.py`（统一画面体检） | 统筹 Look-Dev、画框几何、5 秒防重素材校验与画面质量门禁；素材扫描、Remotion 门禁与底片几何计算委托内部库 |
+| 分镜、画面与画框 | `film.py`（`storyboard.json` 校验、`summary`、`lookdev` 样镜门禁、`proxy`）、`frame.py`（`resolve` 几何真源）、`remotion_runtime.py`（`共享 Remotion 运行环境`）、`check_visual.py`（统一画面体检） | 统筹 Look-Dev、画框几何、5 秒防重素材校验与画面质量门禁；素材扫描、Remotion 门禁与底片几何计算委托内部库 |
 | 工程审阅与反馈 | `review.py`、`review_inbox.py` | 构建横竖屏自适应审阅面（含`实时预览桥`与声景试听），并抽离导出授权与意见收件回执 |
 | 交付与核验 | `deliver.py` | 统筹导出授权门禁、按段分流拼合、`分轨三件套`封装、成片严格核验与交付指纹 |
 | 外部执行环境 | — | `共享 Remotion 运行环境`（`@remotion/player` 实时预览与动效段渲染）、FFmpeg、`planners-review-core`（`审阅接缝（Review Seam）`与双宿主） |
@@ -53,8 +53,7 @@
 
 | 对接方 | 对方拥有 | Craft 接收/交回 |
 |---|---|---|
-| 上游内容与风格包（可选） | 选题、口播定稿（`script.md`）、`visual-brief.md`、`handoff-context.md` 与`风格卡（Style Card）`（`style.md` / `anchors` / `palette` / `patterns`） | 核 `script_hash` 与采用版；Craft 独立持有 `storyboard.json`、Look-Dev、声景与交付；改内容主张或文案回上游 |
-| `planners-board` | 按需产出的长篇/复杂静态参考页与 SVG 快照 | `film.py import-svg` 包装为 Remotion 场景参考（不篡改静态构图决定）；改静态排版回上游 |
+| 上游内容与风格包（可选） | 选题、口播定稿（`script.md`）、`visual-brief.md`、`handoff-context.md` 与`风格卡（Style Card）`（`style.md` / `anchors` / `palette` / `patterns`） | 核 `script_hash` 与采用版；Craft 独立持有 `storyboard.json`、Look-Dev、原生 Remotion 场景、声景与交付（与静态幻灯片画布解耦）；改内容主张或文案回上游 |
 | `planners-review-core` | `审阅面（Review Surface）`契约、通信桥、本地宿主与 DSH 唤醒 | Craft 持有审阅 UI、播放验收与 `review_inbox.py` 业务解释 |
 | `共享 Remotion 运行环境` / FFmpeg | `@remotion/player` 实时预览与动效段渲染、FFmpeg 媒体编码 | Craft 负责`实时预览桥`、`remotion_gates.py`、`check_visual.py`、按段分流拼合与交付严格核验 |
 

@@ -24,7 +24,6 @@ for _p in (str(HELPERS), str(INTERNAL)):
 import build_review      # noqa: E402
 import remotion_runtime  # noqa: E402
 import remotion_stage    # noqa: E402
-import remotion_svg_scene  # noqa: E402
 import review_surface    # noqa: E402
 
 
@@ -145,24 +144,18 @@ class RemotionEngineRoutingAndSvgTests(unittest.TestCase):
             self.assertIsNone(eng2)
             self.assertIsNone(target2)
 
-    def test_import_svg_wraps_static_pages_into_remotion_without_composition(self):
+    def test_retired_import_svg_module_is_absent_and_native_remotion_required(self):
+        self.assertFalse((INTERNAL / "remotion_svg_scene.py").exists())
         with tempfile.TemporaryDirectory() as td:
             proj = Path(td) / "svg-ref"
-            slides = Path(td) / "slides"
-            slides.mkdir(parents=True)
-            (proj / "timeline").mkdir(parents=True)
-            (proj / "frame.json").write_text(json.dumps({"canvas": {"w": 1920, "h": 1080, "fps": 30}}), encoding="utf-8")
-            (slides / "s01.svg").write_text(
+            (proj / "pages").mkdir(parents=True)
+            (proj / "pages" / "s01.svg").write_text(
                 '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080"><rect width="1920" height="1080" fill="#111"/></svg>',
                 encoding="utf-8",
             )
-            res = remotion_svg_scene.import_svg_pages_to_remotion(proj, [slides], seconds_per_slide=3.0)
-            self.assertTrue(res["ok"])
-            self.assertFalse((proj / "composition").exists())
-            self.assertTrue((proj / "remotion" / "src" / "Root.tsx").is_file())
-            self.assertTrue((proj / "remotion" / "src" / "scenes" / "StaticSvgReference.tsx").is_file())
-            self.assertTrue((proj / "remotion" / "public" / "assets" / "pages" / "s01.svg").is_file())
-            self.assertEqual(res["totalFrames"], 90)
+            eng, target = remotion_stage.detect_motion_engine(proj)
+            self.assertIsNone(eng)
+            self.assertIsNone(target)
 
     def test_extract_metadata_resolves_pure_js_remotion_paths_at_module_top_level(self):
         if not _have_ready_runtime():
@@ -215,6 +208,96 @@ export const RemotionRoot: React.FC = () => {
             self.assertTrue(meta["ok"])
             self.assertEqual(meta["primary"]["id"], "SyntheticMain")
             self.assertEqual(meta["primary"]["durationInFrames"], 90)
+
+    def test_remotion_shim_remount_keeps_primary_composition_rendered_without_black_screen(self):
+        if not (_have_ready_runtime() and _have_playwright()):
+            self.skipTest("needs remotion runtime and playwright")
+        from playwright.sync_api import sync_playwright
+
+        with tempfile.TemporaryDirectory() as td:
+            proj = Path(td).resolve()
+            _write_synthetic_remotion_project(proj)
+            (proj / "remotion" / "src" / "Root.tsx").write_text(
+                """import React, { useEffect, useState } from "react";
+import { Composition } from "remotion";
+import { MainComp } from "./Main";
+
+export const RemotionRoot: React.FC = () => {
+  const [mounted, setMounted] = useState(true);
+  const [epoch, setEpoch] = useState(0);
+  useEffect(() => {
+    const onUnmount = () => setMounted(false);
+    const onRemount = () => {
+      setEpoch((n) => n + 1);
+      setMounted(true);
+    };
+    window.addEventListener("vc-test-unmount", onUnmount);
+    window.addEventListener("vc-test-remount", onRemount);
+    return () => {
+      window.removeEventListener("vc-test-unmount", onUnmount);
+      window.removeEventListener("vc-test-remount", onRemount);
+    };
+  }, []);
+  if (!mounted) return <div id="stage-unmounted">unmounted</div>;
+  return (
+    <React.Fragment key={epoch}>
+      <Composition
+        id="SyntheticMain"
+        component={MainComp}
+        durationInFrames={90}
+        fps={30}
+        width={1080}
+        height={1920}
+      />
+      <Composition
+        id="SecondaryPreview"
+        component={MainComp}
+        durationInFrames={30}
+        fps={30}
+        width={1080}
+        height={1920}
+      />
+    </React.Fragment>
+  );
+};
+""",
+                encoding="utf-8",
+            )
+            stage_dir = proj / "edit" / "_engineering" / "remotion-stage"
+            remotion_stage.bundle_stage(proj, proj / "remotion", stage_dir)
+            server = remotion_stage._StageTCPServer(
+                ("127.0.0.1", 0),
+                remotion_stage._make_handler(stage_dir, proj / "remotion"),
+            )
+            port = server.server_address[1]
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with sync_playwright() as p:
+                    browser = p.chromium.launch(headless=True)
+                    try:
+                        page = browser.new_page()
+                        page.goto(f"http://127.0.0.1:{port}/stage.html", wait_until="domcontentloaded")
+                        page.wait_for_selector("#remotion-stage-root[data-composition-id='SyntheticMain']", timeout=5000)
+                        self.assertEqual(page.locator("#remotion-stage-root").count(), 1)
+
+                        page.evaluate("() => window.dispatchEvent(new Event('vc-test-unmount'))")
+                        page.wait_for_selector("#stage-unmounted", timeout=3000)
+                        self.assertEqual(page.locator("#remotion-stage-root").count(), 0)
+
+                        page.evaluate("() => window.dispatchEvent(new Event('vc-test-remount'))")
+                        page.wait_for_selector("#remotion-stage-root[data-composition-id='SyntheticMain']", timeout=3000)
+                        self.assertEqual(page.locator("#remotion-stage-root").count(), 1)
+                        page.evaluate("() => window.__vcRemotionStage.seek(1.0)")
+                        page.wait_for_function(
+                            "() => document.getElementById('frame-readout')?.textContent === 'frame:30'",
+                            timeout=3000,
+                        )
+                    finally:
+                        browser.close()
+            finally:
+                server.shutdown()
+                server.server_close()
 
 
 class RemotionStageHttpServerTests(unittest.TestCase):

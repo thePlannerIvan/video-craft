@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Style Card v3 与全局底线规范的结构护栏。
+"""Style Card v3 与全局底线规范的结构门禁。
 
 规范分两层、两个文件：
 - author-spec.md：跨风格都成立的全局视觉底线（G01–G05）与口播底线（V01–V05）
-- style-spec.md：六套风格的开源单卡基准（风格领词（Style Leading Words）、镜头与声画语法、高频防线 0–4 条）
+- style-spec.md：六套风格的开源单卡基准（风格领词（Style Leading Words）、镜头与声画语法、高频规则 0–4 条）
 
 检查项：
 1. 全局底线：G01–G05 ≤ 5 条、V01–V05 ≤ 5 条，author-spec ≤ 90 行
 2. 全局字段与指针：每条须含 做法 / 执行；`check:` 路径必须存在，`judgment:` 不能为空
 3. 编号唯一：G / V 条目编号不重复且属于 G01..G05 / V01..V05
-4. 六套风格节校验：slug 必须属于六套标准风格，每套 ≤ 45 行，必含 风格领词（Style Leading Words）（3–5 条）、镜头与声画语法（≥1 条）、高频防线（0–4 条）
+4. 六套风格节校验：slug 必须属于六套标准风格，每套 ≤ 45 行，必含 风格领词（Style Leading Words）（3–5 条）、镜头与声画语法（≥1 条）、高频规则（0–4 条；读取时兼容旧标题 高频防线）
 5. 卫生禁令：author-spec / style-spec / preferences 不得出现单路线口径、裸写 Leading Words 或硬编码 1920x1080 版式规则
 
 用法：
@@ -156,7 +156,7 @@ def _lint_style_section(slug: str, section_lines: list[str]) -> list[str]:
 
     leading_body = find_sub(lambda t: "Style Leading Words" in t)
     grammar_body = find_sub(lambda t: t == "镜头与声画语法")
-    guard_body = find_sub(lambda t: t == "高频防线")
+    guard_body = find_sub(lambda t: t in ("高频规则", "高频防线"))
 
     if leading_body is None:
         problems.append(f"{STYLE_SPEC} 风格 {slug} 缺少「风格领词（Style Leading Words）」小节")
@@ -176,12 +176,12 @@ def _lint_style_section(slug: str, section_lines: list[str]) -> list[str]:
             problems.append(f"{STYLE_SPEC} 风格 {slug} 的「镜头与声画语法」没有任何条目")
 
     if guard_body is None:
-        problems.append(f"{STYLE_SPEC} 风格 {slug} 缺少「高频防线」小节")
+        problems.append(f"{STYLE_SPEC} 风格 {slug} 缺少「高频规则」小节")
     else:
         bullets = [ln for ln in guard_body if ln.strip().startswith("- ")]
         if len(bullets) > MAX_STYLE_GUARDRAILS:
             problems.append(
-                f"{STYLE_SPEC} 风格 {slug} 的高频防线有 {len(bullets)} 条，超过 {MAX_STYLE_GUARDRAILS} 条上限"
+                f"{STYLE_SPEC} 风格 {slug} 的高频规则有 {len(bullets)} 条，超过 {MAX_STYLE_GUARDRAILS} 条上限"
             )
 
     return problems

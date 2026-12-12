@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""渲染闸门：没有人看过这一版，就不许渲成片。
+"""渲染门禁：没有人看过这一版，就不许渲成片。
 
 口头规则拦不住渲染。2026-10-21 的 XHS 项目里，"确认之后才渲"写在 SKILL 里，还是
 渲出了一版 43 秒的成片——因为渲染命令本身不检查任何东西。这个工具把那条规则变成
-一道可执行的闸门：**至少一条人工提交覆盖当前审阅快照**，才打印放行。
+一道可执行的门禁：**至少一条出片授权覆盖当前审阅快照**，才打印放行。
 
 判据（双轨二选一）
 ------------------
@@ -224,7 +224,7 @@ def _latest(records: list[dict]) -> str:
     return max(stamps) if stamps else "时间未记录"
 
 
-def evaluate(project: Path, out: Path | None, engineering: bool) -> dict:
+def evaluate(project: Path, out: Path | None = None, engineering: bool = False) -> dict:
     report: dict = {
         "ok": False, "evaluable": True, "project": str(project),
         "out": str(out) if out else None, "engineering": engineering,
@@ -328,12 +328,12 @@ def evaluate(project: Path, out: Path | None, engineering: bool) -> dict:
     if not records and not covering:
         if isinstance(sub_approval, dict) and sub_approval.get("approved") is True and env_err and not drift:
             report["reasons"].append(
-                f"{env_err}（纯反馈意见不解锁导出；请重新在审阅页确认或使用 --approve-in-chat）"
+                f"{env_err}（纯反馈意见不解锁导出；请重新在审阅面确认或使用 --approve-in-chat）"
             )
         else:
             report["reasons"].append(
                 "没有任何出片授权记录（review/approvals.json 为空，纯反馈意见不解锁导出）："
-                "请在审阅页确认可导出，或在对话明确授权后传入 --approve-in-chat")
+                "请在审阅面确认可导出，或在对话明确授权后传入 --approve-in-chat")
     elif not covering:
         seen = sorted({str(r.get("snapshot") or "（未记录）") for r in records})
         report["reasons"].append(
@@ -345,7 +345,7 @@ def evaluate(project: Path, out: Path | None, engineering: bool) -> dict:
     elif not chat_covers_live and not browser_covers_live:
         if not drift:
             report["reasons"].append(
-                "浏览器出片授权对应的源码哈希已过期（请重新在审阅页确认可导出，或传入 --approve-in-chat）"
+                "浏览器出片授权对应的源码哈希已过期（请重新在审阅面确认可导出，或传入 --approve-in-chat）"
             )
     else:
         chat_count = len(chat_covering)
@@ -536,7 +536,7 @@ def record_browser_approval(project: Path, note: str | None = None) -> dict:
         "snapshot": snapshot,
         "liveSourceHash": live_hash,
         "driftedFromReview": bool(drift),
-        "note": (str(note).strip() if note else "作者在审阅页确认可导出"),
+        "note": (str(note).strip() if note else "作者在审阅面确认可导出"),
     }
     return _append_approval_entry(project, entry)
 
@@ -573,7 +573,7 @@ def record_chat_approval(project: Path, note: str | None = None) -> dict:
 
 
 def print_report(report: dict) -> None:
-    print(f"渲染闸门 · {report['project']}")
+    print(f"渲染门禁 · {report['project']}")
     if report.get("engineeringBypass"):
         print("  ✓ 工程态预览（edit/_engineering/）—— 不要求人工提交")
         for note in report["notes"]:
@@ -599,12 +599,12 @@ def print_report(report: dict) -> None:
     print("先 build_review 交给人审：")
     print(f'  python3 "<craft>/helpers/_internal/build_review.py" "{report["project"]}" --mode auto')
     print(f'  python3 "<craft>/helpers/_internal/review_surface.py" "{report["project"]}" --surface-only')
-    print("人提交之后再重跑本闸门。工程态预览用 --engineering --out edit/_engineering/...")
+    print("人提交之后再重跑本门禁。工程态预览用 --engineering --out edit/_engineering/...")
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(
-        description="渲染前闸门：覆盖当前审阅快照的人工提交或明确对话授权才放行（未建审阅严防死守）",
+        description="渲染前门禁：覆盖当前审阅快照的出片授权或明确对话授权才放行（未建审阅严防死守）",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "退出码：0 放行；1 拒绝；2 无法判断（缺审阅数据）。\n\n"

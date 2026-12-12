@@ -357,9 +357,11 @@ class StoryboardReviewWiringTests(unittest.TestCase):
                 ],
             }), encoding="utf-8")
 
-            # Without remotion/src/Root.tsx -> final-cut
-            self.assertEqual(review.resolve_review_mode(proj), "final-cut")
-            self.assertEqual(build_review.resolve_build_mode(proj), "final-cut")
+            # Without remotion/src/Root.tsx -> engineering recompose by default, final-cut only when explicit
+            self.assertEqual(review.resolve_review_mode(proj), "recompose")
+            self.assertEqual(build_review.resolve_build_mode(proj), "recompose")
+            self.assertEqual(review.resolve_review_mode(proj, final_cut=True), "final-cut")
+            self.assertEqual(build_review.resolve_build_mode(proj, final_cut=True), "final-cut")
 
             # With remotion/src/Root.tsx -> recompose (live stage)
             (proj / "remotion" / "src").mkdir(parents=True)

@@ -5,7 +5,7 @@
 | 目的地 | 装什么 | 谁读 |
 |---|---|---|
 | [`author-spec.md`](author-spec.md) | 跨风格成立的全局视觉底线（G01–G05 ≤5 条）与口播底线（V01–V05 ≤5 条） | 第 1 步读全篇 |
-| [`style-spec.md`](style-spec.md) | 六套风格卡基准：`line-art` / `business-report` / `collage` / `concept-film` / `lifestyle-cult` / `studio-motion-ui`（风格领词（Style Leading Words）+ 镜头与声画语法 + 0–4 条正向高频规则） | 第 2 步定风格后读对应节 |
+| [`style-spec.md`](style-spec.md) | 动态声明的开源风格卡基准（风格领词（Style Leading Words）+ 镜头与声画语法 + 0–4 条正向高频规则） | 第 2 步定风格后读对应节 |
 | 本片 `edit/preferences.md` | 这一支片子的决定，不跨项目 | 第 1 步起读 |
 | 对应工作流参考文档 / 工具与测试 | 确定性硬约束或可复现缺陷检查 | 执行对应阶段或跑门禁时生效 |
 
@@ -47,7 +47,7 @@
 
 1. **一条只住一处**：挪走就删旧处，不留两份。
 2. **新增必须处置旧条**：写明替代谁、合并进谁、或已升级到哪份文档；第 10 步交付后与上游复盘沉淀必须写出来。
-3. **硬顶**：`author-spec.md` 视觉底线 ≤5 条、口播底线 ≤5 条且总篇幅 ≤90 行；`style-spec.md` 六套风格各自 ≤45 行且高频规则 ≤4 条，由 `helpers/_internal/spec_lint.py` 冻结。
+3. **硬顶**：`author-spec.md` 视觉底线 ≤5 条、口播底线 ≤5 条且总篇幅 ≤90 行；`style-spec.md` 动态声明的每套风格各自 ≤45 行且高频规则 ≤4 条，由 `helpers/_internal/spec_lint.py` 动态解析校验。
 4. **淘汰**：连续两次没影响任何决定 → 降级为项目内记录；第三次 → 直接删除（历史沿革由 git 留档）。
 
 机械判准优先进入所属现有工具及其 tests，并从规范中删除重复实现说明；是否需要独立检查 CLI 按 [architecture.md](architecture.md) 的新脚本准入决定。

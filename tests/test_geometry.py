@@ -18,7 +18,6 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 
 HELPERS = Path(__file__).parents[1] / "helpers"
 sys.path.insert(0, str(HELPERS))
@@ -37,7 +36,6 @@ def _load(name: str):
 geometry = _load("_geometry")
 frame = _load("frame")
 deliver = _load("deliver")
-recompose_plan = _load("recompose_plan")
 build_review = _load("build_review")
 
 TOKEN = {"canvas": {"width": 1080, "height": 1920, "fps": 30},
@@ -84,7 +82,7 @@ class FrameSingleSourceOfTruthTests(unittest.TestCase):
         self.assertFalse(geometry.box_intersects({"x": 620, "y": 0, "w": 300, "h": 885},
                                                  {"x": 0, "y": 0, "w": 620, "h": 1080}))
 
-    def test_frame_json_propagates_to_cli_recompose_deliver_and_review(self) -> None:
+    def test_frame_json_propagates_to_cli_storyboard_deliver_and_review(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             proj = Path(td)
             (proj / "edit").mkdir()
@@ -92,6 +90,13 @@ class FrameSingleSourceOfTruthTests(unittest.TestCase):
             (proj / "remotion" / "src").mkdir(parents=True)
             (proj / "review").mkdir()
             (proj / "remotion" / "src" / "Root.tsx").write_text("export const RemotionRoot = () => null;", encoding="utf-8")
+            (proj / "storyboard.json").write_text(json.dumps({
+                "version": "storyboard/3",
+                "canvas": {"width": 1920, "height": 1080, "fps": 30},
+                "shots": [
+                    {"id": "S01", "kind": "motion", "engine": "remotion", "startSec": 0.0, "endSec": 2.0},
+                ],
+            }), encoding="utf-8")
             (proj / "edit" / "subtitles.srt").write_text(
                 "1\n00:00:00,000 --> 00:00:02,000\n测试字幕\n", encoding="utf-8")
             (proj / "timeline" / "timeline.json").write_text(json.dumps({
@@ -114,16 +119,12 @@ class FrameSingleSourceOfTruthTests(unittest.TestCase):
             self.assertEqual(cli_geo["source"], "frame.json")
             self.assertEqual(cli_geo["stage"], {"x": 0, "y": 0, "w": 1300, "h": 900})
 
-            recompose_plan.init_project(proj, SimpleNamespace(
-                draft="recompose/draft.mp4", composition="composition",
-                person_slot=None, caption_safe=None, canvas=None, fps=None,
-                board="", force=False,
-            ))
-            rec = json.loads((proj / "recompose.json").read_text(encoding="utf-8"))
-            self.assertEqual(rec["personSlot"], cli_geo["personSlot"])
-            self.assertEqual(rec["captionSafe"], cli_geo["captionSafe"])
+            rev0 = build_review.build_review_data(proj, proj / "edit")
+            self.assertEqual(rev0["buildMode"], "recompose")
+            self.assertEqual(rev0["frameGeometry"]["personSlot"], cli_geo["personSlot"])
+            self.assertEqual(rev0["frameGeometry"]["captionSafe"], cli_geo["captionSafe"])
 
-            # Mutating authoritative frame.json propagates everywhere without recompose.json edits
+            # Mutating authoritative frame.json propagates everywhere without storyboard edits
             (proj / "frame.json").write_text(json.dumps({
                 "canvas": {"w": 1920, "h": 1080, "fps": 30},
                 "personSlot": {"x": 0, "y": 0, "w": 560, "h": 1080},

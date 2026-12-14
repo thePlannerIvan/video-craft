@@ -25,6 +25,17 @@ RETIRED_TERM_CHECKS = (
     ("recompose.json", "已退役配置文件名"),
     ("production_mode", "已退役互斥模式字段"),
     ("composition/public/step-durations.json", "已退役旧引擎时长默认输出路径"),
+    ("render_cut", "已退役孤立粗剪脚本"),
+    ("verify_av.py", "已退役旧音画核验脚本"),
+    ("recompose_plan", "已退役旧重排分镜计划器"),
+    ("review_slices", "已退役旧审阅切片模块"),
+    ("check_screen_text.py", "已退役屏幕文案黑名单脚本"),
+    ("--only screen-text", "已退役画面文案黑名单检查子项"),
+    ("Look-Dev", "已退役阻塞式样镜定调门禁术语"),
+    ("film.py lookdev", "已退役阻塞式样镜定调子命令"),
+    ("Q1_FONT_SIZE", "已退役源码正则字号检查码"),
+    ("Q3_SAFEZONE", "已退役源码正则安全区检查码"),
+    ("Q3_ANCHOR_BOUNDS", "已退役源码正则锚点包围盒检查码"),
 )
 
 
@@ -234,6 +245,7 @@ class SkillRepoHygieneTests(unittest.TestCase):
             "check_motion_targets", "check_render_env", "check_render_fidelity",
             "check_script_hash", "live_preview", "studio_notes", "export_video",
             "check_montage", "montage", "planners_modules_install",
+            "render_cut", "verify_av", "recompose_plan", "review_slices", "check_screen_text",
         )
         retired_files = (
             "auto_choreography.py", "generate-composition.py", "import_svg_page.py",
@@ -246,9 +258,16 @@ class SkillRepoHygieneTests(unittest.TestCase):
             "check_render_fidelity.py", "check_script_hash.py", "live_preview.py",
             "studio_notes.py", "export_video.py", "check_montage.py", "montage.py",
             "planners_modules_install.py",
+            "render_cut", "render_cut.py", "verify_av.py",
+            "recompose_plan.py", "review_slices.py", "check_screen_text.py",
+            "timeline-view.svg", "video-use-banner.png",
         )
-        for retired_file in ("remotion_svg_scene.py", "stage_deliver.py"):
+        for retired_file in (
+            "remotion_svg_scene.py", "stage_deliver.py", "render_cut.py", "verify_av.py",
+            "recompose_plan.py", "review_slices.py", "check_screen_text.py",
+        ):
             self.assertFalse((ROOT / "helpers" / "_internal" / retired_file).exists(), f"已退役模块仍存在: {retired_file}")
+        self.assertFalse((ROOT / "static").exists(), "零引用历史静态图目录 static/ 不应再存在")
         self.assertFalse((ROOT / "manifest.json").exists(), "陈旧根级 manifest.json 必须清理移除")
         self.assertFalse((ROOT / "uv.lock").exists(), "陈旧根级 uv.lock 必须清理移除")
         pyproject_text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
@@ -287,7 +306,8 @@ class SkillRepoHygieneTests(unittest.TestCase):
                 "见 [target](references/target.md)「Missing Section」\n"
                 "参考 delivery.md\n"
                 "路径 02-skills-library/03-design-delivery/video-craft\n"
-                "默认写入 recompose.json\n",
+                "默认写入 recompose.json\n"
+                "开启 motion 先过 Look-Dev 与 Q3_SAFEZONE\n",
                 encoding="utf-8",
             )
             (root / "README.md").write_text("自动回退 Scribe → Ark → mlx\n", encoding="utf-8")
@@ -302,7 +322,7 @@ class SkillRepoHygieneTests(unittest.TestCase):
             self.assertEqual(len(find_retired_eval_routes(root)), 1)
             self.assertEqual(len(find_false_scribe_ark_fallback(root)), 1)
             retired_hits = find_retired_terms_as_active_defaults(root)
-            self.assertEqual(len(retired_hits), 2, retired_hits)
+            self.assertEqual(len(retired_hits), 4, retired_hits)
 
 
 if __name__ == "__main__":

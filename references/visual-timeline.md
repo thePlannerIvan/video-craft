@@ -88,7 +88,7 @@ EDL + 同版时长记录 → 字幕 cues ── timeline_derive ──┐
 
 ## Step 4 — 编写 Remotion 场景与检查点
 
-`remotion/src/` 由 Agent 按 `storyboard.json` 编写（无静态参考开启 `motion` 时先过 `film.py lookdev` 样镜门禁），总时长、总帧数与分段切点直接读自 `timeline.json` 与 `storyboard.json`（使用 `Fraction` 有理数帧格量化）。调整节奏时改分组并重派生时间轴，不手调硬编码数字。
+`remotion/src/` 由 Agent 按 `storyboard.json` 编写（首次探索全新风格时可先导出单张样帧对齐方向，不设阻塞门禁），总时长、总帧数与分段切点直接读自 `timeline.json` 与 `storyboard.json`（使用 `Fraction` 有理数帧格量化）。调整节奏时改分组并重派生时间轴，不手调硬编码数字。
 
 推进全片前先核对五件事：
 - 步骤是否过碎或过重？

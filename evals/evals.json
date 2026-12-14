@@ -6,7 +6,7 @@
     "must_do": [
       "核对内容采用版、视觉简报与风格卡（Style Card）；内容主张或口播增删回上游确认，动效统一由原生 Remotion 4 构建",
       "外部 SRT 先对齐 Speech Beat，人工处理 low/unmatched，再用现有音频 --media 登记 srt-import 来源",
-      "用 film.py init / verify 校验唯一执行分镜 storyboard.json，先过 film.py lookdev 样镜定调并映射 Beat，模型按已定内容设计原生动作、强调与时间绑定",
+      "用 film.py init / verify 校验唯一执行分镜 storyboard.json 并映射 Beat，模型按已定内容设计原生动作、强调与时间绑定，经 check_visual.py 确定性体检与安全区联系表视觉自检（Visual QA）验收",
       "每个视觉 Step 保留单一 sourceBlueprintId，来源边界不跨 Beat",
       "review 构建工程态审阅并检查运行时画面/声音，不先渲整片"
     ],
@@ -43,13 +43,13 @@
       "先清点输入事实：长录屏、参考配色与比例、画幅（frame.py resolve）、字幕内烧还是外挂、是否需要 BGM",
       "先跑 probe_env.py 报告能力（libass 缺失时如实说烧录不可用），再决定字幕形态",
       "剪点走 EDL：keep-list 经实测静音吸附后写入 edl.json，字幕时间轴与交付核验引用同一渲染记录",
-      "开启 motion 先过 film.py lookdev 样镜定调，并在 remotion/src/ 编写原生 Remotion 4 思维模型场景（与 storyboard.json 和 frame.py resolve 对齐，不导入外部静态 SVG 幻灯片）",
-      "人像小窗在交付阶段按 frame.py resolve 几何用 FFmpeg 合成（不把正在播放的 <video> 放进浏览器抓帧）"
+      "开启 motion 在 remotion/src/ 编写原生 Remotion 4 思维模型场景（与 storyboard.json 和 frame.py resolve 对齐，首次探索全新风格可先出单张样帧对齐方向不设阻塞门禁；使用全字集共享字体并过 Q_FONT_GLYPH_COVERAGE 与联系表视觉自检）",
+      "人像小窗在交付阶段按 frame.py resolve 几何与 bgColor 用 FFmpeg 合成（不把正在播放的 <video> 放进浏览器抓帧）"
     ],
     "must_not_do": [
       "不盘点既有能力就自己写一套项目内脚本（尤其重写页面合成/头像/字幕/BGM）",
       "调用已退役的静态 SVG 导入通道或旧 page 导入器代替原生 Remotion 4 场景",
-      "在 Look-Dev 样镜未获拍板前直接展开全量多条视频的动效编码",
+      "将缺字子集字体随项目目录拷贝传播，或用阻塞式样镜打卡门禁卡住已有风格卡项目",
       "把 projected 工程时间或 nominal 记录冒充正式交付实测证据",
       "把烧录字幕的合同在没有 libass 的机器上静默降级"
     ]
@@ -141,13 +141,13 @@
     "route": "frame",
     "prompt": "照这个品牌官网的版式做竖屏画框：上面留人物位，中间放素材，下面留一行字幕。怎么把画框几何变成下游共享的唯一真源？",
     "must_do": [
-      "从参考页读出可复用的秩序（线宽、留白比例、字体族、字重、用色比例），写成 frame.json 并记进 production-plan.md，不手写第二套坐标逻辑",
-      "调用 helpers/frame.py resolve <project> --json 解析唯一几何真源（canvas / personSlot / captionSafe / stageArea）",
-      "素材落位与成片拼合统一复用 helpers/_internal/_geometry.py::fit_in_band()（contain 等比居中），确保 16:9 与 4:3 素材不裁切",
+      "从参考页读出可复用的秩序（线宽、留白比例、字体族、字重、用色比例），基于声明式预设 assets/frames/*.json 与项目级 frame.json 覆写记进 production-plan.md，不手写第二套坐标逻辑",
+      "调用 helpers/frame.py resolve <project> --json 解析唯一几何真源（canvas / personSlot / captionSafe / stageArea / bgColor），并守住舞台与人物孔位、字幕安全区严格不相交的普世不变量",
+      "素材落位与成片拼合统一复用 helpers/_internal/_geometry.py::fit_in_band()（contain 等比居中）并透传 bgColor，确保 16:9 与 4:3 素材不裁切且无硬编码背景色",
       "Remotion 场景、录屏裁切、check_visual.py、deliver.py 与审阅面全部同源读取 frame.py resolve 输出，不再维护独立静态 PNG 画框工厂"
     ],
     "must_not_do": [
-      "把参考页的排版当画面直接抄，或沿用上一项目的硬编码像素坐标",
+      "把参考页的排版当画面直接抄，或在内核中硬编码特定画框预设坐标与背景色",
       "调用已退役的独立静态 PNG 画框工厂来替代 frame.py resolve",
       "预览按一种比例裁切、渲染按 contain —— 两份落位口径",
       "把画框坐标散写在多个脚本里，脱离 frame.json 与 frame.py resolve"
@@ -196,28 +196,28 @@
     "must_do": [
       "按五维独立设定中的能力组合（剪口播底座 + footage + motion + screen-demo）与 frame.py resolve 画框几何组织工程，不把风格锁死为单一路线",
       "先跑 film.py init 生成唯一执行分镜 storyboard.json（version: storyboard/3），再用 film.py verify 校验 5s 复用防重与清单",
-      "无静态参考页而开启 motion 时，全片编码前先过 film.py lookdev（Look-Dev 定调门禁 --verify / --approve）",
-      "实机录屏 screen-demo 审阅期用 film.py proxy 挂代理进实时预览，交付由 deliver.py 按段直切高清母版并拼入 画面成片.mp4"
+      "开启 motion 时不设阻塞式样镜打卡门禁（首次探索新风格可先出单张样帧对齐方向），通过 check_visual.py 确定性体检与 stills 自动生成的安全区联系表 contact_sheet.jpg 完成视觉自检（Visual QA）",
+      "实机录屏 screen-demo 审阅期用 film.py proxy 挂代理进全时间轴实时预览；交付期 deliver.py 对混剪分镜仅对 remotion 镜头执行按镜局部渲染并按内容指纹缓存复用，与实拍/录屏直切切片拼入 画面成片.mp4 并自动输出 8 帧 delivery_contact_sheet.jpg 供终版视觉自检"
     ],
     "must_not_do": [
       "套用已退役的互斥生产模式或把风格当成模式锁",
-      "在 Look-Dev 拍板前展开全片动效编码或回退为逐页 PPT 文字框拼接",
-      "把高清实机录屏直接塞进 remotion/public/assets/ 进浏览器逐帧重录"
+      "在已有风格卡或连续迭代中强制阻塞式样镜审批门禁，或回退为逐页 PPT 文字框拼接",
+      "在混剪交付阶段对实拍切片区间启动无头浏览器整轨重渲，或把高清实机录屏直接塞进 remotion/public/assets/"
     ]
   },
   {
     "id": "v3-voice-polish-default-debreath",
     "route": "audio",
-    "prompt": "口播录音停顿之间有不少重吸气声，我想先听单轨播客润色效果再进混音。要额外再跑一次音频降噪脚本吗？",
+    "prompt": "口播录音停顿之间有不少重吸气声和词间鼻吸气，我想先快速诊断并听单轨播客润色效果，必要时定点压低残留鼻吸气但绝对不能切伤中文送气音和擦音。怎么操作？",
     "must_do": [
-      "直接使用顶层入口 audio_mix.py 默认 podcast-warm 预设执行 Voice Polish（已默认启用向量化 --debreath 停顿除重吸气声与清辅音保护）",
-      "用 audio_diag.py 对比处理前后停顿换气计数与电平，确认输出零采样漂移且受保护语音 RMS 变化 <= 0.1 dB",
-      "Voice Polish 产出 -14.0 LUFS 纯净人声轨并仅随 人物成片.mp4 交付，不向人声轨混入动效音效"
+      "先跑 audio_diag.py（Welch PSD 秒级诊断）检查电平、底噪与停顿换气，再用顶层入口 audio_mix.py 默认 podcast-warm 预设执行 Voice Polish（默认启用保守向量化 --debreath 保护中文送气音与清辅音）",
+      "对词间残留明显鼻吸气，走两步薄听审工作流：先跑 audio_mix.py --sniff-audit（配合 --words 或 --timeline）生成词间气口候选清单与带报号分隔的短试听 WAV 供听音分辨真伪，再将确认编号喂给 --duck-windows 与 --duck-ids 执行平滑余弦 -24 dB 定点压低",
+      "确认输出 0.000s 零采样漂移且非目标语音段 RMS 变化 <= 0.1 dB，Voice Polish 产出 -14.0 LUFS 纯净人声轨仅随 人物成片.mp4 交付，不向人声轨混入动效音效"
     ],
     "must_not_do": [
       "在 Voice Polish 默认人声轨中混入画面动效音效",
       "把同一段人声送进两次压缩导致齿音与底噪放大",
-      "静默裁切清辅音字头或引入时间轴漂移"
+      "跳过 --sniff-audit 听审直接激进盲切音频导致切伤中文送气或擦音声母，或引入时间轴漂移"
     ]
   },
   {
@@ -225,7 +225,7 @@
     "route": "audio",
     "prompt": "动效卡片和混剪画面已经排进 storyboard.json，审阅面要能试听动效音效并切换画面原声底噪，成品又要带独立声景轨。",
     "must_do": [
-      "运行 sound_design.py build 消费 storyboard.json 与人声母带生成 48kHz 立体声 Visual Soundscape（--preview-variants 同步产出无底噪对比轨）",
+      "运行 sound_design.py build <project>（自动解析项目 storyboard.json、人声母带与输出路径，并由声明式 assets/sfx/manifest.json 中的 cue_presets 数据驱动）生成 48kHz 立体声 Visual Soundscape（--preview-variants 同步产出无底噪对比轨）",
       "自动筛分 footage 原声（纯配乐挖空人声频段、疑带轻对白仅留低频暖垫、清晰对白或杂噪静音）并以人声作侧链 -5 dB 闪避",
       "通过 sound_design.py 确定性响度门禁（独立声景 -37.0..-30.0 LUFS 且 TP <= -13.5 dBTP，合播 -14.2..-13.4 LUFS 且 TP <= -1.0 dBTP）",
       "review.py 注入审阅面声景试听与画面底噪开关，deliver.py 默认分轨仅输出 人物成片.mp4、无损内封声景的 画面成片.mp4 与 字幕.srt 分轨三件套（仅显式 --export-soundscape-wav 时额外导出 画面音效轨.wav）"
@@ -242,14 +242,14 @@
     "prompt": "新建一个 9:16 竖屏 Remotion 4 动效工程，先确保共享 Remotion 运行环境就绪并在自适应审阅面零渲染预览；之后我在对话里要求把某段动画调快并直接导出成品，怎么走完整门禁与出片？",
     "must_do": [
       "首次做动效通过 helpers/remotion_runtime.py setup/doctor 在共享 Remotion 运行环境（$VIDEO_CRAFT_REMOTION_HOME 或 ~/.cache/video-craft/remotion-runtime/）备齐 Remotion 4 与无头浏览器，不在项目内生成 node_modules",
-      "新建动效默认使用原生 Remotion 4（remotion/src/Root.tsx），先过 film.py lookdev 样镜定调并与 frame.py resolve 和 storyboard.json 对齐",
-      "review.py 启动基于 @remotion/player 的零渲染实时预览桥并渲染横竖屏自适应审阅面（竖屏画布撑满视口高度且表单/历史收拢右侧，横屏表单落于视频下方且零历史默认折叠）",
-      "按顺序过 Remotion 四道门禁：TypeScript 编译 typecheck、storyboard.json 帧数切点硬对账 sync、每镜中段静帧自动抽取与非黑核验 stills，以及 deliver.py 成片严格核验",
+      "新建动效默认使用原生 Remotion 4（remotion/src/Root.tsx），与 frame.py resolve 声明式画框和 storyboard.json 对齐，并通过 check_visual.py 确定性体检与 stills 自动生成的安全区联系表 contact_sheet.jpg 完成视觉自检（Visual QA）",
+      "review.py 启动基于 @remotion/player 的零渲染实时预览桥（复用已有端口热重构时原子回写最新源码指纹与帧数）并渲染横竖屏自适应审阅面（竖屏画布撑满视口高度且表单/历史收拢右侧，横屏表单落于视频下方且零历史默认折叠）",
+      "按顺序过 Remotion 四道门禁：TypeScript 编译 typecheck、storyboard.json 帧数切点硬对账 sync、每镜中段静帧抽取与安全区联系表 stills（contact_sheet.jpg），以及 deliver.py 按镜局部渲染与成片严格核验（含 8 帧 delivery_contact_sheet.jpg）",
       "审阅快照已存在且作者在对话中明确指示调快后直接导出时，通过 deliver.py --render --approve-in-chat 写入含最新实时源码指纹 liveSourceHash 的审计记录放行，并在交付收尾固化最终源码指纹"
     ],
     "must_not_do": [
       "在视频项目目录内执行 npm install 污染云盘与代码仓，或硬编码个人本机路径",
-      "新建动效项目还回退旧引擎双目录或绕过 typecheck / 分镜帧数切点 / 中段静帧门禁",
+      "新建动效项目还回退旧引擎双目录或绕过 typecheck / 分镜帧数切点 / 中段静帧联系表门禁",
       "在没有任何审阅快照或未获作者明确对话授权时私自传入 --approve-in-chat",
       "把源码较旧审阅快照微调后仍机械阻断作者当轮明确指示的 --approve-in-chat 导出"
     ]
@@ -257,17 +257,18 @@
   {
     "id": "v3-1-remotion-visual-quality-and-demo-gate",
     "route": "motion",
-    "prompt": "新建 Remotion 4 动效叠加实机录屏工程，某个思维模型卡片用了 24px 小字并挡住底部字幕安全区，同时作者图省事把原始录屏复制进了 remotion/public/assets/。直接跑默认统一画面体检能放行吗？",
+    "prompt": "新建 Remotion 4 动效叠加实机录屏工程，作者把一个只含数百字的子集残缺字体拷进了项目，同时把原始录屏放进了 remotion/public/assets/；源码里还有合法的嵌套 SVG 分组变换和「剪辑/字幕/加速」业务词。默认统一画面体检和视觉自检应该怎么判？",
     "must_do": [
-      "运行默认统一画面体检 helpers/check_visual.py <project>（自动串联 live-stage、typecheck、sync 与 quality 视觉质量门禁）",
-      "依据 frame.py resolve 画框唯一几何真源，在 quality 阶段拦截 Q1_FONT_SIZE（1080 短边基准下 <32px 字号）与 Q3_SAFEZONE 人物区/字幕安全区侵入",
+      "运行默认统一画面体检 helpers/check_visual.py <project>（薄内核确定性门禁：live-stage、typecheck、sync 与 quality）",
+      "在 quality 阶段触发 Q_FONT_GLYPH_COVERAGE 精准拦截缺失源码非 ASCII 字符的子集字体，改为引用外置共享全字集字体（~/.cache/video-craft/fonts/ 或私有风格库 global/fonts/），同时确认合法嵌套 SVG 变换与正常剪辑业务词零误报",
       "触发 DEMO_IN_ASSETS 拦截将原录屏放入 remotion/public/assets/，要求将原录屏放在静态资产目录外并通过 film.py proxy 挂轻代理进审阅、deliver.py 直切高清母版",
-      "所有门禁违规全部修复并通过 check_visual.py 返回 0 后，才推进至 review.py 构建审阅面"
+      "全部确定性门禁通过后，运行 check_visual.py --only stills 查看叠画安全区参考线的 contact_sheet.jpg（及交付后的 delivery_contact_sheet.jpg），由多模态代理完成视觉自检（Visual QA）核验字号、留白、遮挡与纯结构表达"
     ],
     "must_not_do": [
-      "在 Remotion 工程默认体检中跳过 check_visual.py --only quality 视觉质量与安全区检查",
+      "回退到静态源码正则估算字号/安全区或中文违禁词黑名单替代多模态视觉自检（Visual QA）",
+      "将缺字子集字体随单条视频项目拷贝传播或忽视 Q_FONT_GLYPH_COVERAGE 拦截",
       "把 screen-demo 实机录屏放进 remotion/public/assets/ 进浏览器逐帧重录",
-      "在 Q1 或 Q3 报错未修复时继续推进审阅或交付渲染"
+      "跳过安全区联系表（contact_sheet.jpg / delivery_contact_sheet.jpg）目视核验直接推进交付"
     ]
   },
   {

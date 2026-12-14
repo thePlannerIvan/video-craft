@@ -35,7 +35,10 @@ def _cmd_resolve(args: argparse.Namespace) -> int:
             raise FrameError(f"token 顶层必须是对象：{tok_path}")
         token_doc = loaded
     proj = Path(args.project).expanduser().resolve() if args.project else None
-    geo = resolve_project_frame(proj, frame_tokens=token_doc)
+    try:
+        geo = resolve_project_frame(proj, frame_tokens=token_doc)
+    except ValueError as exc:
+        raise FrameError(str(exc)) from exc
     print(json.dumps(geo, ensure_ascii=False, indent=2))
     return 0
 

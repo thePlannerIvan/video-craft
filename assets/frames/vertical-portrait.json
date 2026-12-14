@@ -1,0 +1,9 @@
+{
+  "framePreset": "vertical-portrait",
+  "description": "9:16 标准竖屏顶部留白安全带 + 中段舒适呼吸主舞台 (y=430..1310) + 底部字幕安全区",
+  "canvas": { "w": 1080, "h": 1920, "fps": 30 },
+  "bgColor": "#0A0B0E",
+  "personSlot": { "x": 0, "y": 0, "w": 1080, "h": 320 },
+  "captionSafe": { "x": 0, "y": 1440, "w": 1080, "h": 480 },
+  "stage": { "x": 0, "y": 430, "w": 1080, "h": 880 }
+}

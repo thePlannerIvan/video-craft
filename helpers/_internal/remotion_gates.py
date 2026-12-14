@@ -867,7 +867,38 @@ def extract_shot_stills(
                 **({"error": luma_err} if luma_err else {}),
             })
 
+    contact_sheet_path: Path | None = None
+    valid_still_items: list[tuple[Path, str]] = []
+    for rec in records:
+        cand_png = project / rec["path"]
+        if cand_png.is_file() and cand_png.stat().st_size > 0:
+            label = f"{rec['shotId']} · f{rec['frame']} · {rec['sec']:.2f}s"
+            valid_still_items.append((cand_png, label))
+    if valid_still_items:
+        try:
+            import _contact_sheet
+            from _geometry import resolve_project_frame
+            try:
+                frame_geo = resolve_project_frame(project)
+            except ValueError:
+                frame_geo = None
+            cs_out = stills_dir / "contact_sheet.jpg"
+            _contact_sheet.build_contact_sheet(
+                valid_still_items,
+                cs_out,
+                geo=frame_geo,
+                title=f"Stills QA · {comp_id}",
+            )
+            contact_sheet_path = cs_out
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"静帧联系表生成失败：{exc}")
+
     bundle_cache_hit = bool(batch_doc.get("bundleCacheHit")) if isinstance(batch_doc, dict) else False
+    contact_sheet_rel = (
+        os.path.relpath(contact_sheet_path, project).replace(os.sep, "/")
+        if contact_sheet_path is not None
+        else None
+    )
     manifest = {
         "schema": "video-craft/remotion-stills/1",
         "compositionId": comp_id,
@@ -878,6 +909,7 @@ def extract_shot_stills(
         "bundleHash": bundle_hash,
         "bundleCacheHit": bundle_cache_hit,
         "concurrency": worker_count,
+        "contactSheet": contact_sheet_rel,
         "stills": records,
         "ok": not errors and bool(records),
     }
@@ -888,6 +920,7 @@ def extract_shot_stills(
         "gate": "stills",
         "ok": not errors and bool(records),
         "manifest": str(manifest_path),
+        "contactSheet": str(contact_sheet_path) if contact_sheet_path is not None else None,
         "bundleHash": bundle_hash,
         "bundleDir": str(bundle_dir),
         "bundleCacheHit": bundle_cache_hit,
@@ -905,8 +938,20 @@ def render_remotion(
     comp_id: str | None = None,
     *,
     runtime_home: Path | None = None,
+    frames: tuple[int, int] | None = None,
 ) -> Path:
-    """Render Remotion composition to `/tmp/` via External Runtime Shell then atomically move."""
+    """Render Remotion composition (full or inclusive `--frames=start-end`) via External Runtime Shell."""
+    frame_range_arg: str | None = None
+    if frames is not None:
+        if not isinstance(frames, (tuple, list)) or len(frames) != 2:
+            raise ValueError(f"非法 Remotion 帧区间：{frames!r}（需要 (start, end) 二元组）")
+        if isinstance(frames[0], bool) or isinstance(frames[1], bool):
+            raise ValueError(f"非法 Remotion 帧区间：{frames!r}（帧号必须为整数）")
+        f_start, f_end = int(frames[0]), int(frames[1])
+        if f_start < 0 or f_end < f_start:
+            raise ValueError(f"非法 Remotion 帧区间：{frames!r}（需要 0 <= start <= end）")
+        frame_range_arg = f"--frames={f_start}-{f_end}"
+
     project = Path(project).expanduser().resolve()
     rem_dir = Path(remotion_dir).expanduser().resolve()
     out_path = Path(out_path).expanduser().resolve()
@@ -949,6 +994,8 @@ def render_remotion(
             "--pixel-format", "yuv420p",
             "--overwrite",
         ]
+        if frame_range_arg is not None:
+            cmd.append(frame_range_arg)
         if public_dir.is_dir():
             cmd.extend(["--public-dir", str(public_dir)])
         if browser_bin is not None and browser_source != "remotion-managed":

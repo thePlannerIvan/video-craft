@@ -332,20 +332,23 @@ class CounterexampleRegressionTests(unittest.TestCase):
         self.assertTrue(np.array_equal(out_pcm, pcm))
         self.assertEqual(stats.get("skipped_reason"), "no_speech_detected")
 
-        geo = _geometry.resolve_project_frame()
         with tempfile.TemporaryDirectory() as td:
-            tsx = Path(td) / "Scene.tsx"
-            tsx.write_text(
+            proj = Path(td)
+            (proj / "remotion" / "src").mkdir(parents=True)
+            (proj / "remotion" / "src" / "Root.tsx").write_text("export const RemotionRoot = () => null;\n", encoding="utf-8")
+            (proj / "remotion" / "src" / "Scene.tsx").write_text(
                 'export const Scene = () => (\n'
                 '  <svg width={1920} height={1080}>\n'
-                '    <text x={640} y={400} fontSize={64} textAnchor="middle">这是一段明显侵入人物区的长标题文字</text>\n'
+                '    <g transform="translate(640, 400)">\n'
+                '      <text x={0} y={0} fontSize={20} textAnchor="middle">加速剪辑与嵌套变换不应触发正则误报</text>\n'
+                '    </g>\n'
                 '  </svg>\n'
                 ');\n',
                 encoding="utf-8",
             )
-            errs = []
-            check_visual_quality._check_remotion_safe_zones([tsx], geo, errs)
-            self.assertTrue(any(e["rule"] == "Q3_SAFEZONE" for e in errs), errs)
+            rep = check_visual_quality.run_checks(proj)
+            self.assertTrue(rep["ok"], rep)
+            self.assertEqual(rep["errors"], [], rep)
 
     def test_c13_deliver_overlapping_storyboard_shots_fail_fast(self) -> None:
         sb = {

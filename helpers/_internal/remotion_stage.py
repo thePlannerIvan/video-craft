@@ -23,6 +23,7 @@ import socket
 import socketserver
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from typing import Callable, Literal
@@ -64,6 +65,21 @@ def _read_json(path: Path) -> dict | None:
         return None
 
 
+def _write_json_atomic(path: Path, doc: dict) -> None:
+    """Atomically write JSON via same-directory temporary file + os.replace."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps(doc, ensure_ascii=False, indent=2) + "\n"
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(payload)
+        os.replace(tmp_path, path)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
 def find_root_file(remotion_dir: Path) -> Path | None:
     src = remotion_dir / "src"
     if not src.is_dir():
@@ -97,7 +113,7 @@ def detect_motion_engine(
     Priority:
       1. Explicit `remotion_dir` or `explicit_composition` with `src/Root.*` -> ("remotion", dir)
       2. `<project>/remotion/src/Root.*` -> ("remotion", dir)
-      3. `storyboard.json` or `recompose.json` `remotionDir` -> ("remotion", dir)
+      3. `storyboard.json` `remotionDir` -> ("remotion", dir)
       4. Otherwise -> (None, None)
     """
     root = Path(project).expanduser().resolve()
@@ -115,7 +131,7 @@ def detect_motion_engine(
     if find_root_file(default_remotion) is not None:
         return "remotion", default_remotion.resolve()
 
-    for rel in ("storyboard.json", "edit/storyboard.json", "recompose.json"):
+    for rel in ("storyboard.json", "edit/storyboard.json"):
         doc = _read_json(root / rel)
         if isinstance(doc, dict) and isinstance(doc.get("remotionDir"), str) and doc["remotionDir"].strip():
             cand = Path(doc["remotionDir"].strip()).expanduser()
@@ -142,7 +158,11 @@ def remotion_source_hash(remotion_dir: Path) -> str:
         h.update(rel.encode("utf-8"))
         st = p.stat()
         h.update(f":{st.st_size}:{st.st_mtime_ns}\n".encode("ascii"))
-        if rel_parts[0] == "src" or p.name in ("package.json", "tsconfig.json", "remotion.config.ts"):
+        if rel_parts[0] == "src" or p.name in (
+            "package.json", "tsconfig.json",
+            "remotion.config.ts", "remotion.config.mts",
+            "remotion.config.js", "remotion.config.mjs", "remotion.config.cjs",
+        ):
             h.update(p.read_bytes())
     return h.hexdigest()
 
@@ -804,10 +824,7 @@ createRoot(mountEl).render(React.createElement({export_expr}));
         "sourceHash": src_hash,
         "bundleBytes": out_js.stat().st_size,
     }
-    (out_dir / "stage-meta.json").write_text(
-        json.dumps(stage_meta, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
+    _write_json_atomic(out_dir / "stage-meta.json", stage_meta)
     return stage_meta
 
 
@@ -1243,8 +1260,33 @@ def start_or_reuse_stage(
                 and Path(str(live_meta.get("remotionRoot") or "")).resolve() == remotion_dir
                 and live_meta.get("sourceHash") == meta["sourceHash"]
             ):
-                old["started"] = False
-                old["ok"] = True
+                rel_comp = os.path.relpath(remotion_dir, project).replace(os.sep, "/")
+                old.update(
+                    {
+                        "ok": True,
+                        "started": False,
+                        "engine": "remotion",
+                        "stageUrl": old.get("stageUrl") or f"{str(old['serverUrl']).rstrip('/')}/stage.html",
+                        "projectId": meta["id"],
+                        "compositionId": meta["id"],
+                        "composition": rel_comp,
+                        "remotionDir": rel_comp,
+                        "duration": meta["duration"],
+                        "durationInFrames": meta["durationInFrames"],
+                        "fps": meta["fps"],
+                        "width": meta["width"],
+                        "height": meta["height"],
+                        "sourceHash": meta["sourceHash"],
+                        "identity": {
+                            "verified": True,
+                            "projectRoot": str(project),
+                            "remotionRoot": str(remotion_dir),
+                            "compositionRoot": str(remotion_dir),
+                            "proof": "remotion_stage_meta",
+                        },
+                    }
+                )
+                _write_json_atomic(state_file, old)
                 return old
             if old.get("pid"):
                 try:
@@ -1334,8 +1376,7 @@ def start_or_reuse_stage(
         "log": str(log_path.relative_to(project)),
         "port": use_port,
     }
-    state_file.parent.mkdir(parents=True, exist_ok=True)
-    state_file.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    _write_json_atomic(state_file, payload)
     return payload
 
 

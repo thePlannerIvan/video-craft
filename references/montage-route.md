@@ -33,7 +33,9 @@ python3 "<craft>/helpers/_internal/scan_materials.py" "<project>/material/clips"
 
 所有 `footage` 分镜统一写入 `storyboard.json`（`version: "storyboard/3"`，支持词锚与分段绝对时间），由 `helpers/film.py verify` 校验、由 `helpers/deliver.py` 按段直切拼合，防重由 `helpers/_internal/_reuse.py`（`ReuseLedger`）把关。
 
-**画框数值只有一个家**：版式与安全区坐标由 `helpers/frame.py resolve` 统一派生（`canvas` / `personSlot` / `captionSafe` / `stageArea`），素材比例适配统一走 `helpers/_internal/_geometry.py::fit_in_band()`，不手写硬编码像素值。
+**画框数值只有一个家**：版式、安全区与背景底色统一由 `helpers/frame.py resolve` 从声明式预设（`assets/frames/*.json`）与项目覆写派生（`canvas` / `personSlot` / `captionSafe` / `stageArea` / `bgColor`），素材比例适配统一走 `helpers/_internal/_geometry.py::fit_in_band()`，不手写硬编码像素值。
+
+**实拍呈现与风格正交**：不同风格的实拍边框与装饰边界统一以 [style-spec.md](style-spec.md) 为唯一真源，不在此处重复定义。
 
 ```bash
 python3 "<craft>/helpers/film.py" verify "<project>"
@@ -64,8 +66,8 @@ python3 "<craft>/helpers/check_visual.py" "<project>"
 python3 "<craft>/helpers/deliver.py" "<project>" --render
 ```
 
-- 分段直切与拼合统一由 `helpers/deliver.py` 执行（原子落盘与防黑帧规则见 [visual-checks.md](visual-checks.md)「4. 交付态渲染规范与防黑帧守卫」）。
-- `helpers/check_visual.py` 与 `helpers/_internal/verify_delivery.py` 对成片做亮度、黑帧、音画同步与时长核验。
+- 分段直切与拼合统一由 `helpers/deliver.py` 执行（填充底色统一透传自 `frame.py resolve` 的 `bgColor`，原子落盘与防黑帧规则见 [visual-checks.md](visual-checks.md)「4. 交付态渲染规范与防黑帧守卫」）。
+- `helpers/check_visual.py` 与 `helpers/_internal/verify_delivery.py` 对成片做亮度、黑帧、音画同步与时长核验；`deliver.py` 交付完成后自动均匀抽取 8 帧生成带安全区参考线的 `edit/_engineering/delivery_contact_sheet.jpg` 供终版`视觉自检（Visual QA）`。
 - `helpers/review.py` + `helpers/_internal/check_review_playable.py` 校验工程态与成片态可播性，见 [review-and-delivery.md](review-and-delivery.md)。
 
 ## 常见失败与去处

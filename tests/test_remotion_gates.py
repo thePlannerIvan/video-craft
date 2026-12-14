@@ -181,11 +181,11 @@ export const RemotionRoot: React.FC = () => (
 
 
 class HistoricalBugfixTests(unittest.TestCase):
-    def test_q3_safezone_accumulates_ancestor_stage_offset(self) -> None:
+    def test_nested_svg_stage_transforms_produce_zero_false_positives(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             proj = Path(td)
             (proj / "remotion" / "src").mkdir(parents=True)
-            (proj / "recompose.json").write_text(
+            (proj / "frame.json").write_text(
                 json.dumps(
                     {
                         "canvas": {"w": 1920, "h": 1080, "fps": 30},
@@ -201,7 +201,6 @@ class HistoricalBugfixTests(unittest.TestCase):
                 'export const RemotionRoot: React.FC = () => <Composition id="Main" component={Main} durationInFrames={150} fps={30} width={1920} height={1080} />;\n',
                 encoding="utf-8",
             )
-            # Circle at local cx=200, r=100 inside stage (left: 500px) -> global x=600..800, clear of personSlot (0..500).
             main_tsx = proj / "remotion" / "src" / "Main.tsx"
             main_tsx.write_text(
                 """import React from "react";
@@ -212,7 +211,9 @@ export const Main: React.FC = () => {
     <AbsoluteFill>
       <div id="stage" style={{ position: "absolute", left: 500, top: 0, width: 1420, height: 900, opacity: frame >= 0 ? 1 : 0 }}>
         <svg viewBox="0 0 1420 900" width={1420} height={900}>
-          <circle id="ring" cx={200} cy={400} r={100} fill="#38bdf8" />
+          <g transform="translate(200, 100)">
+            <circle id="ring" cx={-400} cy={400} r={80} fill="#38bdf8" />
+          </g>
         </svg>
       </div>
     </AbsoluteFill>
@@ -222,49 +223,38 @@ export const Main: React.FC = () => {
                 encoding="utf-8",
             )
             rep = vq.run_checks(proj)
-            q3_errs = [e for e in rep["errors"] if e["rule"] == "Q3_SAFEZONE"]
-            self.assertEqual(q3_errs, [], rep)
+            self.assertTrue(rep["ok"], rep)
+            self.assertEqual(rep["errors"], [], rep)
 
-            # Negative control: global x=20..180 genuinely overlaps personSlot (0..500) -> caught.
-            main_tsx.write_text(
-                main_tsx.read_text(encoding="utf-8").replace("cx={200} cy={400} r={100}", "cx={-400} cy={400} r={80}"),
-                encoding="utf-8",
-            )
-            bad = vq.run_checks(proj)
-            self.assertTrue(any(e["rule"] == "Q3_SAFEZONE" for e in bad["errors"]), bad)
-
-    def test_lookdev_manifest_approval_does_not_trigger_source_drift(self) -> None:
+    def test_engineering_contact_sheets_do_not_trigger_source_drift(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             proj = Path(td)
             _write_remotion_project(proj)
-            subprocess.run([sys.executable, str(FILM_SCRIPT), "lookdev", str(proj)], check=True, capture_output=True)
 
             before_paths = state_fingerprint.source_paths(proj)
-            self.assertNotIn("lookdev/lookdev-manifest.json", before_paths)
             digest_before = state_fingerprint.source_digest(proj)
 
-            # Build snapshot manifest and submission covering current review state
             manifest = []
             for rel, p in sorted(before_paths.items()):
                 manifest.append({"path": rel, "size": p.stat().st_size, "sha256": hashlib.sha256(p.read_bytes()).hexdigest()})
             (proj / "review").mkdir(parents=True, exist_ok=True)
             (proj / "review" / "review_data.json").write_text(
-                json.dumps({"snapshot": "snap-lookdev-1", "sourceManifest": manifest}),
+                json.dumps({"snapshot": "snap-qa-1", "sourceManifest": manifest}),
                 encoding="utf-8",
             )
             (proj / "review" / "approvals.json").write_text(
-                json.dumps({"records": [{"phase": "approval", "kind": "browser-approval", "snapshot": "snap-lookdev-1", "note": "ok"}]}),
+                json.dumps({"records": [{"phase": "approval", "kind": "browser-approval", "snapshot": "snap-qa-1", "note": "ok"}]}),
                 encoding="utf-8",
             )
 
-            # Approving lookdev updates lookdev-manifest.json & lookdev-sample.json -> zero drift!
-            subprocess.run(
-                [sys.executable, str(FILM_SCRIPT), "lookdev", str(proj), "--approve"],
-                check=True,
-                capture_output=True,
-            )
-            digest_after = state_fingerprint.source_digest(proj)
-            self.assertEqual(digest_before, digest_after)
+            # Emitting Visual QA contact sheets under edit/_engineering/ causes zero source drift
+            stills_cs = proj / "edit" / "_engineering" / "stills" / "contact_sheet.jpg"
+            stills_cs.parent.mkdir(parents=True, exist_ok=True)
+            stills_cs.write_bytes(b"\xff\xd8\xff\xd9")
+            deliv_cs = proj / "edit" / "_engineering" / "delivery_contact_sheet.jpg"
+            deliv_cs.write_bytes(b"\xff\xd8\xff\xd9")
+
+            self.assertEqual(digest_before, state_fingerprint.source_digest(proj))
             gate_rep = render_gate.evaluate(proj, None, False)
             self.assertTrue(gate_rep["ok"], gate_rep)
 
@@ -286,64 +276,48 @@ export const Main: React.FC = () => {
             self.assertTrue(res["errors"])
             self.assertIn("missing node", res["errors"][0])
 
-    def test_remotion_safezone_text_bounds_and_out_of_bounds_checks_preserved(self) -> None:
+    def test_thin_visual_quality_gate_retires_jsx_regex_and_keeps_deterministic_font_checks(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             proj = Path(td).resolve()
             _write_remotion_project(proj)
-            # Clean Remotion project passes check_visual_quality
             clean = vq.run_checks(proj)
             self.assertTrue(clean["ok"], clean)
 
             main_tsx = proj / "remotion" / "src" / "Main.tsx"
-            orig_main = main_tsx.read_text(encoding="utf-8")
 
-            # 1) Safe-zone intrusion (personSlot / captionSafe)
-            main_tsx.write_text(
-                orig_main.replace(
-                    "<AbsoluteFill",
-                    '<AbsoluteFill><div style={{ position: "absolute", left: 10, top: 1500, width: 300, height: 200 }} /></AbsoluteFill><AbsoluteFill',
-                ),
-                encoding="utf-8",
-            )
-            bad_sz = vq.run_checks(proj)
-            self.assertFalse(bad_sz["ok"])
-            self.assertTrue(any(e["rule"] == "Q3_SAFEZONE" for e in bad_sz["errors"]), bad_sz)
-
-            # 2) Out-of-bounds SVG <text> coordinate
+            # 1) Arbitrary SVG/JSX coordinates and small font sizes do not trigger retired regex rules
             main_tsx.write_text(
                 """import React from "react";
 import { AbsoluteFill } from "remotion";
 export const MainComp: React.FC = () => (
   <AbsoluteFill>
+    <div style={{ position: "absolute", left: 10, top: 1500, width: 300, height: 200, fontSize: 18 }} />
     <svg width={1080} height={1920} viewBox="0 0 1080 1920">
-      <text x={1500} y={400} fontSize={44}>Out of bounds</text>
+      <text x={980} y={400} fontSize={48} textAnchor="start">VeryLongHeadlineLabel</text>
     </svg>
   </AbsoluteFill>
 );
 """,
                 encoding="utf-8",
             )
-            bad_oob = vq.run_checks(proj)
-            self.assertFalse(bad_oob["ok"])
-            self.assertTrue(any(e["rule"] == "Q3_ANCHOR_BOUNDS" for e in bad_oob["errors"]), bad_oob)
+            ok_no_regex = vq.run_checks(proj)
+            self.assertTrue(ok_no_regex["ok"], ok_no_regex)
 
-            # 3) Text-bounds horizontal overflow (anchor=start near right edge)
+            # 2) Missing @font-face font file is deterministically caught
             main_tsx.write_text(
                 """import React from "react";
 import { AbsoluteFill } from "remotion";
 export const MainComp: React.FC = () => (
-  <AbsoluteFill>
-    <svg width={1080} height={1920} viewBox="0 0 1080 1920">
-      <text x={980} y={400} fontSize={48} textAnchor="start">VeryLongOverflowingHeadlineLabel</text>
-    </svg>
+  <AbsoluteFill style={{ fontFamily: "MissingBrand" }}>
+    <style>{`@font-face { font-family: "MissingBrand"; src: url("/fonts/missing.ttf"); }`}</style>
   </AbsoluteFill>
 );
 """,
                 encoding="utf-8",
             )
-            bad_tb = vq.run_checks(proj)
-            self.assertFalse(bad_tb["ok"])
-            self.assertTrue(any(e["rule"] == "Q3_ANCHOR_BOUNDS" for e in bad_tb["errors"]), bad_tb)
+            bad_font = vq.run_checks(proj)
+            self.assertFalse(bad_font["ok"])
+            self.assertTrue(any(e["rule"] == "Q5_FONT_MISSING_FILE" for e in bad_font["errors"]), bad_font)
 
 
 @unittest.skipUnless(_packages_ready(), "needs bootstrapped remotion external runtime packages")
@@ -421,12 +395,11 @@ class RemotionGatesTests(unittest.TestCase):
                 capture_output=True, text=True, check=False,
             )
             cv_doc = json.loads(cv.stdout)
-            self.assertEqual([c["check"] for c in cv_doc["checks"]], ["live-stage", "typecheck", "sync", "quality", "screen-text"])
+            self.assertEqual([c["check"] for c in cv_doc["checks"]], ["live-stage", "typecheck", "sync", "quality"])
             by_name = {c["check"]: c for c in cv_doc["checks"]}
             self.assertTrue(by_name["typecheck"]["ok"], by_name["typecheck"])
             self.assertTrue(by_name["sync"]["ok"], by_name["sync"])
             self.assertTrue(by_name["quality"]["ok"], by_name["quality"])
-            self.assertTrue(by_name["screen-text"]["ok"], by_name["screen-text"])
             if remotion_runtime.inspect_runtime().get("ok"):
                 self.assertEqual(cv.returncode, 0, cv.stdout + cv.stderr)
                 self.assertTrue(cv_doc["ok"])
@@ -660,7 +633,6 @@ export const STEPS = {
                 json.dumps({"final": {"durations": [1.0], "total_s": 1.0, "edl_sha256": edl_digest(edl)}}),
                 encoding="utf-8",
             )
-            subprocess.run([sys.executable, str(FILM_SCRIPT), "lookdev", str(proj), "--approve"], check=True)
             self.assertFalse(deliver._is_pure_talking_project(proj))
 
             # Build minimal review_data.json, then edit a source file after review -> --approve-in-chat still permits export

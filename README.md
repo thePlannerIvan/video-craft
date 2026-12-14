@@ -49,7 +49,7 @@
 
 - **口播底座 × 按需叠加画面模块 × 独立画框**：无论只剪口播、做全动画讲解，还是口播加录屏混剪，都跑在`统一时间轴`和统一分镜上；横屏与竖屏`画框`独立设定，舞台安全区与字幕位置全链自动避让。
 - **审阅批注与导出授权分离**：`edit/_engineering/` 下的工程预览随时可重做；工作台里的修改批注只用于收件返修，只有在你点下「确认可导出」或在对话中明确指令出片并通过核验后，才写入 `成品/`，默认交付`分轨三件套（人物成片 / 画面成片 / 字幕）`（独立声景 WAV 可按需额外导出）。
-- **四道质量门禁与真实词级时间**：所有时间切点与字幕来自真实语音识别结果（缺凭据时直接停下询问，不用通用大模型猜测时间戳），导出前自动拦截黑帧、文字越界和音画不同步。
+- **确定性门禁与多模态视觉自检**：所有时间切点与字幕来自真实语音识别结果（缺凭据时直接停下询问，不用通用大模型猜测时间戳）；导出前程序拦截编译错误、帧同步偏差、缺字子集字体、黑帧与音画不同步，并自动输出叠画安全区辅助线的联系表供`视觉自检（Visual QA）`。
 
 ---
 
@@ -122,13 +122,13 @@ python3 helpers/remotion_runtime.py doctor
 
 ### 公开 CLI 入口（12 个核心入口，完整参数见 [tools.md](references/tools.md)）
 
-- `helpers/frame.py resolve`：横/竖屏、安全区与人物孔位唯一几何真源
+- `helpers/frame.py resolve`：声明式画框预设（`assets/frames/*.json`）、安全区、人物孔位与 `bgColor` 唯一几何真源
 - `helpers/stage_cut.py`（`prepare` / `review` / `apply`）：转录、打开逐字剪辑工作台与应用剪点
-- `helpers/audio_mix.py` / `helpers/sound_design.py`：`人声润色`与`画面声景`（`helpers/audio_fix.py` 为兼容保留）
+- `helpers/audio_mix.py` / `helpers/sound_design.py`：`人声润色`（含两步气口听审压低）与数据驱动`画面声景`（`helpers/audio_fix.py` 为兼容保留）
 - `helpers/srt_export.py` / `helpers/timeline_derive.py` / `helpers/_internal/import_srt_timeline.py`：语义断句字幕与`统一时间轴`
-- `helpers/remotion_runtime.py` / `helpers/film.py` / `helpers/check_visual.py`：`共享 Remotion 运行环境`、分镜 Look-Dev 与视觉安全区门禁
+- `helpers/remotion_runtime.py` / `helpers/film.py` / `helpers/check_visual.py`：`共享 Remotion 运行环境`、统一执行分镜、薄内核确定性画面体检（含字体字形全覆盖）与安全区联系表`视觉自检（Visual QA）`
 - `helpers/review.py` / `helpers/review_inbox.py`：构建并打开逐画面审阅面、收件抽取授权与反馈定位
-- `helpers/deliver.py`：按段分流渲染、默认`分轨三件套（人物成片 / 画面成片 / 字幕）`交付与物理严格核验
+- `helpers/deliver.py`：按段分流渲染（混剪按镜局部渲染缓存）、默认`分轨三件套（人物成片 / 画面成片 / 字幕）`交付、8 帧交付联系表与物理严格核验
 
 ### 目录结构
 
@@ -137,7 +137,7 @@ video-craft/
 ├── SKILL.md                 路由入口、能力组合矩阵与阶段判据
 ├── GLOSSARY.md              领域术语词汇表
 ├── install.md               首次安装 FFmpeg / Python / Node / 转写凭据手册
-├── assets/                  Showcase 配图与工作台设计令牌（workbench-tokens.css）
+├── assets/                  Showcase 配图、声明式画框预设（frames/）、CC0 声景库（sfx/）与工作台令牌（workbench-tokens.css）
 ├── visual/assets/           逐字剪辑与逐画面审阅 Bento Studio 前端模板
 ├── helpers/                 12 个核心公开 CLI（另含兼容入口 audio_fix.py）与 _internal/ 底层模块
 ├── references/              阶段契约、音视频/字幕、Remotion、审阅与交付参考手册

@@ -29,7 +29,7 @@ class FingerprintGatePropertyTests(unittest.TestCase):
             "edit/cut-map.json",
             "edit/edl.json",
             "storyboard.json",
-            "recompose.json",
+            "edit/sfx-plan.json",
             "edit/subtitles.srt",
         ))
         gen = _prop.tuples(tracked, _prop.integers(1, 100000))
@@ -43,7 +43,7 @@ class FingerprintGatePropertyTests(unittest.TestCase):
                 (proj / "edit/cut-map.json").write_text('{"version":1,"cuts":[[1,2]]}', encoding="utf-8")
                 (proj / "edit/edl.json").write_text('{"sources":{},"ranges":[]}', encoding="utf-8")
                 (proj / "storyboard.json").write_text('{"version":"storyboard/3","shots":[]}', encoding="utf-8")
-                (proj / "recompose.json").write_text('{"enabled":false}', encoding="utf-8")
+                (proj / "edit/sfx-plan.json").write_text('{"events":[]}', encoding="utf-8")
                 (proj / "edit/subtitles.srt").write_text("1\n00:00:00,000 --> 00:00:01,000\nhi\n", encoding="utf-8")
 
                 d1 = state_fingerprint.source_digest(proj)

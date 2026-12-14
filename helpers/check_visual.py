@@ -2,8 +2,8 @@
 """Unified visual preflight and build quality gate for video-craft.
 
 Aggregates Remotion stage contract checks (`check_live_stage`), Remotion build gates
-(`remotion_gates`), build quality checks (`check_visual_quality`), and on-screen text
-hygiene (`check_screen_text`) behind a single entrypoint.
+(`remotion_gates`), and deterministic build quality checks (`check_visual_quality`)
+behind a single entrypoint.
 """
 from __future__ import annotations
 
@@ -54,7 +54,6 @@ def main(argv: list[str] | None = None) -> int:
         choices=(
             "all",
             "live-stage",
-            "screen-text",
             "quality",
             "typecheck",
             "sync",
@@ -63,7 +62,6 @@ def main(argv: list[str] | None = None) -> int:
         default="all",
         help="Run a single check instead of the full preflight bundle",
     )
-    ap.add_argument("--max-static-s", type=float, default=8.0, help="Static segment error threshold (seconds)")
     ap.add_argument("--max-stills", type=int, default=None, help="Max stills to extract (used with --only stills)")
     ap.add_argument("--json", action="store_true", help="Emit machine-readable JSON report")
     args = ap.parse_args(argv)
@@ -91,18 +89,10 @@ def main(argv: list[str] | None = None) -> int:
         sys.stderr.write(err)
         return code
 
-    if args.only == "screen-text":
-        cmd_args = [str(target)] + (["--json"] if args.json else [])
-        code, out, err = _run_tool("check_screen_text.py", cmd_args)
-        sys.stdout.write(out)
-        sys.stderr.write(err)
-        return code
-
     if args.only == "quality":
         cmd_args = (
             [str(target)]
             + (["--composition", args.composition] if args.composition else [])
-            + ["--max-static-s", str(args.max_static_s)]
             + (["--json"] if args.json else [])
         )
         code, out, err = _run_tool("check_visual_quality.py", cmd_args)
@@ -116,7 +106,7 @@ def main(argv: list[str] | None = None) -> int:
     checks: list[dict] = []
     worst = 0
     if engine == "remotion" and rem_dir is not None:
-        vq_args = [str(target), "--composition", str(rem_dir), "--max-static-s", str(args.max_static_s), "--json"]
+        vq_args = [str(target), "--composition", str(rem_dir), "--json"]
         code, out, err = _run_tool("check_live_stage.py", [str(target), "--json"])
         checks.append({"check": "live-stage", "ok": code == 0, "code": code, "report": _parse_json_tail(out) or out.strip()})
         worst = max(worst, code)
@@ -133,14 +123,10 @@ def main(argv: list[str] | None = None) -> int:
         checks.append({"check": "quality", "ok": code == 0, "code": code, "report": _parse_json_tail(out) or out.strip()})
         worst = max(worst, code)
     elif (target / "storyboard.json").is_file() or (target / "edit" / "storyboard.json").is_file():
-        vq_args = [str(target), "--max-static-s", str(args.max_static_s), "--json"]
+        vq_args = [str(target), "--json"]
         code, out, err = _run_tool("check_visual_quality.py", vq_args)
         checks.append({"check": "quality", "ok": code == 0, "code": code, "report": _parse_json_tail(out) or out.strip()})
         worst = max(worst, code)
-
-    code, out, err = _run_tool("check_screen_text.py", [str(target), "--json"])
-    checks.append({"check": "screen-text", "ok": code == 0, "code": code, "report": _parse_json_tail(out) or out.strip()})
-    worst = max(worst, code)
 
     overall_ok = worst == 0
     if args.json:

@@ -9,7 +9,7 @@
                                                                                      │
          ┌───────────────────────────────────────────────────────────────────────────┴───────────────────────────────────┐
          ▼ 仅底座（无附加画面模块）                                                                                   ▼ 叠加 footage / motion / screen-demo
-   [直进工程审阅/交付]                                           [7 执行分镜 storyboard.json (film.py) → Look-Dev (按需) → sound_design 声景 → check_visual]
+   [直进工程审阅/交付]                                           [7 执行分镜 storyboard.json (film.py) → 画面与 sound_design 声景 → check_visual 与联系表视觉自检]
          └───────────────────────────────────────────────────────────────────────────┬───────────────────────────────────┘
                                                                                      ▼
                                                 [8–9 工程审阅与收件返修 (review / review_inbox，含声景与底噪开关)]
@@ -22,7 +22,7 @@
 | 接入 | 1–2 | 版本取舍、缺口、`capabilities` 与 `frame` 确认 | `_internal/resolve_vault.py`、`frame.py` | 原始媒体去剪辑；未录音留 `planned`；外部 SRT 去导入 |
 | 剪辑与人声 | 3–4 | 留哪句、气口取舍、错字与 Voice Polish | `stage_cut.py`、`audio_mix.py`（兼容：`audio_fix.py`） | 剪点确认后去时间与字幕 |
 | 时间与字幕 | 5–6 | 语义断句、视觉分组；区分时间证据等级 | `srt_export.py`、`timeline_derive.py` | 无附加画面模块直进第 8 步；否则进第 7 步 |
-| 分镜、画面与声景 | 7 | `storyboard.json`、Look-Dev 样镜定调、`motion` / `footage` / `screen-demo` 与 Visual Soundscape | `film.py`、`sound_design.py`、`check_visual.py` | 去审阅 |
+| 分镜、画面与声景 | 7 | `storyboard.json`、`motion` / `footage` / `screen-demo`、联系表`视觉自检（Visual QA）`与 Visual Soundscape | `film.py`、`sound_design.py`、`check_visual.py` | 去审阅 |
 | 审阅与返修 | 8–9 | 解释反馈、改源、局部返修并重建快照 | `review.py`、`review_inbox.py` | 默认终点停在第 8 步工程审阅；作者出片才进第 10 步 |
 | 交付与收尾 | 10 | 按段分流拼合、声景封装、严格核验与来源指纹 | `deliver.py` | 实际文件核验通过后交付 |
 
@@ -45,7 +45,7 @@
 ## 3. 声音与剪辑
 
 1. **首选在线词级转写**：运行 `helpers/stage_cut.py prepare --project "<project>" --source "<原片>"`（首选 SeedASR 2.0，转写与听辨规则见 [captions-and-audio.md](captions-and-audio.md)）。
-2. **音质诊断与 Voice Polish**：按需跑 `_internal/audio_diag.py <媒体> --json`，终混与 `--ab` 盲听统一用 `helpers/audio_mix.py` 处理原始干声（细则见 [captions-and-audio.md](captions-and-audio.md)）。
+2. **音质诊断与 Voice Polish**：按需跑 `_internal/audio_diag.py <媒体> --json`（Welch PSD 秒级诊断），终混、`--ab` 盲听及可选两步气口听审压低（`--sniff-audit` / `--duck-windows`）统一用 `helpers/audio_mix.py` 处理原始干声（细则见 [captions-and-audio.md](captions-and-audio.md)）。
 3. **建剪辑决定（EDL）**：取舍写入 `edl.json` 保护原母版；用 `_internal/edl_from_keep.py` 吸附实测静音，用 `_internal/check_edl.py` 查边界与停顿。
 
 **完成标准**：EDL 通过检查，`transcripts/<source>.json` 为真实词级 token（粗粒度先跑 `_internal/refine_transcript.py`），未将预览渲染当作正式底片。
@@ -81,10 +81,10 @@
 
 所有附加画面模块共享唯一机器真源 `storyboard.json`（`helpers/film.py verify` 校验，`film.py summary` 派生人读概览），坐标统一读自 `helpers/frame.py resolve`：
 - **开启 `footage`**：按 [montage-route.md](montage-route.md) 完成 `_internal/scan_materials.py` 素材清单与 5 秒防重校验；审阅挂轻代理，交付直切高清母版。
-- **开启 `motion` / `screen-demo`**：按 [remotion-engine.md](remotion-engine.md) 与 [visual-grammar.md](visual-grammar.md) 先过 `helpers/remotion_runtime.py doctor` 及 `helpers/film.py init` + `verify`（开启 `motion` 时先过 `film.py lookdev --verify` **Look-Dev** 门禁，复用成熟风格卡除外）；编写原生 `remotion/src/**`（`screen-demo` 审阅挂 `film.py proxy`），再用 `helpers/check_visual.py "<project>"` 体检。
-- **Visual Soundscape（开启 `motion` 或 `footage` 时）**：调用 `helpers/sound_design.py build` 生成声景并过 `sound_design.py verify` 响度门禁（标准见 [captions-and-audio.md](captions-and-audio.md)）。
+- **开启 `motion` / `screen-demo`**：按 [remotion-engine.md](remotion-engine.md) 与 [visual-grammar.md](visual-grammar.md) 先过 `helpers/remotion_runtime.py doctor` 及 `helpers/film.py init` + `verify`（首次探索全新风格时可先导出单张样帧对齐方向，不设阻塞门禁）；编写原生 `remotion/src/**`（`screen-demo` 审阅挂 `film.py proxy`），跑 `helpers/check_visual.py "<project>"` 过确定性门禁（含 `Q_FONT_GLYPH_COVERAGE`）并通过 `check_visual.py "<project>" --only stills` 生成 `edit/_engineering/stills/contact_sheet.jpg` 完成`视觉自检（Visual QA）`。
+- **Visual Soundscape（开启 `motion` 或 `footage` 时）**：调用 `helpers/sound_design.py build "<project>"`（消费声明式 `assets/sfx/manifest.json`）生成声景并过 `sound_design.py verify` 响度门禁（标准见 [captions-and-audio.md](captions-and-audio.md)）。
 
-**完成标准**：`film.py verify`（含按需 `lookdev --verify`）、`check_visual.py` 与 `sound_design.py verify` 均退出 0；通过后进入第 8 步工程审阅。
+**完成标准**：`film.py verify`、`check_visual.py`（含安全区联系表`视觉自检（Visual QA）`）与 `sound_design.py verify` 均退出 0；通过后进入第 8 步工程审阅。
 
 ## 8. 工程态画面审阅（默认终点）
 
@@ -105,7 +105,7 @@
 
 仅当作者明确指令出片且满足 [review-and-delivery.md](review-and-delivery.md)「3. 按段分流交付、分轨三件套与导出授权」的授权门禁时执行：
 - 渲染前置按 [visual-timeline.md](visual-timeline.md)「渲染前置：时间、画面与审阅」与 [remotion-engine.md](remotion-engine.md)「5. Remotion 四道确定性质量门禁」核对；
-- 运行 `python3 "<craft>/helpers/deliver.py" "<project>" --render [...]` 完成按段分流拼合、分轨三件套封装与严格核验，再跑 `state_fingerprint.py capture` 及发送前 `verify`；
-- **结论与证据严格一一对应**：汇报核验结果时必须点名执行的命令与该命令直接测量的属性，不拿一项绿灯替另一项背书（`check_edl.py` 证明剪点与 SRT 对齐；`film.py verify` 仅证明 `storyboard.json` 结构合法，不证明 Remotion 编译或画质——后者归 `check_visual.py` / `remotion_gates.py`；`verify_av.py` 证明轨道与片尾；`verify_delivery.py` 证明最终交付件本身）。
+- 运行 `python3 "<craft>/helpers/deliver.py" "<project>" --render [...]` 完成混剪按镜局部渲染缓存、按段分流拼合、分轨三件套封装与严格核验，检视自动生成的 8 帧 `edit/_engineering/delivery_contact_sheet.jpg` 完成终版`视觉自检（Visual QA）`，再跑 `state_fingerprint.py capture` 及发送前 `verify`；
+- **结论与证据严格一一对应**：汇报核验结果时必须点名执行的命令与该命令直接测量的属性，不拿一项绿灯替另一项背书（`check_edl.py` 证明剪点与 SRT 对齐；`film.py verify` 仅证明 `storyboard.json` 结构合法，不证明 Remotion 编译或画质——后者归 `check_visual.py` / `remotion_gates.py`；`verify_delivery.py` 证明最终交付件本身）。
 
 **完成标准**：`render_gate.py` 放行，`deliver.py` 全部核验绿灯且 `成品/**` 实际文件、`核验报告.json`、`delivery.json` 已落盘，完成 `state_fingerprint.py capture` 与发送前 `verify`；任一红项即停止发送并回退修复。

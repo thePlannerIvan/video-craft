@@ -3,13 +3,13 @@
 
 规范分两层、两个文件：
 - author-spec.md：跨风格都成立的全局视觉底线（G01–G05）与口播底线（V01–V05）
-- style-spec.md：六套风格的开源单卡基准（风格领词（Style Leading Words）、镜头与声画语法、高频规则 0–4 条）
+- style-spec.md：风格卡（Style Card）开源单卡基准（动态解析文档中声明的风格节：风格领词（Style Leading Words）、镜头与声画语法、高频规则 0–4 条）
 
 检查项：
 1. 全局底线：G01–G05 ≤ 5 条、V01–V05 ≤ 5 条，author-spec ≤ 90 行
 2. 全局字段与指针：每条须含 做法 / 执行；`check:` 路径必须存在，`judgment:` 不能为空
 3. 编号唯一：G / V 条目编号不重复且属于 G01..G05 / V01..V05
-4. 六套风格节校验：slug 必须属于六套标准风格，每套 ≤ 45 行，必含 风格领词（Style Leading Words）（3–5 条）、镜头与声画语法（≥1 条）、高频规则（0–4 条；读取时兼容旧标题 高频防线）
+4. 动态风格节校验：从 style-spec.md 结构化解析全部声明风格（若含「风格清单」表则交叉核对清单与正文节一致），禁止零风格或重复节，每套 ≤ 45 行，必含 风格领词（Style Leading Words）（3–5 条）、镜头与声画语法（≥1 条）、高频规则（0–4 条；读取时兼容旧标题 高频防线）
 5. 卫生禁令：author-spec / style-spec / preferences 不得出现单路线口径、裸写 Leading Words 或硬编码 1920x1080 版式规则
 
 用法：
@@ -41,15 +41,6 @@ MAX_LEADING_WORDS = 5
 MAX_STYLE_GUARDRAILS = 4
 MAX_ENTRY_BODY_LINES = 9
 
-STYLE_SLUGS = (
-    "line-art",
-    "business-report",
-    "collage",
-    "concept-film",
-    "lifestyle-cult",
-    "studio-motion-ui",
-)
-
 ROUTE_TEXT_FILES = (AUTHOR_SPEC, STYLE_SPEC, "preferences.md")
 SINGLE_ROUTE_RES = (
     re.compile(r"路线只有\s*(?:一[条个]|recompose)"),
@@ -62,7 +53,11 @@ HARDCODED_1080P_RE = re.compile(r"1920\s*[x×]\s*1080")
 AUTHOR_G_RE = re.compile(r"^#{2,3}\s+(G\d{2})\s+(.+?)\s*$")
 AUTHOR_V_RE = re.compile(r"^#{2,3}\s+(V\d{2})\s+(.+?)\s*$")
 AUTHOR_ANY_RE = re.compile(r"^#{2,3}\s+([GV]\d{2})\s+(.+?)\s*$")
-SECTION_RE = re.compile(r"^##\s+([a-z][a-z0-9-]+)\s*(?:·\s*(.+?))?\s*$")
+STYLE_SLUG_RE = re.compile(r"^[a-z][a-z0-9-]*[a-z0-9]$")
+INVENTORY_HEADING_RE = re.compile(r"^##\s+风格清单\s*$")
+TABLE_ROW_RE = re.compile(r"^\|\s*([^|]+?)\s*\|")
+SECTION_RE = re.compile(r"^##\s+([a-z][a-z0-9-]*[a-z0-9])\s*(?:·\s*(.+?))?\s*$")
+CANDIDATE_ASCII_SECTION_RE = re.compile(r"^##\s+([A-Za-z0-9_][A-Za-z0-9_.-]*)(?:\s*·.*)?\s*$")
 SUBSECTION_RE = re.compile(r"^###\s+(.+?)\s*$")
 FIELD_RE = re.compile(r"^-\s*(做法|证据|执行)\s*[：:]\s*(.+?)\s*$")
 CHECK_PREFIXES = ("check:", "judgment:")
@@ -123,6 +118,87 @@ def _entry_problems(entry_id: str, body: list[str], skill_root: Path) -> list[st
     if len(body_lines) > MAX_ENTRY_BODY_LINES:
         problems.append(f"{entry_id} 正文 {len(body_lines)} 行，超过 {MAX_ENTRY_BODY_LINES} 行上限")
     return problems
+
+
+def _parse_style_inventory(style_lines: list[str]) -> tuple[list[str] | None, list[str]]:
+    """Parse optional `## 风格清单` table slugs dynamically from style-spec.md."""
+    inv_start: int | None = None
+    for i, line in enumerate(style_lines):
+        if INVENTORY_HEADING_RE.match(line):
+            inv_start = i
+            break
+    if inv_start is None:
+        return None, []
+
+    inv_end = len(style_lines)
+    for j in range(inv_start + 1, len(style_lines)):
+        if style_lines[j].startswith("## ") and not style_lines[j].startswith("### "):
+            inv_end = j
+            break
+
+    declared: list[str] = []
+    seen: set[str] = set()
+    problems: list[str] = []
+    for line in style_lines[inv_start + 1 : inv_end]:
+        m = TABLE_ROW_RE.match(line.strip())
+        if not m:
+            continue
+        cell = m.group(1).strip()
+        if not cell or re.fullmatch(r"[-:\s]+", cell):
+            continue
+        raw_slug = cell.strip("`").strip()
+        if raw_slug.lower() == "slug":
+            continue
+        if not STYLE_SLUG_RE.match(raw_slug):
+            problems.append(f"{STYLE_SPEC} 「风格清单」含非法风格标识：{raw_slug!r}（须为小写 kebab-case）")
+            continue
+        if raw_slug in seen:
+            problems.append(f"{STYLE_SPEC} 「风格清单」重复声明风格：{raw_slug}")
+            continue
+        seen.add(raw_slug)
+        declared.append(raw_slug)
+
+    if not declared and not problems:
+        problems.append(f"{STYLE_SPEC} 「风格清单」未声明任何风格")
+    return declared, problems
+
+
+def _parse_style_sections(style_lines: list[str]) -> tuple[list[tuple[int, int, str]], list[str]]:
+    """Parse all declared `## <slug> ...` style sections and detect malformed ASCII style headings."""
+    raw_marks: list[tuple[int, str]] = []
+    problems: list[str] = []
+    for i, line in enumerate(style_lines):
+        if not line.startswith("## ") or line.startswith("### "):
+            continue
+        m = SECTION_RE.match(line)
+        if m:
+            raw_marks.append((i, m.group(1)))
+            continue
+        bad = CANDIDATE_ASCII_SECTION_RE.match(line)
+        if bad:
+            problems.append(f"{STYLE_SPEC} 风格节标识格式非法：{bad.group(1)!r}（须为小写 kebab-case）")
+
+    sections: list[tuple[int, int, str]] = []
+    for idx, (start, slug) in enumerate(raw_marks):
+        end = raw_marks[idx + 1][0] if idx + 1 < len(raw_marks) else len(style_lines)
+        for j in range(start + 1, end):
+            if style_lines[j].startswith("## ") and not style_lines[j].startswith("### "):
+                end = j
+                break
+        sections.append((start, end, slug))
+    return sections, problems
+
+
+def parse_declared_styles(style_lines: list[str]) -> list[str]:
+    """Return unique ordered style slugs dynamically parsed from style-spec.md."""
+    sections, _ = _parse_style_sections(style_lines)
+    ordered: list[str] = []
+    seen: set[str] = set()
+    for _, _, slug in sections:
+        if slug not in seen:
+            seen.add(slug)
+            ordered.append(slug)
+    return ordered
 
 
 def _lint_style_section(slug: str, section_lines: list[str]) -> list[str]:
@@ -249,27 +325,29 @@ def lint(spec_dir: Path | str | None = None, skill_root: Path | str | None = Non
         problems += _entry_problems(entry_id, body, skill_root)
 
     style_lines = text[STYLE_SPEC]
-    sections: list[tuple[int, str]] = []
-    for i, line in enumerate(style_lines):
-        m = SECTION_RE.match(line)
-        if m and not line.startswith("### "):
-            sections.append((i, m.group(1)))
+    inventory_slugs, inventory_problems = _parse_style_inventory(style_lines)
+    problems += inventory_problems
+    sections, section_problems = _parse_style_sections(style_lines)
+    problems += section_problems
 
     seen_slugs: set[str] = set()
-    for idx, (start, slug) in enumerate(sections):
-        end = sections[idx + 1][0] if idx + 1 < len(sections) else len(style_lines)
-        for j in range(start + 1, end):
-            if style_lines[j].startswith("## ") and not SECTION_RE.match(style_lines[j]):
-                end = j
-                break
-        if slug not in STYLE_SLUGS:
-            problems.append(f"{STYLE_SPEC} 未知风格节：{slug!r}（已知：{', '.join(STYLE_SLUGS)}）")
-            continue
+    inventory_set = set(inventory_slugs) if inventory_slugs is not None else None
+    for start, end, slug in sections:
         if slug in seen_slugs:
             problems.append(f"{STYLE_SPEC} 重复风格节：{slug}")
             continue
         seen_slugs.add(slug)
+        if inventory_set is not None and slug not in inventory_set:
+            problems.append(
+                f"{STYLE_SPEC} 未在「风格清单」声明的风格节：{slug!r}"
+                f"（清单已声明：{', '.join(inventory_slugs or ())}）"
+            )
         problems += _lint_style_section(slug, style_lines[start:end])
+
+    if inventory_slugs is not None:
+        for slug in inventory_slugs:
+            if slug not in seen_slugs:
+                problems.append(f"{STYLE_SPEC} 「风格清单」声明了风格 {slug!r}，但缺少对应风格节")
 
     if not sections:
         problems.append(f"{STYLE_SPEC} 未定义任何风格节")
@@ -292,9 +370,11 @@ def main(argv: list[str] | None = None) -> int:
 
     problems = lint(spec_dir=spec_dir, skill_root=args.skill_root or SKILL_ROOT)
     missing = any(p.startswith("缺少文件") for p in problems)
+    style_path = spec_dir / STYLE_SPEC
+    styles = parse_declared_styles(style_path.read_text(encoding="utf-8").splitlines()) if style_path.exists() else []
 
     if args.json:
-        print(json.dumps({"ok": not problems, "problems": problems}, ensure_ascii=False, indent=2))
+        print(json.dumps({"ok": not problems, "styles": styles, "problems": problems}, ensure_ascii=False, indent=2))
     elif problems:
         print("spec 检查未通过：")
         for p in problems:

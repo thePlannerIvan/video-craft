@@ -1,0 +1,8 @@
+{
+  "framePreset": "landscape-16x9",
+  "description": "16:9 横屏左侧人物轨 + 右侧主舞台 + 底部字幕安全区",
+  "canvas": { "w": 1920, "h": 1080, "fps": 30 },
+  "bgColor": "#0A0B0E",
+  "personSlot": { "x": 0, "y": 0, "w": 620, "h": 1080 },
+  "captionSafe": { "x": 0, "y": 885, "w": 1920, "h": 195 }
+}

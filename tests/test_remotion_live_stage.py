@@ -299,6 +299,160 @@ export const RemotionRoot: React.FC = () => {
                 server.shutdown()
                 server.server_close()
 
+    def test_port_reuse_after_source_edit_updates_live_stage_state_and_review_snapshot(self):
+        """Seam 4: reusing an active live-stage port after editing Remotion source must
+        atomically persist fresh sourceHash/duration/durationInFrames/fps/dimensions to
+        edit/_engineering/live-stage.json so build_review and render_gate stay in sync.
+        """
+        if not _have_ready_runtime():
+            self.skipTest("needs bootstrapped remotion external runtime packages")
+
+        import render_gate
+
+        with tempfile.TemporaryDirectory() as td:
+            proj = Path(td).resolve()
+            _write_synthetic_remotion_project(proj, duration_frames=90, step_duration_ms=1500)
+            state_file = proj / "edit" / "_engineering" / "live-stage.json"
+            try:
+                p1 = subprocess.run(
+                    [sys.executable, str(INTERNAL / "live_stage.py"), str(proj), "--json"],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(p1.returncode, 0, p1.stdout + p1.stderr)
+                info1 = json.loads(p1.stdout)
+                self.assertTrue(info1["ok"])
+                self.assertTrue(info1["started"])
+                self.assertEqual(info1["durationInFrames"], 90)
+                self.assertAlmostEqual(info1["duration"], 3.0, places=2)
+                self.assertEqual(info1["fps"], 30)
+                self.assertEqual(info1["width"], 1080)
+                self.assertEqual(info1["height"], 1920)
+                disk1 = json.loads(state_file.read_text(encoding="utf-8"))
+                self.assertEqual(disk1["sourceHash"], info1["sourceHash"])
+
+                b1 = subprocess.run(
+                    [sys.executable, str(INTERNAL / "build_review.py"), str(proj)],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(b1.returncode, 0, b1.stdout + b1.stderr)
+                rev1 = json.loads((proj / "review" / "review_data.json").read_text(encoding="utf-8"))
+                self.assertEqual(rev1["media"]["liveStage"]["sourceHash"], info1["sourceHash"])
+
+                # Modify Remotion source + composition metadata (durationInFrames, fps, dimensions, id)
+                main_path = proj / "remotion" / "src" / "Main.tsx"
+                main_path.write_text(
+                    main_path.read_text(encoding="utf-8").replace("#141824", "#1E293B"),
+                    encoding="utf-8",
+                )
+                (proj / "remotion" / "src" / "Root.tsx").write_text(
+                    """import React from "react";
+import { Composition } from "remotion";
+import { MainComp } from "./Main";
+
+export const RemotionRoot: React.FC = () => (
+  <Composition
+    id="SyntheticUpdated"
+    component={MainComp}
+    durationInFrames={120}
+    fps={24}
+    width={1920}
+    height={1080}
+  />
+);
+""",
+                    encoding="utf-8",
+                )
+                expected_hash2 = remotion_stage.remotion_source_hash(proj / "remotion")
+                self.assertNotEqual(expected_hash2, info1["sourceHash"])
+
+                # Second invocation while server is alive must reuse the running port & refresh state
+                p2 = subprocess.run(
+                    [sys.executable, str(INTERNAL / "live_stage.py"), str(proj), "--json"],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(p2.returncode, 0, p2.stdout + p2.stderr)
+                info2 = json.loads(p2.stdout)
+                self.assertTrue(info2["ok"])
+                self.assertFalse(info2["started"], "existing live-stage server should be reused")
+                self.assertEqual(info2["port"], info1["port"])
+                self.assertEqual(info2["pid"], info1["pid"])
+                self.assertEqual(info2["sourceHash"], expected_hash2)
+                self.assertEqual(info2["durationInFrames"], 120)
+                self.assertAlmostEqual(info2["duration"], 5.0, places=2)
+                self.assertEqual(info2["fps"], 24)
+                self.assertEqual(info2["width"], 1920)
+                self.assertEqual(info2["height"], 1080)
+                self.assertEqual(info2["compositionId"], "SyntheticUpdated")
+                self.assertEqual(info2["projectId"], "SyntheticUpdated")
+
+                # On-disk live-stage.json must be atomically updated with fresh metadata
+                disk2 = json.loads(state_file.read_text(encoding="utf-8"))
+                self.assertEqual(disk2["sourceHash"], expected_hash2)
+                self.assertEqual(disk2["durationInFrames"], 120)
+                self.assertAlmostEqual(disk2["duration"], 5.0, places=2)
+                self.assertEqual(disk2["fps"], 24)
+                self.assertEqual(disk2["width"], 1920)
+                self.assertEqual(disk2["height"], 1080)
+                self.assertEqual(disk2["compositionId"], "SyntheticUpdated")
+                self.assertEqual(disk2["projectId"], "SyntheticUpdated")
+                self.assertFalse(list(state_file.parent.glob(".live-stage.json.*.tmp")))
+
+                # Downstream review_data.json and render_gate must see fresh sourceHash & snapshot
+                b2 = subprocess.run(
+                    [sys.executable, str(INTERNAL / "build_review.py"), str(proj)],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(b2.returncode, 0, b2.stdout + b2.stderr)
+                rev2 = json.loads((proj / "review" / "review_data.json").read_text(encoding="utf-8"))
+                self.assertEqual(rev2["media"]["liveStage"]["sourceHash"], expected_hash2)
+                self.assertEqual(rev2["media"]["liveStage"]["durationInFrames"], 120)
+                self.assertAlmostEqual(rev2["media"]["liveStage"]["duration"], 5.0, places=2)
+                self.assertNotEqual(rev2["snapshot"], rev1["snapshot"])
+
+                # Stale approval from rev1 is rejected; fresh approval covering rev2 unlocks render_gate
+                (proj / "review" / "review-submissions.json").write_text(
+                    json.dumps({
+                        "contract_version": "video-craft-review-submissions/1.0.0",
+                        "records": [],
+                        "approval": {
+                            "kind": "browser-approval",
+                            "approved": True,
+                            "snapshotHash": rev1["snapshot"],
+                            "liveSourceHash": rev1["liveSourceHash"],
+                            "createdAt": "2026-12-14T00:00:00Z",
+                        },
+                    }),
+                    encoding="utf-8",
+                )
+                self.assertFalse(render_gate.evaluate(proj, None, False)["ok"])
+
+                (proj / "review" / "review-submissions.json").write_text(
+                    json.dumps({
+                        "contract_version": "video-craft-review-submissions/1.0.0",
+                        "records": [],
+                        "approval": {
+                            "kind": "browser-approval",
+                            "approved": True,
+                            "snapshotHash": rev2["snapshot"],
+                            "liveSourceHash": rev2["liveSourceHash"],
+                            "createdAt": "2026-12-14T00:01:00Z",
+                        },
+                    }),
+                    encoding="utf-8",
+                )
+                gate2 = render_gate.evaluate(proj, None, False)
+                self.assertTrue(gate2["ok"], gate2)
+            finally:
+                remotion_stage.stop_stage(proj)
+
 
 class RemotionStageHttpServerTests(unittest.TestCase):
     def _start_server(self, stage_dir: Path, remotion_dir: Path):

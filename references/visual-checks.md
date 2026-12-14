@@ -2,26 +2,30 @@
 
 > 什么时候读：构建工程态审阅前（实时预览自检）、运行 `helpers/check_visual.py` 或执行 Remotion 四道门禁时读本页。Remotion 详情见 [remotion-engine.md](remotion-engine.md)，命令列表见 [tools.md](tools.md)。
 
-## 1. 统一画面体检与 Remotion 四道门禁
+## 1. 薄内核确定性画面体检与多模态`视觉自检（Visual QA）`
 
-> 日常自检与问题定位遵循「环境与静态先过，运行态与静帧随后，局部失败修对应 owner，每项结论只对应其直接验证的命令与属性」。画框与人物/字幕安全区几何统一由 `helpers/frame.py resolve` 解析。
+> 程序与多模态代理职责分界（见 ADR-0005）：程序层只守 100% 确定性的二元事实与数学不变量；构图留白、字号观感、安全区避让、画面质感与屏幕文案语境统一交由多模态代理看联系表完成`视觉自检（Visual QA）`。画框与人物/字幕安全区几何及 `bgColor` 统一由 `helpers/frame.py resolve` 从声明式预设解析。
 
-### Remotion 4 引擎门禁（`helpers/check_visual.py` + `helpers/_internal/remotion_gates.py`）
+### 统一确定性画面体检（`helpers/check_visual.py`）
 
-- **统一默认体检**：对 Remotion 工程运行 `helpers/check_visual.py "<project>"` 默认串联结构/`实时预览桥`检查、`typecheck`、`sync` 与视觉质量门禁（`--only quality` 覆盖字号、安全区与实机录屏边界）。
-- **四道确定性门禁细则**（`typecheck`、`sync`、`stills` 与交付成片核验）及 `helpers/remotion_runtime.py doctor` 环境体检唯一定义在 [remotion-engine.md](remotion-engine.md)「5. Remotion 四道确定性质量门禁」。
+运行 `helpers/check_visual.py "<project>"` 默认串联四项确定性检查（也支持 `--only {live-stage|typecheck|sync|quality|stills}`）：
 
-### 通用画质与安全区检查（`helpers/check_visual.py`）
+- **`live-stage`（`check_live_stage.py`）**：核查 `Root.tsx`、`index.ts`、项目内零 `node_modules` 与`共享 Remotion 运行环境`就绪度；
+- **`typecheck` & `sync`（`remotion_gates.py`）**：`tsc --noEmit` 零容差类型编译与 `storyboard.json` 0 帧对账（细则唯一定义在 [remotion-engine.md](remotion-engine.md)「5. Remotion 四道确定性质量门禁」）；
+- **`quality`（`check_visual_quality.py`）—— 仅守确定性二元事实**：
+  - **外链字体实存与字形全覆盖**：拦截缺失字体文件（`Q5_FONT_MISSING_FILE`）、未注册自定义字体（`Q5_UNREGISTERED_FONT`）以及 **`Q_FONT_GLYPH_COVERAGE`**——静态扫描动效源码全部非 ASCII 文本字符（剔除注释），解析声明字体文件的 `cmap` 表，任一源码字符不被已声明字体覆盖即列出缺失字符与字体路径并阻断，从根源拦截子集残缺字体导致的混字回退（全字集共享字体约定见 [intake-and-frames.md](intake-and-frames.md)）；
+  - **`screen-demo` / `demo-footage` 资产边界**：强查原录屏位于静态资产目录之外（`DEMO_IN_ASSETS`）、来源实存可读（`DEMO_SOURCE` / `DEMO_MISSING` / `DEMO_UNREADABLE`）、入出点不越界（`DEMO_RANGE`）、非全黑帧（`DEMO_BLACK_FRAME`）及声明式 `demo.box` 不侵入人物孔位或字幕安全区（`DEMO_SAFEZONE`）；
+  - **零误报边界**：对合法嵌套 SVG 变换、动效字号排版与正常中文剪辑/业务用词不作源码正则猜测或黑名单拦截。
 
-- **构建期画质与按档门禁**（`helpers/check_visual.py --only quality` / `_internal/check_visual_quality.py`）：按 `storyboard.json` 分段类型与 `frame.py` 几何真源核查：
-  - `logic-diagram` / `theory-board` / `model`：拦短边 1080 基准下 `<32px` 字号、连续静止 `>6–8s`、侵入人物位或字幕安全区（累加祖先容器定位偏移，消除圆形及局部装饰图元安全区误报）、Canvas/SVG 标签越界裁切（标 `data-role="background"` 的装饰层除外）、无 `filterUnits="userSpaceOnUse"` 的横竖矢量滤镜线、未注册外部字体与跨章残留元素；
-  - `talk-only`：豁免字号与静止检查；
-  - `demo-footage` / `screen-demo`：豁免 `<32px` 界面小字与静止时长告警，改为强查原录屏位于静态资产目录之外、入出点未越界、无全黑帧且显示区不侵入人物位与字幕区。
-- **统一画面与门禁**：`helpers/check_visual.py` 串联 `check_live_stage.py`、`remotion_gates.py` 与 `check_visual_quality.py`；文字筛查与成片校验由 `check_screen_text.py` 与 `verify_delivery.py` 负责。
+### 安全区联系表与多模态`视觉自检（Visual QA）`
+
+- **构建期联系表（`stills`）**：`helpers/check_visual.py "<project>" --only stills`（以及 `deliver.py --render` 前置）在抽取动效中段 PNG 静帧后，自动拼接输出 **`edit/_engineering/stills/contact_sheet.jpg`**，并在每格叠画半透明人物孔位、字幕安全区、内缩主舞台参考线与镜头标识/时间码；
+- **交付验收联系表（`deliver`）**：`helpers/deliver.py` 在成片封装完成后，自动从最终交付画面均匀抽取 8 帧并叠画安全区参考线，输出 **`edit/_engineering/delivery_contact_sheet.jpg`**；
+- **多模态自检闭环**：代理直接读取 `contact_sheet.jpg` / `delivery_contact_sheet.jpg`，逐格核验遮挡、上下呼吸留白、字体视觉一致性、纯结构表达（G04）及所属风格约定（见 [style-spec.md](style-spec.md)），发现视觉缺陷直接改源重验。成片物理核验由 `verify_delivery.py` 负责。
 
 ## 2. 实时预览契约（工程审阅能播的前提）
 
-- **Remotion 4 `实时预览桥`**：协议与增量服务细则见 [remotion-engine.md](remotion-engine.md)「4. 零渲染实时预览桥」；`check_live_stage.py` 自动校验 `Root.tsx`、`index.ts`、项目内零 `node_modules` 与`共享 Remotion 运行环境`就绪度；`remotion_stage.py` 使用单实例进程锁与 30 分钟空闲自动退出。
+- **Remotion 4 `实时预览桥`**：协议与增量服务细则见 [remotion-engine.md](remotion-engine.md)「4. 零渲染实时预览桥」；`check_live_stage.py` 自动校验 `Root.tsx`、`index.ts`、项目内零 `node_modules` 与`共享 Remotion 运行环境`就绪度；`remotion_stage.py` 使用单实例进程锁与 30 分钟空闲自动退出，复用已有活跃端口完成热重构时同步将最新 `sourceHash`、时长与总帧数原子写回工程状态文件。
 - **门禁自测（注入缺陷验证拦截）**：`check_review_template.py --prove` 通过注入缺陷验证 `cut-workbench-template.html` 与 `review-page-template.html` 的导出授权分离、控件完整性、三级同心圆角、五级字阶、零工程术语及双宿主暗色主题透传门禁都能真实拦截。
 
 ### 运行时播放判据：`check_review_playable.py`
@@ -46,7 +50,7 @@
 
 只有在作者明确出片并通过 `render_gate.py`（见 [review-and-delivery.md](review-and-delivery.md)）后才执行交付编码：
 - **先写本地 `/tmp` 再原子移入云同步盘**：凡是耗时编码、关键帧抽取、转码或成片渲染，一律先写本地系统临时目录 `/tmp`，校验非空有效后再原子移入 OneDrive 等云同步目录（避免云盘同步超时产出 0 字节文件）；在云同步盘新建目录后立即复查可见性。
-- **编码器策略**：Remotion 4 由 `deliver.py --render` 调用`共享 Remotion 运行环境`与四道门禁串联输出高码率分段视频；工程预览默认启用 Apple Silicon 硬件编码（失败时自动降级软件编码），正式交付保持高画质软件编码。
+- **编码器策略与按镜局部渲染缓存**：Remotion 4 由 `deliver.py --render` 调用`共享 Remotion 运行环境`与确定性门禁输出高码率分段视频——混剪分镜（实拍直切 + 原生动效）仅对 `remotion` 镜头区间执行按镜局部渲染并按内容指纹缓存复用，纯动效全片直出主组合；填充底色统一透传自 `frame.py resolve` 的 `bgColor`；工程预览默认启用 Apple Silicon 硬件编码（失败时自动降级软件编码），正式交付保持高画质软件编码。
 - **连续素材贯穿防黑帧**：对录屏、长镜头等连续素材，使用一条贯穿全片的媒体 clip，让上层不透明画面自然遮盖窗口，避免按步骤切分在 0.2–0.7s cue 间隙露出黑洞。交付由 `verify_delivery.py --max-black`（默认累计纯黑预算 2.0s）拦截异常黑段，并区分源素材本身暗场与本应有画面的黑洞。
 
 ## 5. 自绘逐帧视觉腿规范（代码直出帧管线）

@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
-"""Property tests for static caption/screen-text anchor-aware bounding box estimation and safe-zone bounds."""
+"""Property tests for thin deterministic visual quality gates (zero JSX/SVG regex false positives + font cmap coverage)."""
 from __future__ import annotations
 
+import io
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+from fontTools.fontBuilder import FontBuilder
+from fontTools.pens.ttGlyphPen import TTGlyphPen
 
 ROOT = Path(__file__).resolve().parents[2]
 HELPERS = ROOT / "helpers"
@@ -15,53 +19,41 @@ for p in (str(TESTS_DIR), str(HELPERS), str(INTERNAL)):
     if p not in sys.path:
         sys.path.insert(0, p)
 
-import _geometry  # noqa: E402
 import check_visual_quality  # noqa: E402
 from properties import _prop  # noqa: E402
 
 
-class VisualSafezonePropertyTests(unittest.TestCase):
-    def test_span_for_align_and_estimate_text_width_algebraic_properties(self) -> None:
-        gen = _prop.tuples(
-            _prop.floats(0.0, 1920.0, decimals=1),
-            _prop.text("ABCabc中文测试123", min_size=1, max_size=12),
-            _prop.text("XYZ中文", min_size=1, max_size=6),
-            _prop.floats(12.0, 80.0, decimals=1),
-            _prop.sampled_from(("start", "left", "middle", "center", "end", "right")),
-        )
+def _build_ttf(chars: set[str]) -> bytes:
+    fb = FontBuilder(1000, isTTF=True)
+    glyph_order = [".notdef"]
+    cmap: dict[int, str] = {}
+    for idx, ch in enumerate(sorted(chars)):
+        gname = f"g{idx}"
+        glyph_order.append(gname)
+        cmap[ord(ch)] = gname
+    fb.setupGlyphOrder(glyph_order)
+    fb.setupCharacterMap(cmap)
+    empty = TTGlyphPen(None).glyph()
+    fb.setupGlyf({g: empty for g in glyph_order})
+    fb.setupHorizontalMetrics({g: (500, 0) for g in glyph_order})
+    fb.setupHorizontalHeader(ascent=800, descent=-200)
+    fb.setupNameTable({"familyName": "PropFont", "styleName": "Regular"})
+    fb.setupOS2()
+    fb.setupPost()
+    buf = io.BytesIO()
+    fb.save(buf)
+    return buf.getvalue()
 
-        def prop(case: tuple[float, str, str, float, str]) -> None:
-            x, s1, s2, fs, align = case
-            w1 = check_visual_quality._estimate_text_width(s1, fs)
-            w2 = check_visual_quality._estimate_text_width(s2, fs)
-            w12 = check_visual_quality._estimate_text_width(s1 + s2, fs)
-            self.assertAlmostEqual(w12, w1 + w2, places=6)
-            self.assertAlmostEqual(
-                check_visual_quality._estimate_text_width(s1, fs * 2.0),
-                w1 * 2.0,
-                places=6,
-            )
 
-            left, right = check_visual_quality._span_for_align(x, w1, align)
-            self.assertAlmostEqual(right - left, w1, places=6)
-            if align in ("end", "right"):
-                self.assertAlmostEqual(right, x, places=6)
-            elif align in ("middle", "center"):
-                self.assertAlmostEqual((left + right) / 2.0, x, places=6)
-            else:
-                self.assertAlmostEqual(left, x, places=6)
-
-        _prop.forall(gen, prop, examples=70, name="text_width_and_align_span")
-
-    def test_remotion_safezone_detects_text_anchor_overlap_iff_bbox_collides(self) -> None:
-        geo = _geometry.resolve_project_frame()
-        person = geo["person"]
-        caption = geo["caption"]
-
+class ThinVisualGatePropertyTests(unittest.TestCase):
+    def test_arbitrary_jsx_svg_transforms_and_font_sizes_never_false_fail(self) -> None:
         with tempfile.TemporaryDirectory() as td:
-            base = Path(td)
-            tsx = base / "Scene.tsx"
-            tsx_exempt = base / "Exempt.tsx"
+            proj = Path(td)
+            (proj / "remotion" / "src").mkdir(parents=True)
+            (proj / "remotion" / "src" / "Root.tsx").write_text(
+                "export const RemotionRoot = () => null;\n", encoding="utf-8"
+            )
+            tsx = proj / "remotion" / "src" / "Scene.tsx"
 
             def prop(scene: dict) -> None:
                 x = scene["x"]
@@ -69,49 +61,67 @@ class VisualSafezonePropertyTests(unittest.TestCase):
                 fs = scene["fontSize"]
                 anchor = scene["textAnchor"]
                 txt = scene["text"]
-
-                est_w = max(20.0, sum(fs * (1.0 if ord(ch) > 127 else 0.58) for ch in txt))
-                left_x = x - est_w / 2.0 if anchor == "middle" else (x - est_w if anchor == "end" else x - 4.0)
-                expected_box = {
-                    "x": int(round(left_x)),
-                    "y": max(0, int(round(y - fs))),
-                    "w": int(round(est_w)),
-                    "h": max(8, int(round(fs))),
-                }
-                collides = (
-                    _geometry.box_intersects(expected_box, person)
-                    or _geometry.box_intersects(expected_box, caption)
-                )
-
                 tsx.write_text(
                     'export const Scene = () => (\n'
                     '  <svg width={1920} height={1080}>\n'
-                    f'    <text x={{{x}}} y={{{y}}} fontSize={{{fs}}} textAnchor="{anchor}">{txt}</text>\n'
+                    f'    <g transform="translate({x}, {y})">\n'
+                    f'      <text x={{{x}}} y={{{y}}} fontSize={{{fs}}} textAnchor="{anchor}">{txt}</text>\n'
+                    '    </g>\n'
                     '  </svg>\n'
                     ');\n',
                     encoding="utf-8",
                 )
-                errs: list[dict] = []
-                check_visual_quality._check_remotion_safe_zones([tsx], geo, errs)
-                has_q3 = any(e["rule"] == "Q3_SAFEZONE" for e in errs)
-                self.assertEqual(has_q3, collides, (scene, expected_box, errs))
+                rep = check_visual_quality.run_checks(proj)
+                self.assertTrue(rep["ok"], (scene, rep))
+                self.assertEqual(rep["errors"], [], (scene, rep))
 
-                # Exempt role wrapper must suppress Q3_SAFEZONE even inside person/caption zone
-                tsx_exempt.write_text(
-                    'export const Exempt = () => (\n'
-                    '  <div data-role="caption">\n'
-                    '    <svg width={1920} height={1080}>\n'
-                    f'      <text x={{{x}}} y={{{y}}} fontSize={{{fs}}} textAnchor="{anchor}">{txt}</text>\n'
-                    '    </svg>\n'
-                    '  </div>\n'
-                    ');\n',
+            _prop.forall(_prop.gen_jsx_text_scene(), prop, examples=60, name="no_jsx_regex_false_positives")
+
+    def test_font_glyph_coverage_blocks_iff_source_non_ascii_exceeds_font_cmap(self) -> None:
+        alphabet = "核心洞察剪辑字幕加速测试数据模型结构节奏边界"
+        gen = _prop.tuples(
+            _prop.text(alphabet, min_size=1, max_size=8),
+            _prop.text(alphabet, min_size=1, max_size=12),
+            _prop.text("龘靐齉麤", min_size=1, max_size=3),
+        )
+
+        with tempfile.TemporaryDirectory() as td:
+            proj = Path(td)
+            (proj / "remotion" / "src").mkdir(parents=True)
+            (proj / "remotion" / "public" / "fonts").mkdir(parents=True)
+            (proj / "remotion" / "src" / "Root.tsx").write_text(
+                "export const RemotionRoot = () => null;\n", encoding="utf-8"
+            )
+            tsx = proj / "remotion" / "src" / "Scene.tsx"
+            ttf = proj / "remotion" / "public" / "fonts" / "prop.ttf"
+
+            def prop(case: tuple[str, str, str]) -> None:
+                src_text, font_text, comment_text = case
+                src_set = set(src_text)
+                font_set = set(font_text)
+                expected_missing = sorted(src_set - font_set)
+
+                ttf.write_bytes(_build_ttf(font_set))
+                tsx.write_text(
+                    'import { staticFile } from "remotion";\n'
+                    f'// line comment ignored: {comment_text}\n'
+                    f'/* block comment ignored: {comment_text} */\n'
+                    'const f = staticFile("fonts/prop.ttf");\n'
+                    f'export const Scene = () => <div style={{{{ fontFamily: "PropFont" }}}}>{src_text}</div>;\n',
                     encoding="utf-8",
                 )
-                errs_exempt: list[dict] = []
-                check_visual_quality._check_remotion_safe_zones([tsx_exempt], geo, errs_exempt)
-                self.assertFalse(any(e["rule"] == "Q3_SAFEZONE" for e in errs_exempt))
+                rep = check_visual_quality.run_checks(proj)
+                cov_errs = [e for e in rep["errors"] if e["rule"] == "Q_FONT_GLYPH_COVERAGE"]
+                if expected_missing:
+                    self.assertFalse(rep["ok"], (case, rep))
+                    self.assertEqual(len(cov_errs), 1, rep)
+                    self.assertEqual(cov_errs[0]["missingCount"], len(expected_missing), cov_errs[0])
+                    self.assertEqual(cov_errs[0]["missingChars"], expected_missing[:20], cov_errs[0])
+                else:
+                    self.assertTrue(rep["ok"], (case, rep))
+                    self.assertEqual(cov_errs, [], rep)
 
-            _prop.forall(_prop.gen_jsx_text_scene(), prop, examples=60, name="remotion_safezone_anchor_bbox")
+            _prop.forall(gen, prop, examples=40, name="font_cmap_coverage_exact")
 
 
 if __name__ == "__main__":

@@ -64,12 +64,21 @@ def _timeline_doc() -> dict:
     }
 
 
-def _recompose_doc() -> dict:
+def _frame_doc() -> dict:
     return {
-        "mode": "recompose",
         "canvas": {"w": 1920, "h": 1080, "fps": 30},
         "personSlot": {"x": 0, "y": 0, "w": 500, "h": 1080},
         "captionSafe": {"x": 0, "y": 880, "w": 1920, "h": 200},
+    }
+
+
+def _storyboard_doc() -> dict:
+    return {
+        "version": "storyboard/3",
+        "canvas": {"width": 1920, "height": 1080, "fps": 30},
+        "shots": [
+            {"id": "ch01-01", "kind": "talk-only", "engine": "ffmpeg-cut", "startSec": 0.0, "endSec": 1.5},
+        ],
     }
 
 
@@ -82,8 +91,11 @@ class ReviewSoundscapeAuditionTests(unittest.TestCase):
         (self.proj / "timeline" / "timeline.json").write_text(
             json.dumps(_timeline_doc(), ensure_ascii=False), encoding="utf-8"
         )
-        (self.proj / "recompose.json").write_text(
-            json.dumps(_recompose_doc(), ensure_ascii=False), encoding="utf-8"
+        (self.proj / "frame.json").write_text(
+            json.dumps(_frame_doc(), ensure_ascii=False), encoding="utf-8"
+        )
+        (self.proj / "storyboard.json").write_text(
+            json.dumps(_storyboard_doc(), ensure_ascii=False), encoding="utf-8"
         )
         _write_silent_wav(self.proj / "edit" / "audio_mix.wav", duration_s=1.5)
         _write_silent_wav(self.proj / "edit" / "voice_dry.wav", duration_s=1.5)
@@ -100,7 +112,7 @@ class ReviewSoundscapeAuditionTests(unittest.TestCase):
     def test_build_review_discovers_soundscape_variants_and_excludes_when_absent(self) -> None:
         # 1) Without soundscape files: clean null metadata
         proc_no = subprocess.run(
-            [sys.executable, str(BUILD_REVIEW), str(self.proj), "--mode", "auto", "--slices", "off"],
+            [sys.executable, str(BUILD_REVIEW), str(self.proj), "--mode", "auto"],
             capture_output=True,
             text=True,
         )
@@ -115,7 +127,7 @@ class ReviewSoundscapeAuditionTests(unittest.TestCase):
             self.proj / "edit" / "_engineering" / "soundscape_sfx_only.wav", duration_s=1.5, sr=48000, channels=2
         )
         proc_yes = subprocess.run(
-            [sys.executable, str(BUILD_REVIEW), str(self.proj), "--mode", "auto", "--slices", "off"],
+            [sys.executable, str(BUILD_REVIEW), str(self.proj), "--mode", "auto"],
             capture_output=True,
             text=True,
         )
@@ -146,7 +158,7 @@ class ReviewSoundscapeAuditionTests(unittest.TestCase):
             self.proj / "edit" / "_engineering" / "soundscape_sfx_only.wav", duration_s=1.5, sr=48000, channels=2
         )
         proc = subprocess.run(
-            [sys.executable, str(BUILD_REVIEW), str(self.proj), "--mode", "auto", "--slices", "off"],
+            [sys.executable, str(BUILD_REVIEW), str(self.proj), "--mode", "auto"],
             capture_output=True,
             text=True,
         )
@@ -207,7 +219,7 @@ class ReviewSoundscapeAuditionTests(unittest.TestCase):
         (proj_plain / "edit" / "_engineering" / "soundscape.wav").unlink()
         (proj_plain / "edit" / "_engineering" / "soundscape_sfx_only.wav").unlink()
         proc2 = subprocess.run(
-            [sys.executable, str(BUILD_REVIEW), str(proj_plain), "--mode", "auto", "--slices", "off"],
+            [sys.executable, str(BUILD_REVIEW), str(proj_plain), "--mode", "auto"],
             capture_output=True,
             text=True,
         )
@@ -236,7 +248,7 @@ class ReviewSoundscapeAuditionTests(unittest.TestCase):
         shutil.copytree(self.proj, proj_bed_only)
         (proj_bed_only / "edit" / "_engineering" / "soundscape_sfx_only.wav").unlink()
         proc3 = subprocess.run(
-            [sys.executable, str(BUILD_REVIEW), str(proj_bed_only), "--mode", "auto", "--slices", "off"],
+            [sys.executable, str(BUILD_REVIEW), str(proj_bed_only), "--mode", "auto"],
             capture_output=True,
             text=True,
         )
@@ -320,6 +332,7 @@ class ReviewSoundscapeAuditionTests(unittest.TestCase):
         self.assertTrue(payload["ok"], payload)
         self.assertEqual(payload["soundscape"]["bedOn"], "edit/_engineering/soundscape.wav")
         self.assertEqual(payload["soundscape"]["bedOff"], "edit/_engineering/soundscape_sfx_only.wav")
+        self.assertIn(f"helpers/review_inbox.py {proj_fc.resolve()}", payload["next"])
 
 
 class StoryboardReviewWiringTests(unittest.TestCase):
@@ -370,7 +383,7 @@ class StoryboardReviewWiringTests(unittest.TestCase):
             self.assertEqual(build_review.resolve_build_mode(proj), "recompose")
 
             proc = subprocess.run(
-                [sys.executable, str(BUILD_REVIEW), str(proj), "--mode", "auto", "--slices", "off", "--allow-static"],
+                [sys.executable, str(BUILD_REVIEW), str(proj), "--mode", "auto", "--allow-static"],
                 capture_output=True,
                 text=True,
             )
@@ -422,7 +435,7 @@ class StoryboardReviewWiringTests(unittest.TestCase):
                 encoding="utf-8",
             )
             proc = subprocess.run(
-                [sys.executable, str(BUILD_REVIEW), str(proj), "--mode", "auto", "--slices", "off", "--allow-static"],
+                [sys.executable, str(BUILD_REVIEW), str(proj), "--mode", "auto", "--allow-static"],
                 capture_output=True,
                 text=True,
             )
@@ -528,7 +541,7 @@ post({type:"ready", t:0, paused:true});
                     encoding="utf-8",
                 )
                 proc1 = subprocess.run(
-                    [sys.executable, str(BUILD_REVIEW), str(proj1), "--mode", "auto", "--slices", "off"],
+                    [sys.executable, str(BUILD_REVIEW), str(proj1), "--mode", "auto"],
                     capture_output=True, text=True,
                 )
                 self.assertEqual(proc1.returncode, 0, proc1.stdout + proc1.stderr)
@@ -649,7 +662,7 @@ post({type:"ready", t:0, paused:true});
                     encoding="utf-8",
                 )
                 proc2 = subprocess.run(
-                    [sys.executable, str(BUILD_REVIEW), str(proj2), "--mode", "auto", "--slices", "off"],
+                    [sys.executable, str(BUILD_REVIEW), str(proj2), "--mode", "auto"],
                     capture_output=True, text=True,
                 )
                 self.assertEqual(proc2.returncode, 0, proc2.stdout + proc2.stderr)

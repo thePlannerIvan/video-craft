@@ -131,18 +131,19 @@ class DomainModelV3(unittest.TestCase):
         self.assertNotIn("## Retired Terms", glossary)
         for term in (
             "能力组合",
+            "画框（Frame）",
             "人声润色",
             "画面声景",
             "思维模型动效",
-            "轻量样镜定调",
+            "视觉自检（Visual QA）",
             "执行分镜",
-            "风格（Style）",
             "风格卡（Style Card）",
             "风格领词（Style Leading Words）",
             "视觉锚点（Visual Anchor）",
         ):
             self.assertIn(f"**{term}", glossary, f"GLOSSARY.md Language 缺少规范术语：{term}")
         self.assertNotIn("**生产模式", glossary)
+        self.assertNotIn("**轻量样镜定调", glossary)
         active_defs = "\n".join(
             ln for ln in glossary.splitlines() if not ln.strip().startswith("_Avoid_:")
         )
@@ -196,10 +197,23 @@ class MechanicalDefects(unittest.TestCase):
         spec_dir = make_specs(self.tmp, author, minimal_styles())
         self.assertTrue(any("不存在" in p for p in spec_lint.lint(spec_dir, SKILL_ROOT)))
 
-    def test_unknown_style_slug_is_reported(self):
-        styles = "## made-up-style · 编的\n\n" + style_card("made-up-style").split("\n", 1)[1]
-        spec_dir = make_specs(self.tmp, minimal_author(), styles)
-        self.assertTrue(any("未知风格节" in p for p in spec_lint.lint(spec_dir, SKILL_ROOT)))
+    def test_dynamic_style_declaration_and_inventory_mismatch(self):
+        # A brand-new well-formed style section is accepted dynamically without editing spec_lint.py
+        standalone_new = style_card("made-up-style")
+        spec_dir = make_specs(self.tmp, minimal_author(), standalone_new)
+        self.assertEqual(spec_lint.lint(spec_dir, SKILL_ROOT), [])
+
+        # When `## 风格清单` table is present, an undeclared section or missing section is reported
+        mismatched = (
+            "## 风格清单\n\n| slug | 风格 |\n|---|---|\n| `line-art` | 线稿 |\n| `missing-card` | 缺卡 |\n\n"
+            + style_card("line-art")
+            + "\n"
+            + style_card("made-up-style")
+        )
+        spec_dir = make_specs(self.tmp, minimal_author(), mismatched)
+        problems = spec_lint.lint(spec_dir, SKILL_ROOT)
+        self.assertTrue(any("made-up-style" in p for p in problems), problems)
+        self.assertTrue(any("missing-card" in p for p in problems), problems)
 
     def test_missing_style_subsection_and_caps_are_reported(self):
         # Missing 高频规则 (and legacy 高频防线 read-compatibility)

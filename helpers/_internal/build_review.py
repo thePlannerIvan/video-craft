@@ -27,8 +27,6 @@ from _geometry import resolve_project_frame
 from _stage import inline_workbench_tokens
 from review_surface import write_surface, validate_surface
 import review_copy
-import review_slices
-import recompose_plan
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -451,77 +449,22 @@ def timeline_data_span(edit_dir: Path) -> float:
     return 0.0
 
 
-def build_density(project_root: Path, beats: list, captions: list) -> dict:
-    """Recompose mode: one density row per caption line, grouped by beat."""
-    if not recompose_plan.enabled(project_root):
-        return {"enabled": False, "mode": "page"}
-    lines_doc = recompose_plan.read_json(project_root / recompose_plan.LINES_REL, {}) or {}
-    lines = lines_doc.get("lines") or []
-    source = lines_doc.get("source") or ""
-    if not lines:
-        return {"enabled": False, "mode": "recompose",
-                "reason": "缺 recompose/lines.json；先跑 recompose_plan.py init"}
-    by_beat = {}
-    for line in lines:
-        by_beat.setdefault(str(line.get("beatId") or ""), []).append({
-            "id": line.get("id"),
-            "startMs": int(line.get("startMs") or 0),
-            "endMs": int(line.get("endMs") or 0),
-            "text": str(line.get("text") or ""),
-            "state": line.get("state") if line.get("state") in recompose_plan.STATES else "auto",
-            "proposal": line.get("proposal") if line.get("proposal") in recompose_plan.RESOLVED else "still",
-            "note": str(line.get("note") or ""),
-        })
-    out_beats = []
-    for beat in beats:
-        bid = str(beat.get("id") or "")
-        rows = by_beat.get(bid) or []
-        steps = beat.get("steps") or []
-        starts = [int(st.get("startMs") or 0) for st in steps]
-        ends = [int(st.get("endMs") or 0) for st in steps]
-        start_ms = beat.get("startMs")
-        if start_ms is None:
-            start_ms = min(starts) if starts else 0
-        end_ms = beat.get("endMs")
-        if end_ms is None:
-            end_ms = max(ends) if ends else 0
-        out_beats.append({
-            "id": bid,
-            "title": beat.get("title") or "",
-            "startMs": int(start_ms),
-            "endMs": int(end_ms),
-            "lines": rows,
-        })
-    return {
-        "enabled": True,
-        "mode": "recompose",
-        "source": source,
-        "states": list(recompose_plan.STATES),
-        "beats": out_beats,
-        "lineCount": len(lines),
-    }
-
-
 def resolve_build_mode(project_root: Path, *, final_cut: bool = False) -> str:
     """审阅面用哪种构建模式：recompose（工程态预览）、final-cut（成片态）或 retired page。"""
     import remotion_stage
     engine, _engine_dir = remotion_stage.detect_motion_engine(project_root)
-    if final_cut and engine != "remotion" and not recompose_plan.enabled(project_root):
-        return "final-cut"
-    if recompose_plan.enabled(project_root):
-        return "recompose"
-    if (project_root / "storyboard.json").is_file() or (project_root / "edit" / "storyboard.json").is_file():
-        return "recompose"
     if engine == "remotion":
         return "recompose"
     if final_cut:
         return "final-cut"
+    if (project_root / "storyboard.json").is_file() or (project_root / "edit" / "storyboard.json").is_file():
+        return "recompose"
     return "page"
 
 
 def build_review_data(project_root: Path, edit_dir: Path, requested_mode: str = "auto",
                       *, allow_review_copy: bool = True,
-                      slices: str = "auto", final_cut: bool = False) -> dict:
+                      final_cut: bool = False) -> dict:
     """搜集、对齐并构造统一审阅数据契约。"""
     # 先定构建模式：它决定页面形态（recompose / final-cut / page）和 main 的拒绝闸门。
     build_mode = resolve_build_mode(project_root, final_cut=final_cut)
@@ -602,40 +545,18 @@ def build_review_data(project_root: Path, edit_dir: Path, requested_mode: str = 
     if build_mode == "final-cut" and not media.get("layersBaked", True):
         media["layersBaked"] = True
         media_notes.append("成片态审阅按已烘焙成片播放，不在页面上重复叠层")
-    media["slices"] = None
-    _step_list = [s for ch in (timeline_data or {}).get("chapters", [])
-                  for s in ch.get("steps", [])]
-    if media.get("compositeVideo") and _step_list:
-        composite_path = (project_root / media["compositeVideo"]).resolve()
-        want_slices = (slices == "on"
-                       or (slices == "auto" and composite_path.is_file()
-                           and composite_path.stat().st_size > 40_000_000))
-        if want_slices:
-            try:
-                _manifest = review_slices.build_slices(
-                    project_root, composite_rel=media["compositeVideo"],
-                    steps=_step_list)
-                media["slices"] = _manifest["slices"]
-                media_notes.append(
-                    f"已按步切片 {_manifest['sliceCount']} 个"
-                    f"（最大关键帧提前量 "
-                    f"{max(s['keyframeLeadMs'] for s in _manifest['slices'])}ms）"
-                    "——页面只需加载当前窗口")
-            except Exception as exc:                       # noqa: BLE001
-                media_notes.append(f"按步切片失败，页面将整片加载：{exc}")
-
     # Which host should carry the review media. The sidebar bridge hands the whole
     # file over, so past a few hundred MB the honest answer is "not the sidebar".
     media["hostAdvice"] = None
     if media.get("compositeVideo"):
         _cpath = (project_root / media["compositeVideo"]).resolve()
         _size = _cpath.stat().st_size if _cpath.is_file() else 0
-        if not media.get("slices") and _size > 200_000_000:
+        if _size > 200_000_000:
             media["hostAdvice"] = "local"
             media_notes.append(
-                f"复合片 {_size / 1e6:.0f}MB 远超侧栏适合的范围，且没有按步切片"
+                f"复合片 {_size / 1e6:.0f}MB 远超侧栏适合的范围"
                 "——改用本地宿主起审阅（review_surface.py 不带 --surface-only），"
-                "或让审阅副本/切片先生成")
+                "或让审阅副本先生成")
     speaker_video_rel = media.get("speakerVideo")
     preview_video_rel = media.get("previewVideo")
     composite_video_rel = media.get("compositeVideo")
@@ -912,7 +833,6 @@ def build_review_data(project_root: Path, edit_dir: Path, requested_mode: str = 
             "guideAudio": guide_audio_rel,
             "layers": media.get("layers") or [],
             "layersBaked": media.get("layersBaked", True),
-            "slices": media.get("slices"),
             "hostAdvice": media.get("hostAdvice"),
             "shotStills": media.get("shotStills") or {},
             "demoProxies": demo_proxies,
@@ -955,7 +875,6 @@ def build_review_data(project_root: Path, edit_dir: Path, requested_mode: str = 
         "edl": edl_data or {},
         "buildMode": build_mode,
         "frameGeometry": resolve_project_frame(project_root),
-        "density": build_density(project_root, beats, captions)
     }
     return review_data
 
@@ -1053,8 +972,6 @@ def write_review_files(project_root: Path, review_data: dict) -> tuple[Path, Pat
 def main():
     parser = argparse.ArgumentParser(description="一键构建 Video Craft 统一视听审阅控制台与数据契约")
     parser.add_argument("project", help="项目根目录或 edit 目录")
-    parser.add_argument("--slices", choices=["auto", "on", "off"], default="auto",
-                        help="按步切片供页面只加载当前窗口（auto=复合片超过 40MB 时）")
     parser.add_argument("--no-review-copy", action="store_true",
                         help="不要自动生成审阅副本（默认复合片超过 80MB 时生成）")
     parser.add_argument("--mode", choices=["auto", "composite", "speaker_only", "animation_only"],
@@ -1077,7 +994,7 @@ def main():
 
     data = build_review_data(project_root, edit_dir, args.mode,
                              allow_review_copy=not args.no_review_copy,
-                             slices=args.slices, final_cut=args.final_cut)
+                             final_cut=args.final_cut)
 
     if data["buildMode"] == "page":
         print("✗ 旧十步审阅面（page 模式）已退休。审阅面仅支持实时预览舞台工程态或成片态（--final-cut）。", file=sys.stderr)

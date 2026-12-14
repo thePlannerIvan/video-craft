@@ -46,22 +46,28 @@ ROUTE_ANCHORS = {
     "shared": (),
 }
 
-RETIRED_MODE_TOKENS = ("pure-talking", "footage-montage", "keyframe-svg", "生产模式", "三选一")
+RETIRED_MODE_TOKENS = (
+    "pure-talking", "footage-montage", "keyframe-svg", "生产模式", "三选一",
+    "Look-Dev", "look-dev", "film.py lookdev", "check_screen_text",
+    "Q1_FONT_SIZE", "Q3_SAFEZONE", "Q3_ANCHOR_BOUNDS",
+    "recompose_plan", "review_slices", "verify_av", "render_cut",
+)
 
 # 话题覆盖：这些是升级要防的"死文档"缺口，每条至少命中一条用例。
 TOPICS = (
     ("素材清单", ("scan_materials", "material-inventory", "素材清单")),
     ("分镜校验与防重", ("storyboard.json", "film.py verify", "5s 防重")),
-    ("画框几何真源", ("frame.py", "frame.json", "画框", "contain")),
-    ("能力组合与分镜", ("storyboard.json", "Look-Dev", "film.py")),
-    ("人声润色除吸气声", ("podcast-warm", "--debreath", "audio_mix.py")),
-    ("画面声景与纯三件套交付", ("sound_design.py", "-14.2..-13.4 LUFS", "--export-soundscape-wav")),
+    ("声明式画框与底色透传", ("frame.py", "frame.json", "assets/frames", "bgColor")),
+    ("能力组合与按镜局部渲染", ("storyboard.json", "film.py", "按镜局部渲染")),
+    ("人声润色与气口听审压低", ("podcast-warm", "--debreath", "--sniff-audit", "--duck-windows", "audio_mix.py")),
+    ("声景清单与纯三件套交付", ("sound_design.py", "cue_presets", "-14.2..-13.4 LUFS", "--export-soundscape-wav")),
     ("返修闭环与授权分账", ("review_inbox", "approvals.json", "应用剪辑", "重建快照")),
     ("终态分级", ("_engineering", "成品/", "审阅素材", "交付件")),
     ("Remotion与运行环境", ("remotion_runtime.py", "Remotion", "Root.tsx")),
     ("实时预览与自适应审阅", ("实时预览桥", "{kw: 1}", "横竖屏", "自适应")),
     ("Remotion门禁与会话授权", ("typecheck", "静帧", "--approve-in-chat")),
-    ("Remotion视觉质量与录屏门禁", ("check_visual.py", "remotion/public/assets", "Q1", "Q3", "DEMO_IN_ASSETS")),
+    ("薄内核字形覆盖与录屏门禁", ("check_visual.py", "Q_FONT_GLYPH_COVERAGE", "DEMO_IN_ASSETS", "remotion/public/assets")),
+    ("多模态视觉自检联系表", ("视觉自检", "contact_sheet.jpg", "delivery_contact_sheet.jpg")),
     ("会话授权明确原话凭证", ("--approval-note", "作者原话", "占位符")),
 )
 

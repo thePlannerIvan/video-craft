@@ -11,16 +11,16 @@
 |---|---|---|
 | **共享 Remotion 运行环境** | `helpers/remotion_runtime.py {setup\|doctor\|path}` | 在全局共享缓存目录（`$VIDEO_CRAFT_REMOTION_HOME` 或 `~/.cache/video-craft/remotion-runtime/`）安装并体检 Remotion 4 与无头浏览器，项目目录内零 `node_modules` |
 | **剪辑与转写协同** | `helpers/stage_cut.py {status\|prepare\|review\|apply} --project "<project>"` | `prepare` 首选 SeedASR 2.0 词级转写；`review` 启动逐字剪辑台（DSH `--surface-only` 或本地宿主）；`apply` 写回 EDL |
-| **Voice Polish（人声润色）** | `helpers/audio_mix.py "<原始干声>" -o "<mix.m4a>"` | 唯一人声润色入口：默认 `podcast-warm`（内置向量化 `--debreath`）至 `-14.0 LUFS / -1.5 dBTP`，支持 `--ab` 盲听与纯干声（细则见 [captions-and-audio.md](captions-and-audio.md)） |
-| **Visual Soundscape（画面声景）** | `helpers/sound_design.py {build\|verify\|make-sfx} -s "<storyboard.json>" -v "<人声WAV>" -o "<soundscape.wav>"` | 消费 `storyboard.json` 生成动效音效与筛分闪避底噪（含 `--preview-variants` 对照轨）并过响度门禁 |
+| **Voice Polish（人声润色）** | `helpers/audio_mix.py "<原始干声>" -o "<mix.m4a>"` | 唯一人声润色入口：默认 `podcast-warm`（保守向量化 `--debreath`）至 `-14.0 LUFS / -1.5 dBTP`，支持 `--sniff-audit` / `--duck-windows` / `--duck-ids` 两步气口听审压低、`--ab` 盲听与纯干声（细则见 [captions-and-audio.md](captions-and-audio.md)） |
+| **Visual Soundscape（画面声景）** | `helpers/sound_design.py {build\|verify\|make-sfx} "<project>"` | 消费 `storyboard.json` 与声明式 `assets/sfx/manifest.json`（`cue_presets`）生成动效音效与筛分闪避底噪（兼容显式 `-s/-v/-o` 与 `--preview-variants`）并过响度门禁 |
 | **语义字幕** | `helpers/srt_export.py "<edit>" {--prepare\|--lock\|--build\|--check}` | Article-First 字幕准备、锁定全文、对齐词契约生成 `captions.json` / `subtitles.srt` 与校验 |
 | **统一时间轴** | `helpers/timeline_derive.py "<edit>"` | 由 EDL + 锁定字幕（可选 `--grouping` / `--alignment`）派生项目根 `timeline/timeline.json` |
-| **执行分镜与 Look-Dev** | `helpers/film.py {init\|verify\|summary\|lookdev\|proxy} "<project>"` | 校验 `storyboard.json`（含 5 秒防重）、生成 `summary`、过 `lookdev` 样镜门禁与出实机演示 `proxy` |
-| **版式画框** | `helpers/frame.py resolve "<project>"` | 横/竖屏画幅、人物孔位与安全区唯一几何真源解析 |
-| **统一画面体检** | `helpers/check_visual.py "<project>"` | 统一画面环境、`实时预览桥`、Remotion 质量门禁、Canvas/SVG 安全区与像素检查入口 |
-| **工程审阅构建** | `helpers/review.py "<project>"` | 构建横竖屏自适应逐画面审阅面（启动`实时预览桥` + `typecheck,sync` + 声景试听开关）、校验 Playable 判据并准备`审阅面（Review Surface）` |
+| **执行分镜与实机代理** | `helpers/film.py {init\|verify\|summary\|proxy} "<project>"` | 校验 `storyboard.json`（含 5 秒防重）、生成 `summary` 与出实机演示 `proxy` |
+| **版式画框** | `helpers/frame.py resolve "<project>"` | 读取声明式预设（`assets/frames/*.json`）与项目覆写，解析画幅、人物孔位、安全区、舞台与 `bgColor` 唯一几何真源 |
+| **统一画面体检** | `helpers/check_visual.py "<project>"` | 薄内核确定性体检（`live-stage`、`typecheck`、`sync`、`quality` 含录屏边界与 `Q_FONT_GLYPH_COVERAGE` 字体字形全覆盖）及 `stills` 安全区联系表 `contact_sheet.jpg` 生成（供多模态`视觉自检（Visual QA）`） |
+| **工程审阅构建** | `helpers/review.py "<project>"` | 构建横竖屏自适应逐画面审阅面（启动`实时预览桥` + 端口复用指纹回写 + `typecheck,sync` + 声景试听开关）、校验 Playable 判据并准备`审阅面（Review Surface）` |
 | **反馈收件** | `helpers/review_inbox.py "<project>"` | 抽离顶层 `approval` 进 `review/approvals.json`、收取意见进 `feedback/*.jsonl` 并核验绑定回执（`imported/skipped/rejected`） |
-| **按段分流交付合成** | `helpers/deliver.py "<project>" {--render \| --visuals <mp4>}` | 过导出授权门禁，按 `storyboard.json` 分段拼合、默认输出`分轨三件套（人物成片 / 画面成片 / 字幕）`并做严格核验（完整规则见 [review-and-delivery.md](review-and-delivery.md)） |
+| **按段分流交付合成** | `helpers/deliver.py "<project>" {--render \| --visuals <mp4>}` | 过导出授权门禁，混剪按镜局部渲染缓存 + `bgColor` 透传拼合、默认输出`分轨三件套（人物成片 / 画面成片 / 字幕）`、自动生成 8 帧 `delivery_contact_sheet.jpg` 并做严格核验（完整规则见 [review-and-delivery.md](review-and-delivery.md)） |
 
 > **兼容入口 `helpers/audio_fix.py`**：保留用于独立单轨声学诊断、老测试与底层复用；日常制作直接向 `audio_mix.py` 传入原始干声，避免重复压限。
 
@@ -34,8 +34,8 @@
 
 | 场景 | 内部脚本 | 典型用途 |
 |---|---|---|
-| **风格库与规范** | `helpers/_internal/resolve_vault.py`、`spec_lint.py` | 解析`风格卡（Style Card）`与全局底线；校验内置风格与底线规范 |
-| **转写与 EDL 局部操作** | `transcribe_seedasr.py`、`transcribe.py`、`refine_transcript.py`、`edl_from_keep.py`、`check_edl.py`、`audio_diag.py` | 词级转写、第二后端交叉核对、静音吸附建 EDL、边界校验与音频诊断 |
+| **风格库与规范** | `helpers/_internal/resolve_vault.py`、`spec_lint.py` | 解析`风格卡（Style Card）`与全局底线；动态解析 `style-spec.md` 校验声明风格与底线规范 |
+| **转写与 EDL 局部操作** | `transcribe_seedasr.py`、`transcribe.py`、`refine_transcript.py`、`edl_from_keep.py`、`check_edl.py`、`audio_diag.py` | 词级转写、第二后端交叉核对、静音吸附建 EDL、边界校验与秒级 Welch PSD 音频诊断 |
 | **时间与字幕检查** | `duration_plan.py`、`import_srt_timeline.py`、`check_caption_breaks.py` | 生成 `projected` 时长记录、导入外部 SRT 建`统一时间轴`、断句检查 |
 | **素材与 Remotion 诊断** | `scan_materials.py`、`remotion_gates.py`、`check_review_playable.py`、`check_review_template.py` | 生成素材帧带清单、单跑 Remotion 四道门禁、审阅可播性核验与门禁自测（`--prove`） |
 | **渲染、核验与指纹** | `render_gate.py`、`render.py`、`verify_delivery.py`、`state_fingerprint.py`、`probe_env.py` | 授权核验、工程底片渲染、成片严格核验、交付指纹 `capture`/`verify` 与环境探测 |

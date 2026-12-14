@@ -100,5 +100,158 @@
       "license": "CC0-1.0 (original procedural synthesis)",
       "description": "清脆纸卡切换声（卡片组翻折/弹入）"
     }
-  ]
+  ],
+  "cue_presets": {
+    "swell": {
+      "id": "chapter-warm-swell",
+      "role": "lead",
+      "lead_offset": 0.30,
+      "target_peak_db": -21.0,
+      "fade_in": 0.02,
+      "fade_out": 0.08
+    },
+    "warm-swell": {
+      "id": "chapter-warm-swell",
+      "role": "lead",
+      "lead_offset": 0.30,
+      "target_peak_db": -21.0,
+      "fade_in": 0.02,
+      "fade_out": 0.08
+    },
+    "riser": {
+      "id": "motion-riser-warm",
+      "role": "lead",
+      "lead_offset": 1.15,
+      "lowpass_hz": 1600,
+      "target_peak_db": -22.5,
+      "fade_in": 0.25,
+      "fade_out": 0.12
+    },
+    "motion-riser-warm": {
+      "id": "motion-riser-warm",
+      "role": "lead",
+      "lead_offset": 1.15,
+      "lowpass_hz": 1600,
+      "target_peak_db": -22.5,
+      "fade_in": 0.25,
+      "fade_out": 0.12
+    },
+    "whoosh": {
+      "id": "motion-whoosh-cinematic",
+      "role": "land",
+      "lowpass_hz": 1900,
+      "target_peak_db": -19.5,
+      "fade_in": 0.05,
+      "fade_out": 0.18
+    },
+    "soft-whoosh": {
+      "id": "chapter-soft-whoosh",
+      "role": "land",
+      "target_peak_db": -21.5,
+      "fade_in": 0.015,
+      "fade_out": 0.08
+    },
+    "whoosh-cinematic": {
+      "id": "motion-whoosh-cinematic",
+      "role": "land",
+      "lowpass_hz": 1900,
+      "target_peak_db": -19.5,
+      "fade_in": 0.05,
+      "fade_out": 0.18
+    },
+    "sub-drop": {
+      "id": "turn-sub-drop",
+      "role": "land",
+      "target_peak_db": -19.5,
+      "fade_in": 0.015,
+      "fade_out": 0.08
+    },
+    "impact": {
+      "id": "motion-impact-sub",
+      "role": "land",
+      "lowpass_hz": 450,
+      "target_peak_db": -19.0,
+      "fade_in": 0.015,
+      "fade_out": 0.28
+    },
+    "impact-sub": {
+      "id": "motion-impact-sub",
+      "role": "land",
+      "lowpass_hz": 450,
+      "target_peak_db": -19.0,
+      "fade_in": 0.015,
+      "fade_out": 0.28
+    },
+    "drop-thud": {
+      "id": "motion-impact-sub",
+      "role": "land",
+      "lowpass_hz": 800,
+      "target_peak_db": -19.5,
+      "fade_in": 0.015,
+      "fade_out": 0.25
+    },
+    "page-turn": {
+      "id": "chapter-page-turn",
+      "role": "land",
+      "target_peak_db": -22.0,
+      "fade_in": 0.01,
+      "fade_out": 0.06
+    },
+    "card-snap": {
+      "id": "card-snap-crisp",
+      "role": "detail",
+      "target_peak_db": -23.5,
+      "fade_in": 0.008,
+      "fade_out": 0.05
+    },
+    "crisp-tick": {
+      "id": "card-snap-crisp",
+      "role": "detail",
+      "target_peak_db": -23.5,
+      "fade_in": 0.008,
+      "fade_out": 0.05
+    },
+    "crisp-click": {
+      "id": "turn-crisp-click",
+      "role": "detail",
+      "target_peak_db": -24.5,
+      "fade_in": 0.008,
+      "fade_out": 0.04
+    },
+    "glass-tick": {
+      "id": "reveal-glass-tick",
+      "role": "detail",
+      "target_peak_db": -21.5,
+      "fade_in": 0.01,
+      "fade_out": 0.06
+    },
+    "soft-pop": {
+      "id": "reveal-soft-pop",
+      "role": "detail",
+      "target_peak_db": -24.0,
+      "fade_in": 0.01,
+      "fade_out": 0.05
+    },
+    "reveal-chime": {
+      "id": "reveal-warm-chime",
+      "role": "detail",
+      "target_peak_db": -21.5,
+      "fade_in": 0.015,
+      "fade_out": 0.1
+    },
+    "warm-chime": {
+      "id": "reveal-warm-chime",
+      "role": "detail",
+      "target_peak_db": -21.5,
+      "fade_in": 0.015,
+      "fade_out": 0.1
+    },
+    "chime": {
+      "id": "reveal-warm-chime",
+      "role": "detail",
+      "target_peak_db": -21.5,
+      "fade_in": 0.015,
+      "fade_out": 0.1
+    }
+  }
 }

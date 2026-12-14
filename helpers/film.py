@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""`画面` —— 统一执行分镜（`storyboard.json`）、轻量 Look-Dev 门禁与实机代理工具。
+"""`画面` —— 统一执行分镜（`storyboard.json`）与实机代理工具。
 
 统一执行分镜（`storyboard.json`，`version: "storyboard/3"`）
 ----------------------------------------------------------
@@ -14,7 +14,6 @@
     python3 helpers/film.py init       <project> [--overwrite] [--frame-preset NAME] [--json]
     python3 helpers/film.py verify     <project> [--json]
     python3 helpers/film.py summary    <project> [--out PATH] [--json]
-    python3 helpers/film.py lookdev    <project> [--verify|--approve] [--json]
     python3 helpers/film.py proxy      <project> [--max-width N] [--crf N] [--json]
 
 退出码：0 = 通过；1 = 有缺口（逐条列出）；2 = 前置缺失。
@@ -22,7 +21,6 @@
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timezone
 import json
 import os
 import re
@@ -56,15 +54,11 @@ SHOT_KINDS = ("talk-only", *FOOTAGE_KINDS, *MOTION_KINDS, *DEMO_KINDS)
 ENGINES = ("ffmpeg-cut", "remotion")
 SOUND_BEDS = ("auto", "on", "off", "mute", "duck")
 IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp")
-LOOKDEV_REL = "lookdev"
-LOOKDEV_MANIFEST = "lookdev-manifest.json"
-LOOKDEV_SAMPLE = "sample-model.json"
-LOOKDEV_BRIEF = "lookdev-brief.md"
 DEMO_PROXY_REL = "review/demo_proxies"
 
 
 def _beats_of(project: Path) -> list[dict]:
-    for rel in ("recompose/lines.json", "edit/lines.json"):
+    for rel in ("edit/lines.json",):
         path = project / rel
         if path.is_file():
             try:
@@ -76,7 +70,7 @@ def _beats_of(project: Path) -> list[dict]:
 
 
 def _seed_segments(project: Path) -> list[dict]:
-    """Derive initial seed segments from timeline.json or recompose/lines.json."""
+    """Derive initial seed segments from timeline.json or edit/lines.json."""
     tl_path = project / "timeline" / "timeline.json"
     if tl_path.is_file():
         try:
@@ -194,7 +188,7 @@ def _resolve_storyboard_frame(project: Path, explicit_preset: str | None = None)
     yaml_preset, caps = _parse_project_yaml_hints(project)
     preset = explicit_preset or yaml_preset
     if not preset:
-        for rel in ("frame.json", "material/frame/tokens.json", "recompose.json"):
+        for rel in ("frame.json", "material/frame/tokens.json"):
             p = project / rel
             if p.is_file():
                 try:
@@ -817,7 +811,7 @@ def _verify_storyboard(project: Path, sb_path: Path, as_json: bool) -> int:
         "problems": problems,
         "notes": notes,
         "next": (
-            "执行分镜校验通过 → 可按需生成概览（film.py summary）或过 Look-Dev 门禁（film.py lookdev）"
+            "执行分镜校验通过 → 可按需生成概览（film.py summary）"
             if not problems
             else "按 problems 修复 storyboard.json 后重验"
         ),
@@ -976,255 +970,6 @@ def cmd_summary(project: Path, out: Path | None, as_json: bool) -> int:
     return 0
 
 
-def _has_mature_style_reuse(sb_doc: dict | None) -> tuple[bool, str]:
-    if isinstance(sb_doc, dict) and sb_doc.get("reuseMatureStyle") is True:
-        return True, "storyboard.json 已声明沿用成熟风格卡（reuseMatureStyle=true）"
-    return False, ""
-
-
-def _motion_shots_in(sb_doc: dict | None, project: Path) -> tuple[bool, list[dict]]:
-    if isinstance(sb_doc, dict):
-        shots = [s for s in (sb_doc.get("shots") or []) if isinstance(s, dict)]
-        motion_shots = [
-            s for s in shots if s.get("kind") in MOTION_KINDS or _resolve_shot_engine(s, project) == "remotion"
-        ]
-        caps = sb_doc.get("capabilities") or []
-        if motion_shots or "motion" in caps:
-            return True, motion_shots
-    return False, []
-
-
-def _pick_sample_shot(motion_shots: list[dict], sample_shot_id: str | None) -> dict | None:
-    if sample_shot_id:
-        for s in motion_shots:
-            if s.get("id") == sample_shot_id:
-                return s
-        return None
-    for s in motion_shots:
-        if s.get("kind") in ("model", "motion"):
-            return s
-    return motion_shots[0] if motion_shots else None
-
-
-def cmd_lookdev(
-    project: Path,
-    verify: bool = False,
-    approve: bool = False,
-    out_dir: Path | None = None,
-    sample_shot_id: str | None = None,
-    as_json: bool = False,
-) -> int:
-    sb_path = _find_storyboard(project)
-    sb_doc: dict | None = None
-    if sb_path is not None:
-        try:
-            sb_doc = json.loads(sb_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
-            print(json.dumps({"ok": False, "error": f"{STORYBOARD_NAME} 解析失败：{exc}"}, ensure_ascii=False, indent=1))
-            return 2
-
-    motion_active, motion_shots = _motion_shots_in(sb_doc, project)
-    if not motion_active:
-        payload = {
-            "ok": True,
-            "required": False,
-            "exempt": True,
-            "reason": "no-motion-active",
-            "detail": "工程未启用 motion/model/card-deck（纯剪视频/口播/录屏），自动豁免 Look-Dev 定调",
-        }
-        print(json.dumps(payload, ensure_ascii=False, indent=1) if as_json else f"○ {payload['detail']}")
-        return 0
-
-    has_mature_reuse, reuse_reason = _has_mature_style_reuse(sb_doc)
-    if has_mature_reuse:
-        payload = {
-            "ok": True,
-            "required": False,
-            "exempt": True,
-            "reason": "mature-style-reuse",
-            "detail": f"自动豁免 Look-Dev 定调：{reuse_reason}",
-        }
-        print(json.dumps(payload, ensure_ascii=False, indent=1) if as_json else f"○ {payload['detail']}")
-        return 0
-
-    if sb_doc is None:
-        payload = {"ok": False, "required": True, "exempt": False, "problems": [f"缺少 {STORYBOARD_NAME}，无法生成或校验 Look-Dev 定调包"]}
-        print(json.dumps(payload, ensure_ascii=False, indent=1) if as_json else f"✗ {payload['problems'][0]}")
-        return 1
-
-    ld_dir = out_dir.expanduser().resolve() if out_dir is not None else (project / LOOKDEV_REL)
-    manifest_path = ld_dir / LOOKDEV_MANIFEST
-    sample_path = ld_dir / LOOKDEV_SAMPLE
-    brief_path = ld_dir / LOOKDEV_BRIEF
-
-    if verify and not approve:
-        problems: list[str] = []
-        manifest: dict = {}
-        sample: dict = {}
-        if not manifest_path.is_file():
-            problems.append(f"缺少 Look-Dev 配比意图清单：{manifest_path}（先运行 film.py lookdev <project>）")
-        else:
-            try:
-                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError) as exc:
-                problems.append(f"{LOOKDEV_MANIFEST} 解析失败：{exc}")
-        if not sample_path.is_file():
-            problems.append(f"缺少单样镜契约：{sample_path}（先运行 film.py lookdev <project>）")
-        else:
-            try:
-                sample = json.loads(sample_path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError) as exc:
-                problems.append(f"{LOOKDEV_SAMPLE} 解析失败：{exc}")
-
-        if manifest:
-            if not isinstance(manifest.get("capabilityMix"), dict):
-                problems.append(f"{LOOKDEV_MANIFEST}: 缺少 capabilityMix 配比统计")
-            if not isinstance(manifest.get("intent"), str) or not manifest["intent"].strip():
-                problems.append(f"{LOOKDEV_MANIFEST}: 缺少 intent 视觉定调意图")
-            sm = manifest.get("sampleModel")
-            valid_ids = {str(s.get("id")) for s in motion_shots if s.get("id")}
-            if not isinstance(sm, dict) or not sm.get("shotId"):
-                problems.append(f"{LOOKDEV_MANIFEST}: 缺少 sampleModel 单样镜定义")
-            elif valid_ids and sm.get("shotId") not in valid_ids:
-                problems.append(f"{LOOKDEV_MANIFEST}: sampleModel.shotId={sm.get('shotId')!r} 不在当前分镜动效镜头内")
-            elif sample and sample.get("shotId") != sm.get("shotId"):
-                problems.append(f"{LOOKDEV_SAMPLE}: shotId 与 {LOOKDEV_MANIFEST} 不一致")
-            if manifest.get("approved") is not True:
-                problems.append("Look-Dev 尚未拍板确认（approved != true）；审阅后运行 film.py lookdev <project> --approve")
-        if sample and sample.get("status") == "rejected":
-            problems.append(f"{LOOKDEV_SAMPLE}: status='rejected'，需重新调整样镜后拍板")
-
-        result = {
-            "ok": not problems,
-            "required": True,
-            "exempt": False,
-            "approved": not problems,
-            "manifest": str(manifest_path),
-            "sample": str(sample_path),
-            "problems": problems,
-        }
-        if as_json:
-            print(json.dumps(result, ensure_ascii=False, indent=1))
-        else:
-            if result["ok"]:
-                print(f"✓ Look-Dev 门禁已通过（样镜 {sample.get('shotId')} 已拍板）")
-            else:
-                print(f"✗ Look-Dev 门禁未通过（{len(problems)} 处）：")
-                for item in problems:
-                    print(f"  - {item}")
-        return 0 if result["ok"] else 1
-
-    sample_shot = _pick_sample_shot(motion_shots, sample_shot_id)
-    if sample_shot is None:
-        msg = f"未找到可用的动效样镜（sample_shot={sample_shot_id!r}）"
-        print(json.dumps({"ok": False, "error": msg}, ensure_ascii=False, indent=1))
-        return 2
-
-    stats = _compute_storyboard_stats(sb_doc, project=project)
-    existing_approved = False
-    if manifest_path.is_file() and not approve:
-        try:
-            existing_approved = json.loads(manifest_path.read_text(encoding="utf-8")).get("approved") is True
-        except (OSError, json.JSONDecodeError):
-            existing_approved = False
-
-    is_approved = True if approve else existing_approved
-    st0 = float(sample_shot.get("startSec", 0.0))
-    st1 = float(sample_shot.get("endSec", 0.0))
-    sample_id = str(sample_shot.get("id") or "M1")
-    intent = (
-        f"随口播推进演化的单一空间思维模型（Mental-Model Motion）；"
-        f"参考调性：{sb_doc.get('referenceStyle') or '极简几何暗场'}；"
-        f"优先打磨样镜 {sample_id}（{sample_shot.get('title') or sample_shot.get('kind')}）定调，再全片展开。"
-    )
-    sample_contract = {
-        "version": "lookdev-sample/1",
-        "shotId": sample_id,
-        "kind": sample_shot.get("kind"),
-        "modelId": sample_shot.get("modelId"),
-        "title": sample_shot.get("title") or sample_id,
-        "chapter": sample_shot.get("chapter"),
-        "canvas": sb_doc.get("canvas"),
-        "framePreset": sb_doc.get("framePreset"),
-        "rhythm": {
-            "startSec": st0,
-            "endSec": st1,
-            "durationSec": round(max(0.0, st1 - st0), 3),
-            "soundCues": sample_shot.get("soundCues") or [],
-        },
-        "visualSpec": {
-            "approach": "mental-model-motion",
-            "borderRule": "thin-bone-white",
-            "noChapterBadge": True,
-        },
-        "status": "approved" if is_approved else "pending",
-    }
-    manifest_doc = {
-        "version": "lookdev/1",
-        "project": sb_doc.get("project") or project.name,
-        "framePreset": sb_doc.get("framePreset"),
-        "canvas": sb_doc.get("canvas"),
-        "capabilityMix": stats["buckets"],
-        "intent": intent,
-        "sampleModel": {
-            "shotId": sample_id,
-            "kind": sample_shot.get("kind"),
-            "modelId": sample_shot.get("modelId"),
-            "title": sample_shot.get("title") or sample_id,
-            "startSec": st0,
-            "endSec": st1,
-            "contractPath": LOOKDEV_SAMPLE,
-        },
-        "approved": is_approved,
-    }
-    if is_approved:
-        manifest_doc["approvedAt"] = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
-
-    brief_lines = [
-        f"# 轻量 Look-Dev 定调单：{manifest_doc['project']}",
-        "",
-        f"- **状态**：{'已拍板（approved）' if is_approved else '待创作者拍板（pending）'}",
-        f"- **画框预设**：`{manifest_doc['framePreset'] or '未指定'}`",
-        f"- **核心意图**：{intent}",
-        "",
-        "## 能力配比清单",
-        "",
-        f"- 剪视频（footage）：`{stats['buckets']['footage']['pct']:.1f}%`（{stats['buckets']['footage']['count']} 镜）",
-        f"- 做动效（motion）：`{stats['buckets']['motion']['pct']:.1f}%`（{stats['buckets']['motion']['count']} 镜）",
-        f"- 实机录屏（screen-demo）：`{stats['buckets']['screen-demo']['pct']:.1f}%`（{stats['buckets']['screen-demo']['count']} 镜）",
-        f"- 只看人留白（talk-only）：`{stats['buckets']['talk-only']['pct']:.1f}%`（{stats['buckets']['talk-only']['count']} 镜）",
-        "",
-        "## 代表性样镜（1 个）",
-        "",
-        f"- **镜号**：`{sample_id}`（`{sample_shot.get('kind')}`）",
-        f"- **标题**：{sample_contract['title']}",
-        f"- **口播节奏区间**：`{st0:.2f}–{st1:.2f}s`（`{sample_contract['rhythm']['durationSec']:.2f}s`）",
-        f"- **契约文件**：`{LOOKDEV_SAMPLE}`",
-    ]
-
-    ld_dir.mkdir(parents=True, exist_ok=True)
-    manifest_path.write_text(json.dumps(manifest_doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    sample_path.write_text(json.dumps(sample_contract, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    brief_path.write_text("\n".join(brief_lines) + "\n", encoding="utf-8")
-
-    payload = {
-        "ok": True,
-        "required": True,
-        "exempt": False,
-        "approved": is_approved,
-        "manifest": str(manifest_path),
-        "sample": str(sample_path),
-        "brief": str(brief_path),
-        "sampleShotId": sample_id,
-    }
-    if as_json:
-        print(json.dumps(payload, ensure_ascii=False, indent=1))
-    else:
-        state = "已拍板" if is_approved else "已生成待拍板（审阅后运行 --approve）"
-        print(f"✓ Look-Dev 定调包{state}：{ld_dir}（样镜 {sample_id}）")
-    return 0
-
-
 def cmd_verify(project: Path, as_json: bool) -> int:
     sb_path = _find_storyboard(project)
     if sb_path is not None:
@@ -1263,14 +1008,6 @@ def main(argv=None) -> int:
     p_summary.add_argument("--out", type=Path, default=None, help="输出 Markdown 路径（默认 edit/storyboard-overview.md）")
     p_summary.add_argument("--json", action="store_true")
 
-    p_lookdev = sub.add_parser("lookdev", help="轻量 Look-Dev 定调门禁（生成配比意图清单与单样镜契约，--verify 校验拍板）")
-    p_lookdev.add_argument("project", type=Path)
-    p_lookdev.add_argument("--verify", action="store_true", help="校验 Look-Dev 是否已完备并拍板（豁免场景自动放行）")
-    p_lookdev.add_argument("--approve", action="store_true", help="生成/更新并标记 Look-Dev 已拍板确认")
-    p_lookdev.add_argument("--out-dir", type=Path, default=None, help="Look-Dev 输出目录（默认 <project>/lookdev）")
-    p_lookdev.add_argument("--sample-shot", default=None, help="指定作为代表样镜的镜号 id")
-    p_lookdev.add_argument("--json", action="store_true")
-
     args = parser.parse_args(argv)
     project = args.project.expanduser().resolve()
     if args.cmd == "init":
@@ -1279,15 +1016,6 @@ def main(argv=None) -> int:
         return cmd_proxy(project, args.max_width, args.crf, args.json)
     if args.cmd == "summary":
         return cmd_summary(project, args.out, args.json)
-    if args.cmd == "lookdev":
-        return cmd_lookdev(
-            project,
-            verify=args.verify,
-            approve=args.approve,
-            out_dir=args.out_dir,
-            sample_shot_id=args.sample_shot,
-            as_json=args.json,
-        )
     return cmd_verify(project, args.json)
 
 

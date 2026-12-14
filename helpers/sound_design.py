@@ -19,7 +19,8 @@ Two-layer architecture:
     Drives synchronized "anticipation -> landing -> reveal" cues (`swell` / `riser` ->
     `whoosh` / `sub-drop` / `impact` -> `card-snap` / `chime` / `tick`) from
     `storyboard.json` (`model` / `motion` / `card-deck` / `xhs`) and/or `--sfx-plan`,
-    using built-in CC0 procedural assets in `assets/sfx/` with `highshelf=f=4500:g=-4`.
+    using declarative `cue_presets` and built-in CC0 procedural assets in
+    `assets/sfx/manifest.json` with `highshelf=f=4500:g=-4`.
 
 Deterministic Acoustic Gate (`verify` and end of `build`):
   - Standalone stem: `-37.0 .. -30.0 LUFS` (unless `--allow-quiet`), `TP <= -13.5 dBTP`
@@ -71,29 +72,14 @@ DUCK_DB = -5.0
 DUCK_ATTACK_S = 0.045
 DUCK_RELEASE_S = 0.420
 
-# Semantic cue -> built-in CC0 SFX preset mapping
-CUE_PRESETS: dict[str, dict[str, Any]] = {
-    "swell": {"id": "chapter-warm-swell", "role": "lead", "target_peak_db": -21.0, "fade_in": 0.02, "fade_out": 0.08},
-    "warm-swell": {"id": "chapter-warm-swell", "role": "lead", "target_peak_db": -21.0, "fade_in": 0.02, "fade_out": 0.08},
-    "riser": {"id": "motion-riser-warm", "role": "lead", "lowpass_hz": 1600, "target_peak_db": -22.5, "fade_in": 0.25, "fade_out": 0.12},
-    "motion-riser-warm": {"id": "motion-riser-warm", "role": "lead", "lowpass_hz": 1600, "target_peak_db": -22.5, "fade_in": 0.25, "fade_out": 0.12},
-    "whoosh": {"id": "motion-whoosh-cinematic", "role": "land", "lowpass_hz": 1900, "target_peak_db": -19.5, "fade_in": 0.05, "fade_out": 0.18},
-    "soft-whoosh": {"id": "chapter-soft-whoosh", "role": "land", "target_peak_db": -21.5, "fade_in": 0.015, "fade_out": 0.08},
-    "whoosh-cinematic": {"id": "motion-whoosh-cinematic", "role": "land", "lowpass_hz": 1900, "target_peak_db": -19.5, "fade_in": 0.05, "fade_out": 0.18},
-    "sub-drop": {"id": "turn-sub-drop", "role": "land", "target_peak_db": -19.5, "fade_in": 0.015, "fade_out": 0.08},
-    "impact": {"id": "motion-impact-sub", "role": "land", "lowpass_hz": 450, "target_peak_db": -19.0, "fade_in": 0.015, "fade_out": 0.28},
-    "impact-sub": {"id": "motion-impact-sub", "role": "land", "lowpass_hz": 450, "target_peak_db": -19.0, "fade_in": 0.015, "fade_out": 0.28},
-    "drop-thud": {"id": "motion-impact-sub", "role": "land", "lowpass_hz": 800, "target_peak_db": -19.5, "fade_in": 0.015, "fade_out": 0.25},
-    "page-turn": {"id": "chapter-page-turn", "role": "land", "target_peak_db": -22.0, "fade_in": 0.01, "fade_out": 0.06},
-    "card-snap": {"id": "card-snap-crisp", "role": "detail", "target_peak_db": -23.5, "fade_in": 0.008, "fade_out": 0.05},
-    "crisp-tick": {"id": "card-snap-crisp", "role": "detail", "target_peak_db": -23.5, "fade_in": 0.008, "fade_out": 0.05},
-    "crisp-click": {"id": "turn-crisp-click", "role": "detail", "target_peak_db": -24.5, "fade_in": 0.008, "fade_out": 0.04},
-    "glass-tick": {"id": "reveal-glass-tick", "role": "detail", "target_peak_db": -21.5, "fade_in": 0.01, "fade_out": 0.06},
-    "soft-pop": {"id": "reveal-soft-pop", "role": "detail", "target_peak_db": -24.0, "fade_in": 0.01, "fade_out": 0.05},
-    "reveal-chime": {"id": "reveal-warm-chime", "role": "detail", "target_peak_db": -21.5, "fade_in": 0.015, "fade_out": 0.10},
-    "warm-chime": {"id": "reveal-warm-chime", "role": "detail", "target_peak_db": -21.5, "fade_in": 0.015, "fade_out": 0.10},
-    "chime": {"id": "reveal-warm-chime", "role": "detail", "target_peak_db": -21.5, "fade_in": 0.015, "fade_out": 0.10},
-}
+# Semantic cue presets are externalized as rich data in `assets/sfx/manifest.json` (`cue_presets`).
+VALID_CUE_ROLES = ("lead", "land", "detail")
+
+
+def __getattr__(name: str) -> Any:
+    if name == "CUE_PRESETS":
+        return load_cue_presets()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def db_to_lin(db: float) -> float:
@@ -362,17 +348,76 @@ def synthesize_builtin_sfx(target_dir: Path | None = None) -> list[Path]:
     return written
 
 
-def load_sfx_catalog() -> list[dict]:
+def _resolve_manifest_path(manifest_path: Path | None = None) -> Path:
+    return (manifest_path or SFX_MANIFEST).expanduser().resolve()
+
+
+def load_sfx_manifest(manifest_path: Path | None = None) -> dict[str, Any]:
+    """Load and parse the SFX asset + cue preset manifest JSON."""
+    path = _resolve_manifest_path(manifest_path)
+    if not path.is_file():
+        raise FileNotFoundError(f"SFX manifest not found: {path}")
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(doc, dict):
+        raise ValueError(f"SFX manifest must be a JSON object: {path}")
+    return doc
+
+
+def load_sfx_catalog(manifest_path: Path | None = None) -> list[dict]:
     """Load both voice-layer `items` and visual-soundscape `soundscape_items` from manifest.json."""
-    if not SFX_MANIFEST.is_file():
+    path = _resolve_manifest_path(manifest_path)
+    if manifest_path is None and not path.is_file():
         return []
-    doc = json.loads(SFX_MANIFEST.read_text(encoding="utf-8"))
+    doc = load_sfx_manifest(path)
+    base_dir = path.parent
     raw_items = [*(doc.get("items") or []), *(doc.get("soundscape_items") or [])]
     out: list[dict] = []
     for item in raw_items:
         entry = dict(item)
-        entry["path"] = str((SFX_DIR / item["file"]).resolve())
+        raw_file = Path(str(item["file"])).expanduser()
+        if raw_file.is_absolute():
+            resolved = raw_file.resolve()
+        else:
+            local_cand = (base_dir / raw_file).resolve()
+            builtin_cand = (SFX_DIR / raw_file).resolve()
+            resolved = local_cand if local_cand.is_file() else (builtin_cand if builtin_cand.is_file() else local_cand)
+        entry["path"] = str(resolved)
         out.append(entry)
+    return out
+
+
+def load_cue_presets(manifest_path: Path | None = None) -> dict[str, dict[str, Any]]:
+    """Load and validate semantic `cue_presets` dynamically from manifest.json."""
+    path = _resolve_manifest_path(manifest_path)
+    doc = load_sfx_manifest(path)
+    raw_items = [*(doc.get("items") or []), *(doc.get("soundscape_items") or [])]
+    valid_ids = {
+        str(item["id"])
+        for item in raw_items
+        if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"].strip()
+    }
+    raw_presets = doc.get("cue_presets")
+    if not isinstance(raw_presets, dict):
+        raise ValueError(f"SFX manifest missing object `cue_presets`: {path}")
+    out: dict[str, dict[str, Any]] = {}
+    for raw_key, spec in raw_presets.items():
+        key = str(raw_key).strip().lower()
+        if not key or not isinstance(spec, dict):
+            raise ValueError(f"Invalid cue_preset entry {raw_key!r} in {path}")
+        target_id = spec.get("id")
+        if not isinstance(target_id, str) or not target_id.strip():
+            raise ValueError(f"cue_preset {key!r} missing valid `id` in {path}")
+        if target_id not in valid_ids:
+            raise ValueError(
+                f"cue_preset {key!r} references unknown SFX id {target_id!r} in {path} "
+                f"(available: {', '.join(sorted(valid_ids)) or 'none'})"
+            )
+        if "role" in spec and spec["role"] not in VALID_CUE_ROLES:
+            raise ValueError(
+                f"cue_preset {key!r} has invalid role {spec['role']!r} in {path} "
+                f"(allowed: {', '.join(VALID_CUE_ROLES)})"
+            )
+        out[key] = dict(spec)
     return out
 
 
@@ -736,13 +781,14 @@ def _resolve_cue_path(sound_id_or_path: str, base_dir: Path, catalog: dict[str, 
         p = Path(catalog[sound_id_or_path]["path"])
         if p.is_file():
             return p
+    by_base = base_dir / sound_id_or_path
+    if by_base.is_file():
+        return by_base.resolve()
     by_rel = SFX_DIR / sound_id_or_path
     if by_rel.is_file():
         return by_rel.resolve()
     p = Path(sound_id_or_path).expanduser()
-    if not p.is_absolute():
-        p = base_dir / p
-    if p.is_file():
+    if p.is_absolute() and p.is_file():
         return p.resolve()
     raise FileNotFoundError(f"Missing SFX asset: {sound_id_or_path}")
 
@@ -810,7 +856,12 @@ def load_sfx_clip(
     return arr.copy()
 
 
-def _expand_shot_cues(shot: dict, total_sec: float) -> list[dict]:
+def _expand_shot_cues(
+    shot: dict,
+    total_sec: float,
+    cue_presets: dict[str, dict[str, Any]] | None = None,
+) -> list[dict]:
+    presets = cue_presets if cue_presets is not None else load_cue_presets()
     st0 = float(shot.get("startSec", 0.0))
     st1 = float(shot.get("endSec", st0))
     dur = max(0.2, st1 - st0)
@@ -826,8 +877,9 @@ def _expand_shot_cues(shot: dict, total_sec: float) -> list[dict]:
                 frac = 0.28 + 0.50 * (k / max(1, n_cards))
                 cues.append({"t": st0 + dur * frac, "preset": "card-snap"})
             return cues
+        swell_lead = float(presets.get("swell", {}).get("lead_offset", 0.30))
         cues = [
-            {"t": max(0.0, st0 - 0.30), "preset": "swell"},
+            {"t": max(0.0, st0 - swell_lead), "preset": "swell"},
             {"t": st0, "preset": "sub-drop"},
         ]
         if dur >= 2.8:
@@ -846,10 +898,10 @@ def _expand_shot_cues(shot: dict, total_sec: float) -> list[dict]:
             })
             continue
         name = str(entry).strip().lower()
-        spec = CUE_PRESETS.get(name, {"role": "detail"})
+        spec = presets.get(name, {"role": "detail"})
         role = spec.get("role", "detail")
         if role == "lead":
-            lead_offset = 1.15 if "riser" in name else 0.30
+            lead_offset = float(spec.get("lead_offset", 0.30))
             planned.append({"t": max(0.0, st0 - min(lead_offset, st0)), "preset": name})
         elif role == "land":
             planned.append({"t": st0, "preset": name})
@@ -862,23 +914,33 @@ def _expand_shot_cues(shot: dict, total_sec: float) -> list[dict]:
     return planned
 
 
-def plan_storyboard_cues(shots: list[dict], total_sec: float, catalog: dict[str, dict]) -> list[dict]:
+def plan_storyboard_cues(
+    shots: list[dict],
+    total_sec: float,
+    catalog: dict[str, dict],
+    cue_presets: dict[str, dict[str, Any]] | None = None,
+    sfx_dir: Path | None = None,
+) -> list[dict]:
     """Generate time-ordered SFX cue specs from `model` / `motion` / `card-deck` / `xhs` shots."""
+    presets = cue_presets if cue_presets is not None else load_cue_presets()
+    base_sfx_dir = sfx_dir or SFX_DIR
     events: list[dict] = []
     for shot in shots:
         if not isinstance(shot, dict) or shot.get("kind") not in MOTION_KINDS:
             continue
-        for cue in _expand_shot_cues(shot, total_sec):
-            preset_key = cue["preset"]
-            preset = dict(CUE_PRESETS.get(preset_key, {}))
-            sound_ref = preset.pop("id", preset_key)
+        for cue in _expand_shot_cues(shot, total_sec, presets):
+            raw_key = str(cue["preset"])
+            preset_key = raw_key.strip().lower()
+            preset = dict(presets.get(preset_key, {}))
+            sound_ref = preset.pop("id", raw_key)
             preset.pop("role", None)
+            preset.pop("lead_offset", None)
             for opt_k in ("trim_start", "trim_dur", "lowpass_hz", "fade_in", "fade_out", "target_peak_db"):
                 if opt_k in cue:
                     preset[opt_k] = cue[opt_k]
             events.append({
                 "t": float(cue["t"]),
-                "path": _resolve_cue_path(sound_ref, SFX_DIR, catalog),
+                "path": _resolve_cue_path(sound_ref, base_sfx_dir, catalog),
                 "sound": sound_ref,
                 "kwargs": preset,
             })
@@ -886,25 +948,38 @@ def plan_storyboard_cues(shots: list[dict], total_sec: float, catalog: dict[str,
     return events
 
 
-def load_explicit_sfx_plan(plan_path: Path, catalog: dict[str, dict]) -> list[dict]:
-    """Load an explicit JSON SFX event plan using local catalog or plan-relative assets only."""
+def load_explicit_sfx_plan(
+    plan_path: Path,
+    catalog: dict[str, dict],
+    cue_presets: dict[str, dict[str, Any]] | None = None,
+) -> list[dict]:
+    """Load an explicit JSON SFX event plan using local catalog, manifest presets, or plan-relative assets."""
     doc = json.loads(plan_path.read_text(encoding="utf-8"))
     raw = doc.get("events") if isinstance(doc, dict) else doc
     if not isinstance(raw, list):
         raise ValueError(f"Invalid SFX plan format in {plan_path}")
+    presets = cue_presets if cue_presets is not None else {}
     events: list[dict] = []
     for ev in raw:
         sound = str(ev.get("sound") or ev.get("id") or "").strip()
         if not sound:
             raise ValueError(f"SFX plan event missing `sound`: {ev}")
         kwargs: dict[str, Any] = {}
+        sound_ref = sound
+        preset_key = sound.lower()
+        if sound not in catalog and preset_key in presets:
+            preset = dict(presets[preset_key])
+            sound_ref = preset.pop("id", sound)
+            preset.pop("role", None)
+            preset.pop("lead_offset", None)
+            kwargs.update(preset)
         for k in ("trim_start", "trim_dur", "lowpass_hz", "fade_in", "fade_out", "target_peak_db"):
             if k in ev and ev[k] is not None:
                 kwargs[k] = ev[k]
         events.append({
             "t": float(ev["t"]),
-            "path": _resolve_cue_path(sound, plan_path.parent, catalog),
-            "sound": sound,
+            "path": _resolve_cue_path(sound_ref, plan_path.parent, catalog),
+            "sound": sound_ref,
             "kwargs": kwargs,
         })
     events.sort(key=lambda e: e["t"])
@@ -967,16 +1042,80 @@ def verify_soundscape_gate(
     }
 
 
+_DEFAULT_VOICE_AUDIO_CANDIDATES: tuple[str, ...] = (
+    "edit/_engineering/voice_polish.wav",
+    "edit/voice_polish.wav",
+    "edit/_engineering/voice_polish.m4a",
+    "edit/audio_mix.wav",
+    "edit/audio_mix.m4a",
+    "edit/_engineering/review_audio.m4a",
+    "edit/_engineering/review_audio.wav",
+)
+_DEFAULT_VOICE_VIDEO_CANDIDATES: tuple[str, ...] = (
+    "edit/cut.mp4",
+    "edit/_engineering/person_master.mp4",
+    "edit/_engineering/cut.mp4",
+)
+
+
 def _resolve_storyboard_file(path: Path) -> tuple[Path, Path]:
     p = path.expanduser().resolve()
     if p.is_file():
         project_root = p.parent.parent if p.parent.name == "edit" else p.parent
         return p, project_root
     if p.is_dir():
-        for cand in (p / "edit" / "storyboard.json", p / "storyboard.json"):
+        for cand in (p / "storyboard.json", p / "edit" / "storyboard.json"):
             if cand.is_file():
                 return cand, p
     raise FileNotFoundError(f"Storyboard not found: {path}")
+
+
+def _resolve_default_voice(project: Path) -> Path:
+    for rel in _DEFAULT_VOICE_AUDIO_CANDIDATES:
+        cand = (project / rel).resolve()
+        if cand.is_file():
+            return cand
+    for rel in _DEFAULT_VOICE_VIDEO_CANDIDATES:
+        cand = (project / rel).resolve()
+        if cand.is_file() and has_audio_stream(cand):
+            return cand
+    raise FileNotFoundError(
+        f"Voice audio not found under {project} "
+        "(expected edit/_engineering/voice_polish.wav, edit/voice_polish.wav, "
+        "edit/_engineering/review_audio.m4a, or edit/cut.mp4; or pass --voice)"
+    )
+
+
+def _resolve_build_inputs(args: argparse.Namespace) -> tuple[Path, Path, Path, Path]:
+    if args.project is not None:
+        project_dir = args.project.expanduser().resolve()
+        if not project_dir.is_dir():
+            raise FileNotFoundError(f"Project directory not found: {project_dir}")
+        sb_source = args.storyboard if args.storyboard is not None else project_dir
+        sb_path, _ = _resolve_storyboard_file(sb_source)
+        voice_path = args.voice.expanduser().resolve() if args.voice is not None else _resolve_default_voice(project_dir)
+        out_path = (
+            args.out.expanduser().resolve()
+            if args.out is not None
+            else (project_dir / "edit" / "_engineering" / "soundscape.wav").resolve()
+        )
+        return sb_path, project_dir, voice_path, out_path
+
+    missing = [
+        flag
+        for flag, val in (
+            ("--storyboard/-s", args.storyboard),
+            ("--voice/-v", args.voice),
+            ("--out/-o", args.out),
+        )
+        if val is None
+    ]
+    if missing:
+        raise ValueError(
+            f"Missing required arguments (or pass positional <project> directory): {', '.join(missing)}"
+        )
+    sb_path, project_root = _resolve_storyboard_file(args.storyboard)
+    return sb_path, project_root, args.voice.expanduser().resolve(), args.out.expanduser().resolve()
 
 
 def _finalize_stem_buffer(buf: np.ndarray) -> np.ndarray:
@@ -1012,10 +1151,19 @@ def _stage_and_verify(
 
 
 def cmd_build(args: argparse.Namespace) -> int:
-    sb_path, project_root = _resolve_storyboard_file(args.storyboard)
-    voice_path = args.voice.expanduser().resolve()
+    try:
+        sb_path, project_root, voice_path, out_path = _resolve_build_inputs(args)
+    except (FileNotFoundError, ValueError) as exc:
+        if args.json:
+            print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
+        else:
+            print(f"✗ {exc}", file=sys.stderr)
+        return 2
     if not voice_path.is_file():
-        print(json.dumps({"ok": False, "error": f"Voice WAV not found: {voice_path}"}, ensure_ascii=False))
+        if args.json:
+            print(json.dumps({"ok": False, "error": f"Voice WAV not found: {voice_path}"}, ensure_ascii=False))
+        else:
+            print(f"✗ Voice WAV not found: {voice_path}", file=sys.stderr)
         return 2
 
     sb = json.loads(sb_path.read_text(encoding="utf-8"))
@@ -1029,11 +1177,21 @@ def cmd_build(args: argparse.Namespace) -> int:
     voice_stereo = decode_ffmpeg(voice_path)
     voice_mono = np.mean(voice_stereo, axis=1)
 
-    catalog = {item["id"]: item for item in load_sfx_catalog()}
-    if args.sfx_plan:
-        cues = load_explicit_sfx_plan(args.sfx_plan.expanduser().resolve(), catalog)
-    else:
-        cues = plan_storyboard_cues(shots, total_sec, catalog)
+    manifest_path = getattr(args, "sfx_manifest", None)
+    try:
+        catalog = {item["id"]: item for item in load_sfx_catalog(manifest_path)}
+        cue_presets = load_cue_presets(manifest_path)
+        sfx_base_dir = _resolve_manifest_path(manifest_path).parent
+        if args.sfx_plan:
+            cues = load_explicit_sfx_plan(args.sfx_plan.expanduser().resolve(), catalog, cue_presets=cue_presets)
+        else:
+            cues = plan_storyboard_cues(shots, total_sec, catalog, cue_presets=cue_presets, sfx_dir=sfx_base_dir)
+    except (FileNotFoundError, ValueError, json.JSONDecodeError) as exc:
+        if args.json:
+            print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
+        else:
+            print(f"✗ 声景资产清单或音效配置错误：{exc}", file=sys.stderr)
+        return 2
     sfx_buf, cue_count = build_sfx_layer(cues, total_samples)
 
     bed_on = args.broll_bed == "on"
@@ -1044,7 +1202,6 @@ def cmd_build(args: argparse.Namespace) -> int:
         bed_summary = {"tier_a": 0, "tier_b": 0, "muted": 0, "shots": [], "disabled": True}
         primary_buf = _finalize_stem_buffer(sfx_buf)
 
-    out_path = args.out.expanduser().resolve()
     allow_quiet_primary = bool(args.allow_quiet or not bed_on)
     final_path, gate = _stage_and_verify(primary_buf, out_path, voice_path, allow_quiet=allow_quiet_primary)
 
@@ -1119,15 +1276,27 @@ def build_parser() -> argparse.ArgumentParser:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("--list-sfx", action="store_true", help="List built-in CC0 soundscape SFX catalog")
+    parser.add_argument("--sfx-manifest", type=Path, default=None, help="Optional custom SFX manifest JSON (defaults to assets/sfx/manifest.json)")
     parser.add_argument("--json", action="store_true", help="Print JSON output")
 
     sub = parser.add_subparsers(dest="cmd")
 
-    p_build = sub.add_parser("build", help="Build 48kHz stereo soundscape WAV from storyboard + voice")
-    p_build.add_argument("--storyboard", "-s", required=True, type=Path, help="Path to storyboard.json or project dir")
-    p_build.add_argument("--voice", "-v", required=True, type=Path, help="Master Voice Polish WAV (sidechain key)")
-    p_build.add_argument("--out", "-o", required=True, type=Path, help="Destination soundscape WAV path")
+    p_build = sub.add_parser(
+        "build",
+        help="Build 48kHz stereo soundscape WAV from project dir or storyboard + voice",
+    )
+    p_build.add_argument(
+        "project",
+        nargs="?",
+        type=Path,
+        default=None,
+        help="Optional project directory (auto-resolves storyboard.json, voice audio, and edit/_engineering/soundscape.wav)",
+    )
+    p_build.add_argument("--storyboard", "-s", type=Path, default=None, help="Path to storyboard.json or project dir (overrides project default)")
+    p_build.add_argument("--voice", "-v", type=Path, default=None, help="Master Voice Polish WAV or cut video with audio (overrides project default)")
+    p_build.add_argument("--out", "-o", type=Path, default=None, help="Destination soundscape WAV path (defaults to <project>/edit/_engineering/soundscape.wav)")
     p_build.add_argument("--sfx-plan", type=Path, default=None, help="Optional explicit SFX event JSON plan")
+    p_build.add_argument("--sfx-manifest", type=Path, default=argparse.SUPPRESS, help="Optional custom SFX manifest JSON (defaults to assets/sfx/manifest.json)")
     p_build.add_argument("--broll-bed", choices=("on", "off"), default="on", help="Enable screened B-roll ambient bed")
     p_build.add_argument("--preview-variants", action="store_true", help="Also emit *_sfx_only.wav review variant")
     p_build.add_argument("--total-sec", type=float, default=None, help="Override total output duration in seconds")
@@ -1152,9 +1321,18 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.list_sfx:
-        items = load_sfx_catalog()
+        manifest_path = getattr(args, "sfx_manifest", None)
+        try:
+            items = load_sfx_catalog(manifest_path)
+            cue_presets = load_cue_presets(manifest_path)
+        except (FileNotFoundError, ValueError, json.JSONDecodeError) as exc:
+            if args.json:
+                print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
+            else:
+                print(f"✗ 声景资产清单错误：{exc}", file=sys.stderr)
+            return 2
         if args.json:
-            print(json.dumps({"items": items}, ensure_ascii=False, indent=2))
+            print(json.dumps({"items": items, "cue_presets": cue_presets}, ensure_ascii=False, indent=2))
         else:
             for it in items:
                 print(f"{it['id']:24s} [{it.get('kind', '-')}] {it.get('duration_s')}s - {it.get('description', '')}")

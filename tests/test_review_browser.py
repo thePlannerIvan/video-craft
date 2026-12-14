@@ -278,10 +278,17 @@ class ReviewBrowserTests(unittest.TestCase):
             (proj / "timeline" / "timeline.json").write_text(
                 json.dumps(TIMELINE, ensure_ascii=False), encoding="utf-8"
             )
-            (proj / "recompose.json").write_text(json.dumps({
+            (proj / "frame.json").write_text(json.dumps({
                 "canvas": {"w": 1920, "h": 1080, "fps": 30},
                 "personSlot": {"x": 0, "y": 0, "w": 500, "h": 1080},
                 "captionSafe": {"x": 0, "y": 880, "w": 1920, "h": 200},
+            }), encoding="utf-8")
+            (proj / "storyboard.json").write_text(json.dumps({
+                "version": "storyboard/3",
+                "canvas": {"width": 1920, "height": 1080, "fps": 30},
+                "shots": [
+                    {"id": "S01", "kind": "talk-only", "engine": "ffmpeg-cut", "startSec": 0.0, "endSec": 12.0},
+                ],
             }), encoding="utf-8")
 
             data = build_review.build_review_data(proj, proj / "edit")
@@ -410,10 +417,17 @@ class ReviewBrowserTests(unittest.TestCase):
             (proj / "timeline" / "timeline.json").write_text(
                 json.dumps(TIMELINE, ensure_ascii=False), encoding="utf-8"
             )
-            (proj / "recompose.json").write_text(json.dumps({
+            (proj / "frame.json").write_text(json.dumps({
                 "canvas": {"w": 1920, "h": 1080, "fps": 30},
                 "personSlot": {"x": 0, "y": 0, "w": 500, "h": 1080},
                 "captionSafe": {"x": 0, "y": 880, "w": 1920, "h": 200},
+            }), encoding="utf-8")
+            (proj / "storyboard.json").write_text(json.dumps({
+                "version": "storyboard/3",
+                "canvas": {"width": 1920, "height": 1080, "fps": 30},
+                "shots": [
+                    {"id": "S01", "kind": "talk-only", "engine": "ffmpeg-cut", "startSec": 0.0, "endSec": 12.0},
+                ],
             }), encoding="utf-8")
             (proj / "edit" / "edl_preview.html").write_text("<!doctype html><html></html>", encoding="utf-8")
             (proj / "review").mkdir()
@@ -597,10 +611,17 @@ class ReviewBrowserTests(unittest.TestCase):
             (proj / "edit").mkdir()
             (proj / "timeline").mkdir()
             (proj / "timeline" / "timeline.json").write_text(json.dumps(TIMELINE, ensure_ascii=False), encoding="utf-8")
-            (proj / "recompose.json").write_text(json.dumps({
+            (proj / "frame.json").write_text(json.dumps({
                 "canvas": {"w": 1920, "h": 1080, "fps": 30},
                 "personSlot": {"x": 0, "y": 0, "w": 500, "h": 1080},
                 "captionSafe": {"x": 0, "y": 880, "w": 1920, "h": 200},
+            }), encoding="utf-8")
+            (proj / "storyboard.json").write_text(json.dumps({
+                "version": "storyboard/3",
+                "canvas": {"width": 1920, "height": 1080, "fps": 30},
+                "shots": [
+                    {"id": "S01", "kind": "talk-only", "engine": "ffmpeg-cut", "startSec": 0.0, "endSec": 12.0},
+                ],
             }), encoding="utf-8")
             for wav_name in ("audio_mix.wav", "voice_dry.wav"):
                 with wave.open(str(proj / "edit" / wav_name), "wb") as wf:

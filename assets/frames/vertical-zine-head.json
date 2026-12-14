@@ -1,0 +1,9 @@
+{
+  "framePreset": "vertical-zine-head",
+  "description": "9:16 竖屏顶部圆形人物孔位 + 中段呼吸留白主舞台 + 底部字幕安全区",
+  "canvas": { "w": 1080, "h": 1920, "fps": 30 },
+  "bgColor": "#0A0B0E",
+  "personSlot": { "cx": 540, "cy": 170, "r": 128 },
+  "captionSafe": { "x": 0, "y": 1440, "w": 1080, "h": 480 },
+  "stage": { "x": 0, "y": 430, "w": 1080, "h": 880 }
+}

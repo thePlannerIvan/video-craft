@@ -67,13 +67,16 @@ python3 "<craft>/helpers/_internal/check_caption_breaks.py" "<edit>/subtitles.sr
 
 - **声音物理分轨**：**Voice Polish**（`helpers/audio_mix.py`）专注纯净人声，专归 `人物成片.mp4`；**Visual Soundscape**（`helpers/sound_design.py`）负责动效起伏音效与经筛分闪避的素材原声底噪，默认无损封装进 `画面成片.mp4`（分轨三件套与独立 WAV 按需导出规则见 [review-and-delivery.md](review-and-delivery.md)）。
 - **Voice Polish 唯一权威入口（`helpers/audio_mix.py`，参数与预设细则见 `--help`）**：
-  - 按需先跑 `helpers/_internal/audio_diag.py <媒体> --json` 诊断电平、削波、底噪与停顿重吸气声；
-  - 直接传入原始干声，默认 `podcast-warm` 预设完成播客暖声均衡/压缩与双遍响度归一（`-14.0 LUFS / -1.5 dBTP`，48kHz 立体声），并默认开启向量化 `--debreath`（自适应门限保护轻读尾音与清辅音，仅衰减 `≥140ms` 真实吸气停顿，保证 `0.000s` 漂移与语音段 RMS 变化 `≤0.1 dB`；已有词级时间轴时可传 `--words <caption_words.json>` 保护已出字区间，或用 `--no-debreath` 对照）；
+  - 按需先跑 `helpers/_internal/audio_diag.py <媒体> --json` 诊断电平、削波、底噪与停顿重吸气声（单次分段周期图 **Welch PSD** 估计，7 分钟以上长音轨可在 1 秒内完成诊断）；
+  - 直接传入原始干声，默认 `podcast-warm` 预设完成播客暖声均衡/压缩与双遍响度归一（`-14.0 LUFS / -1.5 dBTP`，48kHz 立体声），并默认开启极轻保守的向量化 `--debreath`（自适应门限保护中文送气音、清辅音与轻读尾音，仅衰减 `≥140ms` 真实吸气停顿，保证 `0.000s` 漂移与语音段 RMS 变化 `≤0.1 dB`；已有词级时间轴时可传 `--words <caption_words.json>` 保护已出字区间，或用 `--no-debreath` 对照）；
+  - **两步薄气口听审压低工作流（可选，消除词间残留鼻吸气且零误伤中文擦音）**：
+    1. **候选扫描与听审条拼接**：`helpers/audio_mix.py "<干声>" --sniff-audit --words "<caption_words.json>" [--sniff-out "<dir>"]`（也支持 `--timeline`）——仅在词级时间戳确认的词间静音空隙中扫描高湍流无声气流候选，输出结构化候选清单 JSON 与带清晰报号分隔的短试听 WAV，交由多模态代理或创作者直接听音分辨真鼻吸气与中文送气/擦音；
+    2. **确认窗口零漂移定点压低**：`helpers/audio_mix.py "<干声>" -o "<mix.m4a>" --duck-windows "<candidates.json>" [--duck-ids "1,3,5"]`——对复核确认的窗口施加平滑余弦包络 `-24 dB` 定点衰减，保持总采样点数严格不变（`0.000s` 漂移）、非目标语音区零侵入；
   - 支持 `--ab "起始,时长"` 做 A/B 盲听对照，以及 `--dry` / `--raw-voice` 导出纯干声；
   - **兼容入口 `helpers/audio_fix.py`**：仅用于独立单轨声学诊断与历史兼容；终混时直接把原始干声交给 `audio_mix.py`（输入若确已由 `audio_fix.py` 预加工则加 `--voice-preset none` 防止二次压限）。
 - **Visual Soundscape 唯一权威入口（`helpers/sound_design.py`，参数细则见 `--help`）**：
-  - `build --storyboard <storyboard.json> --voice <人声WAV> --out <soundscape.wav> [--broll-bed on|off] [--preview-variants]`：
-    - **动效起伏音效层**：直接消费 `storyboard.json` 的 `motion` / `model` / `card-deck` 卡点，从内置 `assets/sfx/` 取 CC0 音效完成「推起 → 落点 → 揭示」配音；
+  - `build "<project>" [--broll-bed on|off] [--preview-variants]`（自动解析项目 `storyboard.json`、人声母带与 `edit/_engineering/soundscape.wav`，同时兼容显式 `-s` / `-v` / `-o` 具名参数）：
+    - **声明式动效起伏音效层**：直接消费 `storyboard.json` 的 `motion` / `model` / `card-deck` 卡点，内核按声明式 **`assets/sfx/manifest.json`（`cue_presets`）** 数据真源（支持 `--sfx-manifest` 覆写）调用内置 CC0 音效完成「推起 → 落点 → 揭示」配音；
     - **素材原声底噪自动筛分与闪避**：提取并三档筛分 `footage` 片段原声（干净配乐/环境音避让人声频段、疑带轻对白仅留暖低频垫、清晰对白或杂噪静音），以人声母带侧链动态闪避；`--broll-bed on|off` 切换底噪，`--preview-variants` 生成审阅对照轨；
   - **确定性响度门禁（`sound_design.py verify`）**：独立声景母带落在 `-37.0..-30.0 LUFS`（`TP ≤ -13.5 dBTP`），人声与声景合播落在 `-14.2..-13.4 LUFS`（`TP ≤ -1.0 dBTP`），越界退 1 拦截。
 - **交付响度与真峰值验收硬规**：

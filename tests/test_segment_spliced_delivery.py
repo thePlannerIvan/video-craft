@@ -148,7 +148,6 @@ class SegmentSplicedDeliveryTests(unittest.TestCase):
                 ],
             }
             (proj / "edit" / "storyboard.json").write_text(json.dumps(storyboard, ensure_ascii=False), encoding="utf-8")
-            subprocess.run([sys.executable, str(HELPERS / "film.py"), "lookdev", str(proj), "--approve"], check=True)
             deliver._record_visual_source(proj, proj / "remotion" / "_render" / "visuals.mp4", "manual-confirmation")
 
             proc = _run_deliver(proj)
@@ -222,7 +221,6 @@ class SegmentSplicedDeliveryTests(unittest.TestCase):
                 ],
             }
             (proj / "storyboard.json").write_text(json.dumps(storyboard, ensure_ascii=False), encoding="utf-8")
-            subprocess.run([sys.executable, str(HELPERS / "film.py"), "lookdev", str(proj), "--approve"], check=True)
 
             proc = _run_deliver(proj)
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
@@ -347,7 +345,7 @@ class SegmentSplicedDeliveryTests(unittest.TestCase):
             sd_wav = proj / "edit" / "_engineering" / "soundscape.wav"
             _make_tone_audio(sd_wav, dur=1.5, freq=660, codec="pcm_s16le")
             _seed_edl(proj, 1.5)
-            (proj / "recompose.json").write_text(json.dumps({
+            (proj / "frame.json").write_text(json.dumps({
                 "canvas": {"w": 1920, "h": 1080, "fps": 30},
                 "personSlot": {"x": 0, "y": 0, "w": 500, "h": 1080},
                 "captionSafe": {"x": 0, "y": 880, "w": 1920, "h": 200},
@@ -405,7 +403,7 @@ class SegmentSplicedDeliveryTests(unittest.TestCase):
 
 @unittest.skipUnless(_have_media_tools(), "需要 ffmpeg/ffprobe")
 class ReviewFixesIntegrationTests(unittest.TestCase):
-    def test_preflight_enforces_lookdev_verify_and_visual_quality_without_composition(self) -> None:
+    def test_preflight_skips_retired_lookdev_and_enforces_visual_quality_without_composition(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             proj = (Path(td) / "preflight_sb").resolve()
             (proj / "edit").mkdir(parents=True)
@@ -425,7 +423,7 @@ class ReviewFixesIntegrationTests(unittest.TestCase):
                 "captionSafe": {"x": 0, "y": 880, "w": 1920, "h": 200},
             }), encoding="utf-8")
 
-            # 1) Unapproved motion storyboard -> preflight fails Look-Dev gate
+            # 1) Motion storyboard with zero Look-Dev manifest is NOT blocked by Look-Dev; immediately caught on DEMO_RANGE
             sb_path = proj / "storyboard.json"
             sb_path.write_text(json.dumps({
                 "version": "storyboard/3",
@@ -437,19 +435,13 @@ class ReviewFixesIntegrationTests(unittest.TestCase):
                      "demo": {"source": "recordings/app.mp4", "inSec": 0.2, "outSec": 5.0}},
                 ],
             }), encoding="utf-8")
-            unapproved = _run_deliver(proj)
-            self.assertNotEqual(unapproved.returncode, 0)
-            rep1 = json.loads((proj / "成品" / f"{proj.name}_核验报告.json").read_text(encoding="utf-8"))
-            self.assertTrue(any(c["name"] == "Look-Dev 样镜定调" and not c["ok"] for c in rep1["checks"]), rep1["checks"])
-
-            # 2) Approve Look-Dev -> still blocked by check_visual_quality DEMO_RANGE
-            subprocess.run([sys.executable, str(HELPERS / "film.py"), "lookdev", str(proj), "--approve"], check=True)
             bad_demo = _run_deliver(proj)
             self.assertNotEqual(bad_demo.returncode, 0)
             rep2 = json.loads((proj / "成品" / f"{proj.name}_核验报告.json").read_text(encoding="utf-8"))
+            self.assertNotIn("Look-Dev 样镜定调", {c["name"] for c in rep2["checks"]})
             self.assertTrue(any(c["name"] == "构建期画面体检" and not c["ok"] for c in rep2["checks"]), rep2["checks"])
 
-            # 3) Fix demo outSec & record visual source -> passes preflight & delivers + state_fingerprint tracks storyboard/lookdev
+            # 2) Fix demo outSec & record visual source -> passes preflight & delivers cleanly without Look-Dev
             sb_path.write_text(json.dumps({
                 "version": "storyboard/3",
                 "canvas": {"width": 1920, "height": 1080, "fps": 30},
@@ -467,7 +459,6 @@ class ReviewFixesIntegrationTests(unittest.TestCase):
             from state_fingerprint import capture, compare
             snap1 = capture(proj)
             self.assertIn("storyboard.json", snap1["sources"])
-            self.assertNotIn("lookdev/lookdev-manifest.json", snap1["sources"])
             sb_path.write_text(sb_path.read_text(encoding="utf-8") + "\n", encoding="utf-8")
             diffs = compare(snap1, capture(proj))
             self.assertTrue(any("storyboard.json" in d for d in diffs), diffs)
@@ -659,7 +650,7 @@ class ReviewFixesIntegrationTests(unittest.TestCase):
             self.assertEqual(review.resolve_review_mode(proj), "recompose")
             self.assertEqual(review.resolve_review_mode(proj, final_cut=True), "final-cut")
             br_proc = subprocess.run(
-                [sys.executable, str(INTERNAL / "build_review.py"), str(proj), "--mode", "auto", "--slices", "off"],
+                [sys.executable, str(INTERNAL / "build_review.py"), str(proj), "--mode", "auto"],
                 capture_output=True, text=True, check=True,
             )
             rev_data = json.loads((proj / "review" / "review_data.json").read_text(encoding="utf-8"))

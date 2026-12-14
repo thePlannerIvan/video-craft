@@ -17,8 +17,8 @@
 - **单模板横竖屏自适应**：`build_review.py` 从 `helpers/frame.py resolve` 读取画框宽高与朝向注入审阅数据，按 `data-orientation` 自动布局：
   - **横屏（`landscape`）**：中央宽屏画布配底部播放控制条与时间联动批注区；
   - **竖屏（`portrait`）**：9:16 画布撑满视口高度，微缩索引与单卡片批注器分列左右，窄屏自动折叠索引抽屉。
-- **构建模式**：`recompose`（工程态默认，存在 `remotion/src/Root.*` 或 `storyboard.json`）提供实时预览、分屏导航与声景试听；`final-cut`（成片态，显式 `--final-cut` 或仅成片）播放合成成片并标 `media.layersBaked: true`，改源后须重渲并重建审阅。
-- **媒体解析与双宿主接入**：`review/media.json` 显式声明 `speakerVideo`、`previewVideo`、`compositeVideo`、`guideAudio`、`soundscape`（`bedOn`）/ `soundscapeSfxOnly`（`bedOff`）与 `slices`（`manifest` 记真实起点防批注偏移）。有 DSH `review_open` 时传入 `review-surface.json` 绝对路径；无插件时通过 `helpers/_internal/review_surface.py <project>` 启动本地 HTTP 宿主（始终走 HTTP 宿主，不用 `file://`）。模板内保留唯一裸行 `{{REVIEW_BRIDGE}}` 注入点并由公共宿主内联主题令牌，不写 `!important` 硬编码覆盖色。
+- **构建模式**：`recompose`（工程态默认，存在 `remotion/src/Root.*` 或 `storyboard.json`）提供实时预览（复用监听端口热重构时自动原子回写最新 `sourceHash`、时长与总帧数）、分屏导航与声景试听；`final-cut`（成片态，显式 `--final-cut` 或仅成片）播放合成成片并标 `media.layersBaked: true`，改源后须重渲并重建审阅。
+- **媒体解析与双宿主接入**：`review/media.json` 显式声明 `speakerVideo`、`previewVideo`、`compositeVideo`、`guideAudio`、`soundscape`（`bedOn`）与 `soundscapeSfxOnly`（`bedOff`）。有 DSH `review_open` 时传入 `review-surface.json` 绝对路径；无插件时通过 `helpers/_internal/review_surface.py <project>` 启动本地 HTTP 宿主（始终走 HTTP 宿主，不用 `file://`）。模板内保留唯一裸行 `{{REVIEW_BRIDGE}}` 注入点并由公共宿主内联主题令牌，不写 `!important` 硬编码覆盖色。
 
 ### 审阅批注与导出授权分离
 
@@ -54,17 +54,17 @@ python3 "<craft>/helpers/review_inbox.py" "<project>"
 
 0. 停止旧预览服务释放资源；Remotion 工程先过 [remotion-engine.md](remotion-engine.md)「5. Remotion 四道确定性质量门禁」，重编码原子写盘与防黑帧规范遵循 [visual-checks.md](visual-checks.md)「4. 交付态渲染规范与防黑帧守卫」；
 1. **`helpers/deliver.py <project> --render [--visual-audio <soundscape.wav>] [--approve-in-chat --approval-note "<原话>"]`**（或 `--visuals <已有画面>` 加来源证据/`--visuals-confirm-current`）：
-   - 先过 `render_gate.py`、`film.py verify`（含 `lookdev --verify`）与前置安全区门禁 `Q3_SAFEZONE`；
+   - 先过 `render_gate.py`、`film.py verify` 与 `check_visual.py` 确定性体检（含 `screen-demo` 资产边界与 `Q_FONT_GLYPH_COVERAGE` 字体字形全覆盖）；
    - **实测时间轴 `0.10s` 校验**：第 5 步渲染 `edit/_engineering/cut.mp4` 后应立即升级 `--time-source measured`。若交付时 `timeline.json` 仍为 `projected`：偏差 `≤ 0.10s` 时 `deliver.py` 自动保留已审 `edit/captions_article.txt` 并重跑 `srt_export.py` 与 `timeline_derive.py` 升级为 `measured`；偏差 `> 0.10s` 或缺少实测记录时阻断渲染；
    - 默认人声拾取顺序：`edit/_engineering/voice_polish.wav` → `edit/voice_polish.wav` → `edit/_engineering/review_audio.m4a`；
-   - 由 `helpers/frame.py resolve` 读取画框尺寸与人物孔位，按 `storyboard.json` 按段分流拼合：`footage` 与 `screen-demo` 由 FFmpeg 直切高清母版（`screen-demo` 保持清晰文字保护），与 Remotion 动效段毫秒级拼接；
+   - 由 `helpers/frame.py resolve` 读取声明式画框尺寸、人物孔位与 `bgColor`（全路径统一透传填充底色），按 `storyboard.json` 按段分流拼合：`footage` 与 `screen-demo` 由 FFmpeg 直切高清母版（`screen-demo` 保持清晰文字保护）；含实拍直切的混剪项目仅对 `remotion` 镜头区间执行按镜局部渲染并按源码/画框/帧范围指纹落盘缓存复用（纯动效全片直出主组合），再按有理帧格毫秒级拼接；
    - **默认分轨三件套（`--mode split`）**（双轨声音标准见 [captions-and-audio.md](captions-and-audio.md)）：
      1. `<片名>_人物成片.mp4`：流式复用高码率 `edit/cut.mp4` + **Voice Polish** 纯净人声；
      2. `<片名>_画面成片.mp4`：存在 **Visual Soundscape**（`edit/_engineering/soundscape.wav` 或 `--visual-audio`）时通过 `-c:v copy` 无损内封进画面成片；无声景需求时保持零音轨（仅在显式传 `--export-soundscape-wav` 时额外导出 `<片名>_画面音效轨.wav`）；
      3. `<片名>_字幕.srt`：自动调用 `export_deliverables.fix_srt_gaps` 修正导入空隙 `≥30ms`；
    - 需要单视频合流时传 **`--composite`**（按 `personSlot` 等比 cover 居中裁切合成）；纯画面加旁白传 `--no-person`；仅剪口播底座输出单轨人物成片与字幕；`--burn-subtitles` 编码前强制校验 `libass`；
    - **交付范围边界**：交付标准件为上述三件套或合流成片，不生成 `.fcpxml` 或剪映本地草稿文件。
-2. `verify_delivery.py`（按路径无关的规范 EDL 指纹匹配 `segment_durations.json`）输出 `<成品>/<片名>_核验报告.json`（含 `delivery_mode` 与 `deliverables` 清单；顶层退出码 0 与 `delivery_verdict.ok=true` 同时成立才算通过）；
+2. `verify_delivery.py`（按路径无关的规范 EDL 指纹匹配 `segment_durations.json`）输出 `<成品>/<片名>_核验报告.json`（含 `delivery_mode` 与 `deliverables` 清单；顶层退出码 0 与 `delivery_verdict.ok=true` 同时成立才算通过）；`deliver.py` 同时从最终交付画面均匀抽取 8 帧生成叠画安全区参考线的 **`edit/_engineering/delivery_contact_sheet.jpg`**，供交付前完成终版`视觉自检（Visual QA）`；
 3. **`state_fingerprint.py capture <project>`** 在交付档案固化最终实际源码指纹；发送前再跑 `state_fingerprint.py verify` 确认不过期。
 
 ### 成片二次剪：`edit/cut-map.json`（例外路径）

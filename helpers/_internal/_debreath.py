@@ -40,10 +40,17 @@ class DebreathInvariantError(RuntimeError):
 
 
 def load_word_intervals(path: Path) -> list[tuple[float, float]]:
-    """Load spoken (start_sec, end_sec) intervals from caption_words.json or captions.json."""
+    """Load spoken (start_sec, end_sec) intervals from caption_words.json, captions.json, timeline.json, or transcript JSON."""
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     if isinstance(data, dict):
-        items = data.get("words") or data.get("cues") or data.get("segments") or []
+        items = (
+            data.get("words")
+            or data.get("cues")
+            or data.get("entries")
+            or data.get("steps")
+            or data.get("segments")
+            or []
+        )
     elif isinstance(data, list):
         items = data
     else:
@@ -52,6 +59,11 @@ def load_word_intervals(path: Path) -> list[tuple[float, float]]:
     intervals: list[tuple[float, float]] = []
     for item in items:
         if not isinstance(item, dict):
+            continue
+        item_type = item.get("type")
+        if item_type is not None and item_type != "word":
+            continue
+        if item.get("visualOnly") is True or item.get("kind") == "visual-only":
             continue
         t0 = item.get("out_start")
         t1 = item.get("out_end")

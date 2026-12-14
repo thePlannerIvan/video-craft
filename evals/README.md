@@ -30,11 +30,11 @@ python3 evals/run_evals.py     # 从 Skill 根跑；退码 0 = 全过，1 = 有�
 
 ### `route` 的口径
 
-- `motion`：Remotion 4 动效与静态 SVG 参考页导入；
+- `motion`：Remotion 4 原生思维模型动效、确定性字体/录屏门禁与安全区联系表`视觉自检（Visual QA）`；
 - `footage`：实拍/档案素材清单、防重与分镜直切；
-- `frame`：独立画框几何真源（`frame.py resolve`）；
-- `capabilities`：多画面模块组合与 Look-Dev 定调；
-- `audio`：`人声润色（Voice Polish）`与`画面声景（Visual Soundscape）`双轨；
+- `frame`：声明式画框预设（`assets/frames/*.json`）与几何/`bgColor` 真源（`frame.py resolve`）；
+- `capabilities`：多画面模块组合、混剪按镜局部渲染与分轨交付；
+- `audio`：`人声润色（Voice Polish）`（含两步气口听审压低）与`画面声景（Visual Soundscape）`双轨；
 - `shared`：跨模块通用规则（工程态、返修、导出授权与交付核验）。
 
 ## 加一条用例

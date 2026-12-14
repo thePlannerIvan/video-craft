@@ -12,7 +12,7 @@
 python3 "<craft>/helpers/_internal/resolve_vault.py" --style "<style_id>" [--frame "<frame_id>"]
 ```
 
-按 [SKILL.md](../SKILL.md) 的`能力组合`总览确认本项目的 **`capabilities`**（底座 `剪口播` + 可选 `footage` / `motion` / `screen-demo`）与 **`frame`**（由 `helpers/frame.py resolve` 解析），写入 `edit/project.md` 与 `production-plan.md`。开启 `motion` 时不再导入跨仓静态 SVG 幻灯片，统一按 [visual-grammar.md](visual-grammar.md) 先过 **Look-Dev** 样镜定调，再在 Remotion 4 中编写原生思维模型动效（外部参考图像或锚点截图仅用于提取配色、比例与材质秩序）。
+按 [SKILL.md](../SKILL.md) 的`能力组合`总览确认本项目的 **`capabilities`**（底座 `剪口播` + 可选 `footage` / `motion` / `screen-demo`）与 **`frame`**（由 `helpers/frame.py resolve` 从声明式预设与项目覆写解析），写入 `edit/project.md` 与 `production-plan.md`。开启 `motion` 时不再导入跨仓静态 SVG 幻灯片，统一按 [visual-grammar.md](visual-grammar.md) 在 Remotion 4 中编写原生思维模型动效（首次探索全新风格时可先导出单张样帧对齐方向，不设阻塞门禁；外部参考图像或锚点截图仅用于提取配色、比例与材质秩序）。
 
 ## 2. 上游交接、未录音预演与对齐边界
 
@@ -62,6 +62,7 @@ python3 "<craft>/helpers/_internal/resolve_vault.py" --style "<style_id>" [--fra
 python3 "<craft>/helpers/frame.py" resolve "<project>" [--tokens "<frame.json>"] [--json]
 ```
 
-- `resolve` 返回当前项目唯一画框几何（`canvas`、`personSlot`、`captionSafe`、`stageArea`），供 Remotion 场景、录屏裁切、`check_visual.py`、`deliver.py` 与`审阅面（Review Surface）`同源读取（兼容 16:9 横屏、9:16 竖屏及自定义预设）。
-- **字体回退与符号防缺字**：字体固定回退顺序为 `Hiragino Sans GB` → `STHeiti Medium` → `Songti`（全无则报错退出）。`Hiragino Sans GB` 不含 `✓ ✔ ✗ ✘ ✕ ☑`（会统一渲染成带叉豆腐块 notdef，易被误读为拒绝标记）；对勾与叉号请改用实存字形 **`√`（`U+221A`）与 `×`（`U+00D7`）**，并在出片前抽帧比对符号 mask 与 notdef 确认可读。
-- **画框预设查询**：所有横/竖屏内置画框参数以 `python3 "<craft>/helpers/frame.py" resolve --help` 与项目 `frame.json` 为唯一真源，不在文档中硬编码固定像素坐标；装饰元素与低分素材比例统一围绕 `resolve` 返回的 `personSlot`、`captionSafe`、`stageArea` 落位。
+- **声明式画框预设与 `bgColor` 透传**：`resolve` 读取内置声明式预设目录 `assets/frames/*.json`（含竖屏舒适上下呼吸安全带、人物孔位、字幕安全区与默认填充底色 `bgColor`，缺省回退 `#0A0B0E`）并与项目级 `frame.json` 合并（按目标画布等比缩放预设参考坐标，项目显式字段优先覆写）；内核删除所有按预设名称硬编码坐标的特判，仅守「舞台严格位于画布内部且与 `personSlot`、`captionSafe` 不相交」普世不变量。解析结果（`canvas`、`personSlot`、`captionSafe`、`stageArea`、`bgColor`）供 Remotion 场景、录屏裁切、`check_visual.py`、`deliver.py`（纯口播黑底、实拍安全带铺底与缩放补边统一消费 `bgColor`）与`审阅面（Review Surface）`同源读取。
+- **全字集开源中文字体共享约定**：开源全字集中文字体（如完整思源黑体 / Noto Sans CJK SC）统一存放于项目与 git 仓库之外的本机用户级共享缓存（`~/.cache/video-craft/fonts/`）或私有风格库字体目录（`global/fonts/`），项目按需引用，严禁将仅含数百字的子集残缺字体拷贝进单条视频项目；Remotion 外链字体在渲染前由 `check_visual.py` 的 `Q_FONT_GLYPH_COVERAGE`（`cmap` 全覆盖）门禁确定性拦截缺字。
+- **系统字体回退与符号防缺字**：系统无外链字体时的回退顺序为 `Hiragino Sans GB` → `STHeiti Medium` → `Songti`（全无则报错退出）。`Hiragino Sans GB` 不含 `✓ ✔ ✗ ✘ ✕ ☑`（会渲染成豆腐块 notdef），对勾与叉号请使用实存字形 **`√`（`U+221A`）与 `×`（`U+00D7`）**。
+- **画框预设查询**：所有横/竖屏内置画框参数以 `assets/frames/*.json`、`python3 "<craft>/helpers/frame.py" resolve --help` 与项目 `frame.json` 为唯一真源，不在文档中硬编码固定像素坐标；装饰元素与低分素材比例统一围绕 `resolve` 返回的 `personSlot`、`captionSafe`、`stageArea` 落位。

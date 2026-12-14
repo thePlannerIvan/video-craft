@@ -3,7 +3,7 @@
 
 2026-10-21 的形态是「composition 只做画面层，人物与声音交付阶段贴回」。
 这里用合成素材跑真 ffmpeg，钉住交付产物（含音轨、分轨/合流、实测对齐、浅色底图交付、
-交付指纹与核验报告）；字幕安全区防遮挡统一由构建期几何门禁 `Q3_SAFEZONE` 负责。
+交付指纹与核验报告）；终版安全区由多模态视觉自检联系表核验，构建期门禁仅拦截确定性错误。
 """
 from __future__ import annotations
 
@@ -122,7 +122,7 @@ class DeliverChatApprovalAndCliTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td).resolve()
             project = self._seed_review_project(root, drift=False, with_index=False)
-            # Build clean visuals, person, audio, EDL, and recompose.json
+            # Build clean visuals, person, audio, EDL, and frame.json
             subprocess.run([
                 "ffmpeg", "-y", "-v", "error", "-f", "lavfi",
                 "-i", "color=c=0x050607:s=1920x1080:r=30:d=1",
@@ -141,7 +141,7 @@ class DeliverChatApprovalAndCliTests(unittest.TestCase):
                 "-i", "sine=frequency=440:duration=1", "-c:a", "aac", "-ar", "48000", "-ac", "2",
                 str(project / "edit/_engineering/review_audio.m4a"),
             ], check=True)
-            (project / "recompose.json").write_text(json.dumps({
+            (project / "frame.json").write_text(json.dumps({
                 "canvas": {"w": 1920, "h": 1080, "fps": 30},
                 "personSlot": {"x": 0, "y": 0, "w": 500, "h": 1080},
                 "captionSafe": {"x": 0, "y": 880, "w": 1920, "h": 200},
@@ -214,7 +214,7 @@ class DeliverChatApprovalAndCliTests(unittest.TestCase):
                 "-i", "sine=frequency=660:duration=1", "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2",
                 str(project / "edit/_engineering/soundscape.wav"),
             ], check=True)
-            (project / "recompose.json").write_text(json.dumps({
+            (project / "frame.json").write_text(json.dumps({
                 "canvas": {"w": 1920, "h": 1080, "fps": 30},
                 "personSlot": {"x": 0, "y": 0, "w": 500, "h": 1080},
                 "captionSafe": {"x": 0, "y": 880, "w": 1920, "h": 200},
@@ -561,7 +561,7 @@ class DeliverIntegration(unittest.TestCase):
         subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
                         "-i", "sine=frequency=440:duration=1", "-c:a", "aac",
                         str(tmp / "edit/_engineering/review_audio.m4a")], check=True)
-        (tmp / "recompose.json").write_text(json.dumps({
+        (tmp / "frame.json").write_text(json.dumps({
             "canvas": {"w": 1920, "h": 1080, "fps": 30},
             "personSlot": {"x": 0, "y": 0, "w": 500, "h": 1080},
             "captionSafe": {"x": 0, "y": 880, "w": 1920, "h": 200},
@@ -659,7 +659,7 @@ class DeliverIntegration(unittest.TestCase):
             subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
                             "-i", "sine=frequency=440:duration=2", "-c:a", "aac",
                             str(tmp / "edit/_engineering/review_audio.m4a")], check=True)
-            (tmp / "recompose.json").write_text(json.dumps({
+            (tmp / "frame.json").write_text(json.dumps({
                 "canvas": {"w": 1920, "h": 1080, "fps": 30},
                 "personSlot": {"x": 0, "y": 0, "w": 500, "h": 1080},
                 "captionSafe": {"x": 0, "y": 880, "w": 1920, "h": 200},
@@ -691,8 +691,8 @@ class DeliverIntegration(unittest.TestCase):
                                    False, True, True)
             self.assertEqual(code, 1)
 
-    def test_light_canvas_split_delivery_passes_and_q3_safezone_blocks_intrusion(self):
-        """浅色 #EAEAEF 底图分轨交付一次绿灯并写出 delivery.json；字幕区侵入由 Q3_SAFEZONE 在构建期拦截。"""
+    def test_light_canvas_split_delivery_passes_and_missing_font_blocks_preflight(self):
+        """浅色 #EAEAEF 底图分轨交付一次绿灯并写出 delivery.json 与终版联系表；构建期确定性字体缺失被拦截。"""
         with tempfile.TemporaryDirectory() as td:
             proj = (Path(td) / "light_bento").resolve()
             (proj / "remotion" / "_render").mkdir(parents=True)
@@ -768,9 +768,12 @@ class DeliverIntegration(unittest.TestCase):
             from state_fingerprint import capture, compare
             self.assertEqual(compare(json.loads(delivery_fp.read_text(encoding="utf-8")), capture(proj)), [])
 
-            # Intrusion into captionSafe on the same light #EAEAEF canvas is blocked by Q3_SAFEZONE
+            # Missing declared @font-face font file on the same light #EAEAEF canvas is deterministically blocked
             main_tsx.write_text(
-                main_tsx.read_text(encoding="utf-8").replace("top: 160, width: 900, height: 420", "top: 910, width: 900, height: 120"),
+                main_tsx.read_text(encoding="utf-8").replace(
+                    "<AbsoluteFill",
+                    '<AbsoluteFill><style>{`@font-face { font-family: "MissingFont"; src: url("/fonts/missing.ttf"); }`}</style></AbsoluteFill><AbsoluteFill',
+                ),
                 encoding="utf-8",
             )
             deliver._record_visual_source(proj, proj / "remotion" / "_render" / "visuals.mp4", "manual-confirmation")
@@ -782,7 +785,7 @@ class DeliverIntegration(unittest.TestCase):
             bad_rep = json.loads((proj / "成品" / f"{proj.name}_核验报告.json").read_text(encoding="utf-8"))
             q_check = next(c for c in bad_rep["checks"] if c["name"] == "构建期画面体检")
             self.assertFalse(q_check["ok"])
-            self.assertIn("Q3_SAFEZONE", q_check["detail"])
+            self.assertIn("Q5_FONT_MISSING_FILE", q_check["detail"])
 
     def test_missing_visual_layer_is_refused_without_render_flag(self):
         """审阅停在工程态：没有画面层时 deliver 必须拒绝，不能自动渲染。"""
@@ -859,7 +862,7 @@ class DeliverIntegration(unittest.TestCase):
                 "-i", "sine=frequency=440:duration=3", "-c:a", "aac",
                 str(tmp / "edit/_engineering/review_audio.m4a"),
             ], check=True)
-            (tmp / "recompose.json").write_text(json.dumps({
+            (tmp / "frame.json").write_text(json.dumps({
                 "canvas": {"w": 1920, "h": 1080, "fps": 30},
                 "personSlot": {"x": 0, "y": 0, "w": 500, "h": 1080},
                 "captionSafe": {"x": 0, "y": 880, "w": 1920, "h": 200},
@@ -876,7 +879,6 @@ class DeliverIntegration(unittest.TestCase):
                     {"id": "S04", "kind": "talk-only", "engine": "ffmpeg-cut", "startSec": 2.7, "endSec": 3.0},
                 ],
             }), encoding="utf-8")
-            subprocess.run([sys.executable, str(DELIVER_SCRIPT.parent / "film.py"), "lookdev", str(tmp), "--approve"], check=True)
             from _edl import edl_digest
             edit = tmp / "edit"
             edit.mkdir(exist_ok=True)
@@ -956,7 +958,7 @@ class SplitDeliveryContractTests(unittest.TestCase):
             self._make_video(project / "edit/_engineering/person_master.mp4", size="360x640", dur=2.5)
             self._make_audio(project / "edit/_engineering/review_audio.m4a", dur=2.5)
 
-            (project / "recompose.json").write_text(json.dumps({
+            (project / "frame.json").write_text(json.dumps({
                 "canvas": {"w": 1920, "h": 1080, "fps": 30},
                 "personSlot": {"x": 0, "y": 0, "w": 500, "h": 1080},
                 "captionSafe": {"x": 0, "y": 880, "w": 1920, "h": 200},
@@ -1048,7 +1050,7 @@ class SplitDeliveryContractTests(unittest.TestCase):
                 for rel, (w, h) in candidates[idx:]:
                     self._make_video(project / rel, size=f"{w}x{h}", dur=1.0)
 
-                (project / "recompose.json").write_text(json.dumps({
+                (project / "frame.json").write_text(json.dumps({
                     "canvas": {"w": 1920, "h": 1080, "fps": 30},
                     "personSlot": {"x": 0, "y": 0, "w": 500, "h": 1080},
                     "captionSafe": {"x": 0, "y": 880, "w": 1920, "h": 200},
@@ -1078,7 +1080,7 @@ class SplitDeliveryContractTests(unittest.TestCase):
         )
         self._make_video(project / "edit/cut.mp4", size="720x1280", dur=1.5)
         self._make_audio(project / "edit/_engineering/review_audio.m4a", dur=1.5)
-        (project / "recompose.json").write_text(json.dumps({
+        (project / "frame.json").write_text(json.dumps({
             "canvas": {"w": 1920, "h": 1080, "fps": 30},
             "personSlot": {"x": 0, "y": 0, "w": 500, "h": 1080},
             "captionSafe": {"x": 0, "y": 880, "w": 1920, "h": 200},
@@ -1322,7 +1324,7 @@ class SplitDeliveryContractTests(unittest.TestCase):
                     else:
                         self._make_audio(target, dur=1.0)
 
-                (project / "recompose.json").write_text(json.dumps({
+                (project / "frame.json").write_text(json.dumps({
                     "canvas": {"w": 1920, "h": 1080, "fps": 30},
                     "personSlot": {"x": 0, "y": 0, "w": 500, "h": 1080},
                     "captionSafe": {"x": 0, "y": 880, "w": 1920, "h": 200},

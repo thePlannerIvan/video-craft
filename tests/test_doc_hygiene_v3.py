@@ -78,12 +78,25 @@ class DocHygieneV3Tests(unittest.TestCase):
             "审阅页",
             "项目身份证",
             "全片型通用",
+            "Look-Dev",
+            "look-dev",
+            "film.py lookdev",
+            "lookdev --verify",
+            "check_screen_text",
+            "--only screen-text",
+            "Q1_FONT_SIZE",
+            "Q3_SAFEZONE",
+            "Q3_ANCHOR_BOUNDS",
+            "recompose_plan",
+            "review_slices",
+            "verify_av",
+            "render_cut",
         )
         hits: list[str] = []
         for rel, text in docs.items():
             for tok in retired_tokens:
                 if tok in text:
-                    hits.append(f"{rel}: contains retired mode token `{tok}`")
+                    hits.append(f"{rel}: contains retired token `{tok}`")
         # Entry SKILL.md and README.md must not route on legacy `production_mode` field either.
         for entry in ("SKILL.md", "README.md"):
             if "production_mode" in docs[entry]:
@@ -99,12 +112,12 @@ class DocHygieneV3Tests(unittest.TestCase):
             "motion",
             "screen-demo",
             "frame.py",
-            "Look-Dev",
+            "视觉自检",
             "Voice Polish",
             "Visual Soundscape",
             "storyboard.json",
         ):
-            self.assertIn(required, skill_md, f"SKILL.md missing v3 core concept `{required}`")
+            self.assertIn(required, skill_md, f"SKILL.md missing v3.3 core concept `{required}`")
 
         # Sub-references should not duplicate the full capabilities selection matrix table.
         row_re = re.compile(r"(?m)^\|.*\|$")
@@ -168,21 +181,68 @@ class DocHygieneV3Tests(unittest.TestCase):
                 "deliver.py",
                 "audio_fix.py",
                 "storyboard.json",
-                "Look-Dev",
+                "视觉自检",
                 "Voice Polish",
                 "Visual Soundscape",
+                "Q_FONT_GLYPH_COVERAGE",
+                "contact_sheet",
+                "bgColor",
             ):
-                self.assertIn(marker, text, f"{rel} missing v3 CLI/capability marker `{marker}`")
+                self.assertIn(marker, text, f"{rel} missing v3.3 CLI/capability marker `{marker}`")
 
         tools_md = docs["references/tools.md"]
-        for marker in ("lookdev", "summary", "make-sfx", "--help"):
-            self.assertIn(marker, tools_md, f"references/tools.md missing v3 CLI subcommand/marker `{marker}`")
-        self.assertNotIn("import-svg", tools_md)
+        for marker in ("summary", "proxy", "make-sfx", "--help", "--sniff-audit", "--duck-windows", "assets/frames/", "cue_presets"):
+            self.assertIn(marker, tools_md, f"references/tools.md missing v3.3 CLI subcommand/marker `{marker}`")
+        for retired in ("lookdev", "Look-Dev", "import-svg", "check_screen_text"):
+            self.assertNotIn(retired, tools_md, f"references/tools.md still contains retired `{retired}`")
         self.assertRegex(
             tools_md,
             r"兼容[^\n]*audio_fix\.py",
             "references/tools.md must clearly mark audio_fix.py compatibility role",
         )
+
+    def test_v3_3_thin_core_aesthetics_fonts_and_audio_docs(self) -> None:
+        docs = _active_docs()
+        author_md = docs["references/author-spec.md"]
+        for marker in ("实体名词", "关键数字", "几何", "红叉"):
+            self.assertIn(marker, author_md, f"author-spec.md G04 missing positive rule marker `{marker}`")
+        self.assertNotIn("check:helpers/check_visual.py", author_md, "G04 must use judgment:, not retired screen-text check")
+
+        style_md = docs["references/style-spec.md"]
+        lc_idx = style_md.index("## lifestyle-cult")
+        sm_idx = style_md.index("## studio-motion-ui")
+        lc_block = style_md[lc_idx:sm_idx]
+        self.assertIn("满幅无边框", lc_block, "style-spec.md lifestyle-cult missing frameless full-width footage rule")
+        self.assertIn("档案角标保留", style_md, "collage archival corners must remain orthogonal and untouched")
+        self.assertIn("图号与刻度角标保留", style_md, "line-art blueprint ticks must remain orthogonal and untouched")
+
+        montage_md = docs["references/montage-route.md"]
+        self.assertIn("style-spec.md", montage_md, "montage-route.md must single-source pointer to style-spec.md")
+        self.assertNotIn("满幅无边框", montage_md, "montage-route.md must not duplicate style-spec.md lifestyle-cult rule")
+
+        intake_md = docs["references/intake-and-frames.md"]
+        for marker in ("assets/frames/", "bgColor", "~/.cache/video-craft/fonts/", "Q_FONT_GLYPH_COVERAGE"):
+            self.assertIn(marker, intake_md, f"intake-and-frames.md missing `{marker}`")
+
+        checks_md = docs["references/visual-checks.md"]
+        for marker in ("Q_FONT_GLYPH_COVERAGE", "contact_sheet.jpg", "delivery_contact_sheet.jpg", "视觉自检", "sourceHash"):
+            self.assertIn(marker, checks_md, f"visual-checks.md missing `{marker}`")
+        self.assertNotIn("满幅无边框", checks_md, "visual-checks.md must not duplicate style-spec.md lifestyle-cult rule")
+        self.assertNotIn("liveSourceHash", checks_md, "visual-checks.md must refer to live-stage `sourceHash`")
+
+        audio_md = docs["references/captions-and-audio.md"]
+        for marker in ("Welch", "--sniff-audit", "--duck-windows", "--duck-ids", "cue_presets", "assets/sfx/manifest.json"):
+            self.assertIn(marker, audio_md, f"captions-and-audio.md missing `{marker}`")
+
+        review_md = docs["references/review-and-delivery.md"]
+        for marker in ("Q_FONT_GLYPH_COVERAGE", "delivery_contact_sheet.jpg", "bgColor", "按镜局部渲染", "sourceHash"):
+            self.assertIn(marker, review_md, f"review-and-delivery.md missing `{marker}`")
+        self.assertNotIn("`slices`", review_md, "review-and-delivery.md must not document retired `slices` in media.json")
+
+        remotion_md = docs["references/remotion-engine.md"]
+        self.assertNotIn("仅放字体子集", remotion_md, "remotion-engine.md must not recommend subsetted fonts")
+        for marker in ("~/.cache/video-craft/fonts/", "contact_sheet.jpg", "delivery_contact_sheet.jpg", "按镜局部渲染"):
+            self.assertIn(marker, remotion_md, f"remotion-engine.md missing `{marker}`")
 
     def test_preferences_spec_lint_gotchas_and_lint_skill_zero_reviews(self) -> None:
         prefs = (ROOT / "references" / "preferences.md").read_text(encoding="utf-8")
@@ -206,8 +266,29 @@ class DocHygieneV3Tests(unittest.TestCase):
             "\n".join([c.get("prompt", ""), *(c.get("must_do") or [])])
             for c in cases
         )
-        for marker in ("storyboard.json", "Look-Dev", "podcast-warm", "--debreath", "sound_design.py", "-14.2..-13.4 LUFS"):
-            self.assertIn(marker, blob, f"evals.json missing v3 marker `{marker}`")
+        full_blob = "\n".join(
+            "\n".join([c.get("prompt", ""), *(c.get("must_do") or []), *(c.get("must_not_do") or [])])
+            for c in cases
+        )
+        for marker in (
+            "storyboard.json",
+            "视觉自检",
+            "contact_sheet",
+            "Q_FONT_GLYPH_COVERAGE",
+            "frame.py",
+            "bgColor",
+            "podcast-warm",
+            "--debreath",
+            "--sniff-audit",
+            "--duck-windows",
+            "sound_design.py",
+            "-14.2..-13.4 LUFS",
+        ):
+            self.assertIn(marker, blob, f"evals.json missing v3.3 marker `{marker}`")
+        must_not_blob = "\n".join(
+            "\n".join(c.get("must_not_do") or [])
+            for c in cases
+        )
         for retired in (
             "pure-talking",
             "footage-montage",
@@ -222,6 +303,29 @@ class DocHygieneV3Tests(unittest.TestCase):
             "高频防线",
         ):
             self.assertNotIn(retired, blob, f"evals.json active prompt/must_do contains retired `{retired}`")
+        for v33_retired in (
+            "Look-Dev",
+            "look-dev",
+            "film.py lookdev",
+            "check_screen_text",
+            "Q1_FONT_SIZE",
+            "Q3_SAFEZONE",
+            "Q3_ANCHOR_BOUNDS",
+            "recompose_plan",
+            "review_slices",
+            "verify_av",
+            "render_cut",
+        ):
+            self.assertNotIn(v33_retired, full_blob, f"evals.json still contains retired v3.3 token `{v33_retired}`")
+        for anti_regression in (
+            "阻塞式样镜",
+            "静态源码正则",
+            "缺字子集字体",
+            "Q_FONT_GLYPH_COVERAGE",
+            "contact_sheet.jpg",
+            "--sniff-audit",
+        ):
+            self.assertIn(anti_regression, must_not_blob, f"evals.json must_not_do missing anti-regression `{anti_regression}`")
         run_evals = ROOT / "evals" / "run_evals.py"
         proc = subprocess.run([sys.executable, str(run_evals)], capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)

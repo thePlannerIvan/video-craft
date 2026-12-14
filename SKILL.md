@@ -31,13 +31,13 @@ description: 视频剪辑与工程制作：词级粗剪与语义字幕、定稿�
 
 | 层次与阶段 | 核心公开入口与产物 | 产出与关键机制 | 进入时先读 |
 |---|---|---|---|
-| **固定底座 · 剪口播（第 3–6 步）** | `stage_cut.py`、`audio_mix.py`、`srt_export.py`、`timeline_derive.py` | 词级剪辑、逐字剪辑台、**Voice Polish**（`podcast-warm` 含向量化 `--debreath`）、语义字幕与`统一时间轴` | [stages.md](references/stages.md)、[captions-and-audio.md](references/captions-and-audio.md) |
-| **独立画框（第 1–2 步）** | `frame.py`（`resolve`） | 唯一横/竖屏、舞台安全区与人物孔位几何真源，独立于风格与画面模块 | [intake-and-frames.md](references/intake-and-frames.md) |
+| **固定底座 · 剪口播（第 3–6 步）** | `stage_cut.py`、`audio_mix.py`、`srt_export.py`、`timeline_derive.py` | 词级剪辑、逐字剪辑台、**Voice Polish**（`podcast-warm` 保守 `--debreath` + 可选 `--sniff-audit` / `--duck-windows` 气口听审压低）、语义字幕与`统一时间轴` | [stages.md](references/stages.md)、[captions-and-audio.md](references/captions-and-audio.md) |
+| **独立画框（第 1–2 步）** | `frame.py`（`resolve`） | 声明式画框预设（`assets/frames/*.json`）解析画布、人物孔位、字幕安全区、舞台留白与 `bgColor` 唯一几何真源，独立于风格与画面模块 | [intake-and-frames.md](references/intake-and-frames.md) |
 | **可选模块 · `footage`（第 7 步）** | `film.py`、`storyboard.json`、`check_visual.py` | 素材清单扫描、5 秒复用防重与分镜切片；审阅挂轻代理、交付直切原片 | [montage-route.md](references/montage-route.md)、[visual-checks.md](references/visual-checks.md) |
-| **可选模块 · `motion`（第 7 步）** | `remotion_runtime.py`、`film.py`、`check_visual.py` | 唯一主动效引擎 **Remotion 4**（`共享 Remotion 运行环境`）；全片编码前先过 **Look-Dev** 样镜定调 | [remotion-engine.md](references/remotion-engine.md)、[visual-grammar.md](references/visual-grammar.md)、[visual-checks.md](references/visual-checks.md) |
+| **可选模块 · `motion`（第 7 步）** | `remotion_runtime.py`、`film.py`、`check_visual.py` | 唯一主动效引擎 **Remotion 4**（`共享 Remotion 运行环境`）；确定性体检（含字形覆盖）与安全区联系表`视觉自检（Visual QA）`，混剪交付按镜局部渲染缓存 | [remotion-engine.md](references/remotion-engine.md)、[visual-grammar.md](references/visual-grammar.md)、[visual-checks.md](references/visual-checks.md) |
 | **可选模块 · `screen-demo`（第 7 步）** | `film.py proxy`、`check_visual.py`、`deliver.py` | 审阅挂轻代理，交付直切高清原录屏（开清晰文字保护）并守卫静态资产区 | [visual-grammar.md](references/visual-grammar.md)、[visual-checks.md](references/visual-checks.md) |
-| **可选声景 · 声景双轨（第 7 步）** | `sound_design.py`（`build` / `verify`） | 消费 `storyboard.json` 生成 **Visual Soundscape** 起伏声景与闪避底噪 | [captions-and-audio.md](references/captions-and-audio.md) |
-| **审阅与交付（第 8–10 步）** | `review.py`、`review_inbox.py`、`deliver.py` | 双工作台`实时预览桥`与`审阅批注与导出授权分离`；获准后默认输出`分轨三件套（人物成片 / 画面成片 / 字幕）` | [review-and-delivery.md](references/review-and-delivery.md)、[visual-timeline.md](references/visual-timeline.md)、[visual-checks.md](references/visual-checks.md)、[preferences.md](references/preferences.md) |
+| **可选声景 · 声景双轨（第 7 步）** | `sound_design.py`（`build` / `verify`） | 消费 `storyboard.json` 与声明式 `assets/sfx/manifest.json` 生成 **Visual Soundscape** 起伏声景与闪避底噪 | [captions-and-audio.md](references/captions-and-audio.md) |
+| **审阅与交付（第 8–10 步）** | `review.py`、`review_inbox.py`、`deliver.py` | 双工作台`实时预览桥`与`审阅批注与导出授权分离`；获准后默认输出`分轨三件套（人物成片 / 画面成片 / 字幕）`并自动产出交付联系表供`视觉自检（Visual QA）` | [review-and-delivery.md](references/review-and-delivery.md)、[visual-timeline.md](references/visual-timeline.md)、[visual-checks.md](references/visual-checks.md)、[preferences.md](references/preferences.md) |
 
 全部 **12 个核心公开入口**（另留兼容入口 `helpers/audio_fix.py`）见 [tools.md](references/tools.md)；模块边界与失效链见 [architecture.md](references/architecture.md)。
 

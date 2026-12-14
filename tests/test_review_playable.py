@@ -317,9 +317,11 @@ class ReviewKeepHostFlag(unittest.TestCase):
             project = Path(td)
             self._seed_project(project)
             with patch.dict(sys.modules, {"review_open_bridge": None}):
-                rc, playable_args, _calls, _payload = self._run_review(project, open_surface=False)
+                rc, playable_args, _calls, payload = self._run_review(project, open_surface=False)
         self.assertEqual(rc, 0)
         self.assertNotIn("--keep-host", playable_args)
+        self.assertIn(f"helpers/review_inbox.py {project}", payload["next"])
+        self.assertTrue((HELPERS.parent / "helpers" / "review_inbox.py").is_file())
 
     def test_omits_keep_host_when_bridge_present_and_does_not_notify_before_probe(self):
         import types

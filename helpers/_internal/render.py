@@ -658,7 +658,7 @@ def extract_all_segments(
             if r.get("mute"):
                 detail.append("mute=true（声音会原样进入成片）")
             msg = (f"range {i} 声明了 render.py 不消费的字段：" + "；".join(detail) +
-                   "——音画/字幕会静默不同步。用 render_cut 渲染，或显式加 --allow-range-flags")
+                   "——音画/字幕会静默不同步。请移除这些字段（或改在执行分镜中处理），或显式加 --allow-range-flags")
             if not allow_range_flags:
                 raise SystemExit(msg)
             print(f"  ! {msg}（--allow-range-flags 已放行）")
@@ -1273,10 +1273,10 @@ def main() -> None:
         build_final_composite(base_path, overlays, subs_path, tmp_composite, edit_dir, subtitle_style)
         # NOTE: loudnorm with linear=true (the two-pass path) TRIMS the audio
         # tail by ~0.5s — measured eating the final word of a real deliverable.
-        # Use --no-loudnorm when the last word matters, or verify the tail
-        # afterwards with verify_av.py --tails.
+        # Use --no-loudnorm when the last word matters (or polish voice via
+        # audio_mix.py), and verify the final deliverable with verify_delivery.py.
         print("loudness normalization → social-ready (-14 LUFS / -1 dBTP / LRA 11)")
-        print("  warning: linear two-pass loudnorm can trim ~0.5s of the tail — check with verify_av.py --tails")
+        print("  warning: linear two-pass loudnorm can trim ~0.5s of the tail — prefer --no-loudnorm + audio_mix.py and verify with verify_delivery.py")
         apply_loudnorm_two_pass(tmp_composite, out_path, preview=args.draft)
         tmp_composite.unlink(missing_ok=True)
 

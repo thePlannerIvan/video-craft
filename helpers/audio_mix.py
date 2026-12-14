@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -63,6 +64,20 @@ def load_sfx_catalog() -> list[dict]:
     return out
 
 
+def _apply_optional_ducking(
+    voice_wav: Path,
+    tmp_dir: Path,
+    duck_windows: list[dict] | None,
+) -> tuple[Path, dict]:
+    """Apply optional --duck-windows attenuation into a temp WAV, returning (path, stats)."""
+    if duck_windows is None:
+        return voice_wav, {}
+    import _sniff_audit
+    ducked_wav = tmp_dir / "voice_ducked.wav"
+    duck_stats = _sniff_audit.duck_windows_wav(voice_wav, ducked_wav, duck_windows)
+    return ducked_wav, duck_stats
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(
         description=(
@@ -98,7 +113,17 @@ def main() -> int:
     db_group.add_argument("--no-debreath", dest="debreath", action="store_const", const=False,
                           help="Disable pause de-breathing (useful for A/B comparison)")
     ap.add_argument("--words", type=Path, default=None,
-                    help="Optional caption_words.json / captions.json to hard-protect spoken word intervals during de-breathing")
+                    help="Optional caption_words.json / captions.json to hard-protect spoken word intervals during de-breathing or locate inter-word gaps for --sniff-audit")
+    ap.add_argument("--timeline", type=Path, default=None,
+                    help="Optional timeline.json / transcript word intervals (alternative to --words) for --sniff-audit or --debreath protection")
+    ap.add_argument("--sniff-audit", action="store_true",
+                    help="Step 1 sniff cleanup: scan inter-word silence gaps for unvoiced nasal-sniff candidates, writing candidate JSON + numbered audition WAV strip")
+    ap.add_argument("--sniff-out", type=Path, default=None,
+                    help="Output directory (or candidate .json path) for --sniff-audit artifacts (default: -o if given, else voice parent)")
+    ap.add_argument("--duck-windows", type=Path, default=None,
+                    help="Step 2 sniff cleanup: apply deterministic raised-cosine attenuation windows (default -24 dB, 18ms fade) from JSON manifest with 0.000s sample drift")
+    ap.add_argument("--duck-ids", type=str, default=None,
+                    help="Optional comma-separated window IDs (e.g. '1,3,5') to selectively apply from --duck-windows manifest")
     ap.add_argument("--ab", type=str, default=None,
                     help="A/B audition excerpt 'START,DUR' in seconds (writes 原始 & 处理 WAVs without BGM)")
     ap.add_argument("--ab-out", type=Path, default=None, help="A/B output directory (default: voice parent)")
@@ -122,11 +147,29 @@ def main() -> int:
         return 0
 
     if not a.voice:
-        sys.exit("必须提供 voice 输入与 -o/--output 输出路径（或使用 --ab / --list-sfx）")
+        sys.exit("必须提供 voice 输入与 -o/--output 输出路径（或使用 --ab / --sniff-audit / --list-sfx）")
     if not a.voice.is_file():
         sys.exit(f"找不到人声：{a.voice}")
     if a.words is not None and not a.words.is_file():
         sys.exit(f"找不到词级时间轴文件：{a.words}")
+    if a.timeline is not None and not a.timeline.is_file():
+        sys.exit(f"找不到时间轴文件：{a.timeline}")
+    intervals_path = a.words or a.timeline
+
+    if a.sniff_audit:
+        import _sniff_audit
+        audit_target = a.sniff_out or a.output
+        audit_info = _sniff_audit.run_sniff_audit(
+            a.voice, audit_target, words_path=intervals_path,
+        )
+        if a.json:
+            print(json.dumps(audit_info, ensure_ascii=False, indent=2))
+        else:
+            print(
+                f"sniff-audit ({audit_info['gap_source']}) · {audit_info['candidate_count']} candidate(s) "
+                f"-> {audit_info['candidates_json']} | audition {audit_info['audition_duration_s']}s -> {audit_info['audition_audio']}"
+            )
+        return 0
 
     voice_mode = "raw" if (a.dry or a.raw_voice) else a.voice_preset
     effective_debreath = (
@@ -147,18 +190,39 @@ def main() -> int:
         ab_out = (a.ab_out or fallback_dir).resolve()
         ab_info = audio_fix.make_ab(
             a.voice.resolve(), ab_out, start_s, dur_s, a.target_lufs, False,
-            preset=voice_mode, debreath=effective_debreath, quiet=a.json, words_path=a.words,
+            preset=voice_mode, debreath=effective_debreath, quiet=a.json, words_path=intervals_path,
         )
         if a.json:
             print(json.dumps(ab_info, ensure_ascii=False))
         return 0
 
-    if not a.output:
-        sys.exit("必须提供 voice 输入与 -o/--output 输出路径（或使用 --ab / --list-sfx）")
+    if a.duck_ids is not None and a.duck_windows is None:
+        sys.exit("--duck-ids 必须与 --duck-windows 同时使用")
 
-    a.output.parent.mkdir(parents=True, exist_ok=True)
+    if not a.output:
+        sys.exit("必须提供 voice 输入与 -o/--output 输出路径（或使用 --ab / --sniff-audit / --list-sfx）")
+
     dur = probe_duration(a.voice)
 
+    duck_windows: list[dict] | None = None
+    if a.duck_windows is not None:
+        import _sniff_audit
+        try:
+            parsed_duck_ids = _sniff_audit.parse_duck_ids(a.duck_ids) if a.duck_ids is not None else None
+            duck_windows, manifest_hash = _sniff_audit.load_duck_windows(
+                a.duck_windows, duration_s=dur, duck_ids=parsed_duck_ids,
+            )
+            if manifest_hash is not None:
+                actual_hash = _sniff_audit.sha256_file(a.voice)
+                if actual_hash != manifest_hash:
+                    raise ValueError(
+                        f"人声音频自 --sniff-audit 后已变更（sourceAudioHash 不匹配：清单={manifest_hash}，当前={actual_hash}）；"
+                        "请重新运行 --sniff-audit 生成最新候选清单或更新 manifest"
+                    )
+        except ValueError as exc:
+            sys.exit(f"--duck-windows 校验失败：{exc}")
+
+    a.output.parent.mkdir(parents=True, exist_ok=True)
     use_bgm = None if a.dry else a.bgm
 
     if voice_mode == "podcast-warm" and not a.allow_reprocess:
@@ -178,36 +242,74 @@ def main() -> int:
                     "请传原始干声给 audio_mix.py，或加 --voice-preset none 跳过人声压缩（确需强制重处理加 --allow-reprocess）"
                 )
 
+    # Standalone zero-drift PCM WAV ducking path: preserves exact sample rate, channels, count, and bit-exact non-window samples.
+    if (
+        duck_windows is not None
+        and voice_mode == "raw"
+        and not effective_debreath
+        and not use_bgm
+        and a.voice.suffix.lower() == ".wav"
+        and a.output.suffix.lower() == ".wav"
+    ):
+        import _sniff_audit
+        duck_stats = _sniff_audit.duck_windows_wav(a.voice, a.output, duck_windows)
+        out_lu = lufs(a.output)
+        mode_name = "dry" if a.dry else "voice-only"
+        if a.json:
+            payload = {
+                "mode": mode_name,
+                "voice_preset": "raw",
+                "debreath": False,
+                "sfx_count": 0,
+                "duck_windows_applied": duck_stats["windows_applied"],
+                "output_lufs": round(out_lu, 2),
+                "output": str(a.output),
+            }
+            if mode_name == "voice-only":
+                payload["words_protected"] = bool(intervals_path)
+            print(json.dumps(payload, ensure_ascii=False))
+        else:
+            print(f"{mode_name} · duck={duck_stats['windows_applied']} · {out_lu:.1f} LUFS -> {a.output}")
+        return 0
+
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
         voice_wav = a.voice
         voice_stats: dict = {}
+        duck_stats: dict = {}
         if voice_mode in ("podcast-warm", "raw"):
             import audio_fix
             voice_wav = tmp / "voice_prepped.wav"
             voice_stats = audio_fix.apply_voice_preset(
                 a.voice, voice_wav, preset=voice_mode, target_lufs=a.target_lufs,
-                debreath=effective_debreath, words_path=a.words,
+                debreath=effective_debreath, words_path=intervals_path,
             )
         elif effective_debreath:
             import _debreath
             voice_wav = tmp / "voice_debreathed.wav"
-            voice_stats = _debreath.debreath_wav(a.voice, voice_wav, words_path=a.words)
+            voice_stats = _debreath.debreath_wav(a.voice, voice_wav, words_path=intervals_path)
 
         if a.dry:
+            voice_wav, duck_stats = _apply_optional_ducking(voice_wav, tmp, duck_windows)
             # Pure dry voice: keep exact clean signal without EQ/comp/loudnorm/SFX/BGM
             if voice_wav != a.voice:
-                run(["ffmpeg", "-v", "error", "-y", "-i", str(voice_wav),
-                     "-ar", "48000", "-ac", "2", str(a.output)])
+                if duck_windows is not None and a.output.suffix.lower() == ".wav":
+                    shutil.copy2(voice_wav, a.output)
+                else:
+                    run(["ffmpeg", "-v", "error", "-y", "-i", str(voice_wav),
+                         "-ar", "48000", "-ac", "2", str(a.output)])
             else:
                 run(["ffmpeg", "-v", "error", "-y", "-i", str(a.voice),
                      "-vn", "-ar", "48000", "-ac", "2", str(a.output)])
             out_lu = lufs(a.output)
             if a.json:
-                print(json.dumps({
+                payload = {
                     "mode": "dry", "voice_preset": "raw", "debreath": False, "sfx_count": 0,
                     "output_lufs": round(out_lu, 2), "output": str(a.output),
-                }, ensure_ascii=False))
+                }
+                if duck_windows is not None:
+                    payload["duck_windows_applied"] = duck_stats.get("windows_applied", 0)
+                print(json.dumps(payload, ensure_ascii=False))
             else:
                 print(f"dry voice · {out_lu:.1f} LUFS -> {a.output}")
             return 0
@@ -216,30 +318,49 @@ def main() -> int:
         if not use_bgm:
             if voice_mode in ("raw", "podcast-warm"):
                 # podcast-warm already ran two-pass loudnorm + true-peak limiter (-1.5 dBTP)
-                run(["ffmpeg", "-v", "error", "-y", "-i", str(voice_wav),
-                     "-ar", "48000", "-ac", "2", str(a.output)])
+                voice_wav, duck_stats = _apply_optional_ducking(voice_wav, tmp, duck_windows)
+                if duck_windows is not None and a.output.suffix.lower() == ".wav":
+                    shutil.copy2(voice_wav, a.output)
+                else:
+                    run(["ffmpeg", "-v", "error", "-y", "-i", str(voice_wav),
+                         "-ar", "48000", "-ac", "2", str(a.output)])
             else:
                 gain = a.target_lufs - lufs(voice_wav)
                 af = f"volume={gain:.2f}dB,alimiter=limit=0.841:level=false"
-                run(["ffmpeg", "-v", "error", "-y", "-i", str(voice_wav), "-af", af,
-                     "-ar", "48000", "-ac", "2", str(a.output)])
+                if duck_windows is not None:
+                    leveled_wav = tmp / "voice_leveled.wav"
+                    run(["ffmpeg", "-v", "error", "-y", "-i", str(voice_wav), "-af", af,
+                         "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le", "-bitexact", str(leveled_wav)])
+                    ducked_wav, duck_stats = _apply_optional_ducking(leveled_wav, tmp, duck_windows)
+                    if a.output.suffix.lower() == ".wav":
+                        shutil.copy2(ducked_wav, a.output)
+                    else:
+                        run(["ffmpeg", "-v", "error", "-y", "-i", str(ducked_wav),
+                             "-ar", "48000", "-ac", "2", str(a.output)])
+                else:
+                    run(["ffmpeg", "-v", "error", "-y", "-i", str(voice_wav), "-af", af,
+                         "-ar", "48000", "-ac", "2", str(a.output)])
             out_lu = lufs(a.output)
             if a.json:
                 payload = {
                     "mode": "voice-only",
                     "voice_preset": voice_mode,
                     "debreath": effective_debreath,
-                    "words_protected": bool(a.words),
+                    "words_protected": bool(intervals_path),
                     "sfx_count": 0,
                     "output_lufs": round(out_lu, 2),
                     "output": str(a.output),
                 }
                 if "debreath_valleys" in voice_stats:
                     payload["debreath_valleys"] = voice_stats["debreath_valleys"]
+                if duck_windows is not None:
+                    payload["duck_windows_applied"] = duck_stats.get("windows_applied", 0)
                 print(json.dumps(payload, ensure_ascii=False))
             else:
                 print(f"voice only · {out_lu:.1f} LUFS → {a.output}")
             return 0
+
+        voice_wav, duck_stats = _apply_optional_ducking(voice_wav, tmp, duck_windows)
 
         # Complex graph: voice + ducked BGM
         inputs = ["-i", str(voice_wav)]
@@ -281,7 +402,7 @@ def main() -> int:
              "-filter_complex", fc, "-map", "[out]", "-ar", "48000", "-ac", "2", str(a.output)])
         out_lu = lufs(a.output)
         if a.json:
-            print(json.dumps({
+            payload = {
                 "mode": "mix",
                 "voice_preset": voice_mode,
                 "debreath": effective_debreath,
@@ -289,7 +410,10 @@ def main() -> int:
                 "sfx_count": 0,
                 "output_lufs": round(out_lu, 2),
                 "output": str(a.output),
-            }, ensure_ascii=False))
+            }
+            if duck_windows is not None:
+                payload["duck_windows_applied"] = duck_stats.get("windows_applied", 0)
+            print(json.dumps(payload, ensure_ascii=False))
         else:
             print(f"mix · bgm=1 · {out_lu:.1f} LUFS → {a.output}")
         return 0

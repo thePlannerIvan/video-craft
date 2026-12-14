@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Black-box CLI tests for unified `storyboard.json`, summary derivation, and Look-Dev gate."""
+"""Black-box CLI tests for unified `storyboard.json`, summary derivation, and retired subcommands."""
 from __future__ import annotations
 
 import json
@@ -397,92 +397,12 @@ class StoryboardSummaryTests(unittest.TestCase):
                 self.assertIn(token, txt1)
 
 
-class LookDevGateTests(unittest.TestCase):
-    def test_lookdev_required_for_motion_without_static_pages_until_approved(self) -> None:
+class RetiredSubcommandsTests(unittest.TestCase):
+    def test_lookdev_and_import_svg_subcommands_are_retired(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             proj = Path(td)
             doc = _mixed_storyboard(proj)
-            # Empty pages/ directory should NOT grant static-reference exemption
-            (proj / "pages").mkdir()
             (proj / "storyboard.json").write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
-
-            # 1) --verify before generating packet fails
-            pre = _run_film("lookdev", str(proj), "--verify", "--json")
-            self.assertEqual(pre.returncode, 1, pre.stdout + pre.stderr)
-            self.assertFalse(json.loads(pre.stdout)["ok"])
-
-            # 2) Generate Look-Dev packet (ratio/intent manifest + 1 sample model contract)
-            gen = _run_film("lookdev", str(proj), "--json")
-            self.assertEqual(gen.returncode, 0, gen.stdout + gen.stderr)
-            manifest_path = proj / "lookdev" / "lookdev-manifest.json"
-            sample_path = proj / "lookdev" / "sample-model.json"
-            self.assertTrue(manifest_path.is_file())
-            self.assertTrue(sample_path.is_file())
-
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-            sample = json.loads(sample_path.read_text(encoding="utf-8"))
-            self.assertFalse(manifest["approved"])
-            self.assertIn("capabilityMix", manifest)
-            self.assertIn("intent", manifest)
-            self.assertEqual(manifest["sampleModel"]["shotId"], "M01")
-            self.assertEqual(sample["shotId"], "M01")
-
-            # 3) --verify still fails while unapproved
-            unapproved = _run_film("lookdev", str(proj), "--verify", "--json")
-            self.assertEqual(unapproved.returncode, 1)
-            self.assertFalse(json.loads(unapproved.stdout)["ok"])
-
-            # 4) --approve marks approved, and subsequent --verify passes
-            app = _run_film("lookdev", str(proj), "--approve", "--json")
-            self.assertEqual(app.returncode, 0, app.stdout + app.stderr)
-            self.assertTrue(json.loads(app.stdout)["approved"])
-
-            verified = _run_film("lookdev", str(proj), "--verify", "--json")
-            self.assertEqual(verified.returncode, 0, verified.stdout + verified.stderr)
-            v_payload = json.loads(verified.stdout)
-            self.assertTrue(v_payload["ok"])
-            self.assertTrue(v_payload["required"])
-            self.assertTrue(v_payload["approved"])
-
-    def test_lookdev_exempts_footage_only_project(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            proj = Path(td)
-            _touch_media(proj / "material" / "a.mp4")
-            doc = {
-                "version": "storyboard/3",
-                "canvas": {"width": 1080, "height": 1920, "fps": 30},
-                "shots": [
-                    {
-                        "id": "T01",
-                        "kind": "talk-only",
-                        "engine": "ffmpeg-cut",
-                        "startSec": 0.0,
-                        "endSec": 3.0,
-                    },
-                    {
-                        "id": "V01",
-                        "kind": "footage",
-                        "engine": "ffmpeg-cut",
-                        "startSec": 3.0,
-                        "endSec": 10.0,
-                        "clip": "material/a.mp4",
-                        "clipIn": 0.0,
-                    },
-                ],
-            }
-            (proj / "storyboard.json").write_text(json.dumps(doc), encoding="utf-8")
-            res = _run_film("lookdev", str(proj), "--verify", "--json")
-            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-            payload = json.loads(res.stdout)
-            self.assertTrue(payload["ok"])
-            self.assertFalse(payload["required"])
-            self.assertTrue(payload["exempt"])
-
-    def test_import_svg_subcommand_is_retired_and_static_pages_do_not_bypass_lookdev(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            proj = Path(td)
-            doc = _mixed_storyboard(proj)
-            (proj / "storyboard.json").write_text(json.dumps(doc), encoding="utf-8")
             pages = proj / "pages"
             pages.mkdir(parents=True)
             svg_file = pages / "page_01.svg"
@@ -492,15 +412,9 @@ class LookDevGateTests(unittest.TestCase):
             imp = _run_film("import-svg", str(proj), "--source", str(svg_file))
             self.assertNotEqual(imp.returncode, 0)
 
-            # 2) Non-empty pages/*.svg directory or staticReference field no longer exempts Look-Dev gate
-            doc_with_static = dict(doc, staticReference=True, reference={"pages": ["pages/page_01.svg"]})
-            (proj / "storyboard.json").write_text(json.dumps(doc_with_static), encoding="utf-8")
-            res = _run_film("lookdev", str(proj), "--verify", "--json")
-            self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
-            payload = json.loads(res.stdout)
-            self.assertFalse(payload["ok"])
-            self.assertTrue(payload["required"])
-            self.assertFalse(payload["exempt"])
+            # 2) lookdev subcommand is retired and rejected by CLI (replaced by Visual QA contact sheet)
+            ld = _run_film("lookdev", str(proj), "--verify", "--json")
+            self.assertNotEqual(ld.returncode, 0)
 
 
 class StoryboardInitAndProxyTests(unittest.TestCase):

@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -123,8 +124,6 @@ def _requires_live_stage(project: Path) -> bool:
     engine, _ = remotion_stage.detect_motion_engine(project)
     if engine == "remotion":
         return True
-    if (project / "recompose.json").is_file():
-        return True
     for cand in (project / "storyboard.json", project / "edit" / "storyboard.json"):
         if cand.is_file():
             try:
@@ -143,22 +142,19 @@ def _requires_live_stage(project: Path) -> bool:
 def resolve_review_mode(project: Path, final_cut: bool = False) -> str:
     """这个工程该按哪种形态审：`recompose`（工程态）还是 `final-cut`（成片态）。
 
-    含 Remotion (`remotion/src/Root.tsx`) 或 `storyboard.json` / `recompose.json` 的项目默认走工程态预览；
+    含 Remotion (`remotion/src/Root.tsx`) 或 `storyboard.json` 的项目默认走工程态预览；
     仅含已导出成片或显式传入 `--final-cut` 时走成片态。
     """
     import remotion_stage
     engine, _ = remotion_stage.detect_motion_engine(project)
     if engine == "remotion":
         return "recompose"
-    if (project / "recompose.json").is_file():
-        return "recompose"
     if final_cut:
         return "final-cut"
     if (project / "storyboard.json").is_file() or (project / "edit" / "storyboard.json").is_file():
         return "recompose"
-    print("✗ 这个工程既没有 remotion/src/Root.tsx、recompose.json 也没有 storyboard.json —— "
+    print("✗ 这个工程既没有 remotion/src/Root.tsx 也没有 storyboard.json —— "
           "审阅面只支持工程态预览或成片态（final-cut）。", file=sys.stderr)
-    print(f"  · 有 recompose 工程：先跑 python3 helpers/_internal/recompose_plan.py init {project}", file=sys.stderr)
     print("  · 有统一执行分镜：先跑 python3 helpers/film.py init " + str(project), file=sys.stderr)
     print("  · 只有渲好的成片：加 --final-cut 再跑（成片态审阅不要求工程态）", file=sys.stderr)
     raise SystemExit(2)
@@ -245,7 +241,7 @@ def review(project: Path, open_surface: bool = True, live: bool = True,
         code, out = _run(stage_args)
         info = _json_tail(out)
         if not step("编译服务", code == 0 and info.get("ok", False),
-                    f"port={use_port} stageUrl={info.get('stageUrl', '')}", "live_stage.py 的报错原文"):
+                    f"port={info.get('port', use_port)} stageUrl={info.get('stageUrl', '')}", "live_stage.py 的报错原文"):
             if not as_json:
                 print(out.strip().splitlines()[-6:])
             return stop()
@@ -260,7 +256,7 @@ def review(project: Path, open_surface: bool = True, live: bool = True,
             return stop()
 
     # 2) 构建审阅面
-    build_args = [str(INTERNAL / "build_review.py"), str(project), "--mode", "auto", "--slices", "off"]
+    build_args = [str(INTERNAL / "build_review.py"), str(project), "--mode", "auto"]
     if build_mode == "final-cut":
         build_args.append("--final-cut")
     code, out = _run(build_args)
@@ -353,7 +349,10 @@ def review(project: Path, open_surface: bool = True, live: bool = True,
         "channel": (verdict or {}).get("channel"),
         "soundscape": soundscape_meta,
         "steps": steps,
-        "next": "把 surface 交给 review_open（有插件）或打开 host；作者提交后跑 review_inbox.py 收件",
+        "next": (
+            "把 surface 交给 review_open（有插件）或打开 host；"
+            f"作者提交后跑 helpers/review_inbox.py {shlex.quote(str(project))} 收件"
+        ),
     }
     print(json.dumps(result, ensure_ascii=False, indent=1))
     return 0
@@ -376,7 +375,7 @@ def main(argv=None) -> int:
                         help="编译服务端口；默认自动挑空闲端口。三条片共用同一 project id，"
                              "挤在默认端口会互相顶掉（会把 A 片的画面当 B 片交出去）")
     parser.add_argument("--final-cut", action="store_true",
-                        help="成片态审阅：项目只有渲好的成片（没有 Remotion / recompose）")
+                        help="成片态审阅：项目只有渲好的成片（没有 Remotion / storyboard.json）")
     args = parser.parse_args(argv)
     project = args.project.expanduser().resolve()
     build_mode = resolve_review_mode(project, final_cut=args.final_cut)

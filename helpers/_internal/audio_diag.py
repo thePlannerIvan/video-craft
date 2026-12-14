@@ -23,9 +23,12 @@ import json
 import subprocess
 import sys
 import tempfile
+import wave
 from pathlib import Path
 
 import numpy as np
+from scipy import fft as sp_fft
+from scipy import signal
 
 try:
     from . import _debreath
@@ -33,6 +36,8 @@ except ImportError:
     import _debreath
 
 SR = 48000
+WELCH_NPERSEG = 8192
+PSD_EPS = 1e-20
 BANDS = [
     ("sub   60-120", 60, 120),
     ("low-mid 120-300", 120, 300),
@@ -44,10 +49,25 @@ BANDS = [
 OCT_BANDS = [(500, 1000), (1000, 2000), (2000, 4000), (4000, 8000)]
 
 
-def decode_to_wav(path: Path) -> Path:
-    """ffmpeg-decode any audio/video input to mono 48k wav in a temp dir."""
-    tmp = Path(tempfile.mkdtemp(prefix="audio_diag_"))
-    out = tmp / "in.wav"
+def _is_mono_48k_pcm16_wav(path: Path) -> bool:
+    if path.suffix.lower() != ".wav":
+        return False
+    try:
+        with wave.open(str(path), "rb") as w:
+            return (
+                w.getnchannels() == 1
+                and w.getsampwidth() == 2
+                and w.getframerate() == SR
+                and w.getcomptype() == "NONE"
+            )
+    except (OSError, wave.Error):
+        return False
+
+
+def _prepare_mono_wav(path: Path, tmp_dir: Path) -> Path:
+    if _is_mono_48k_pcm16_wav(path):
+        return path
+    out = tmp_dir / "in.wav"
     subprocess.run(
         ["ffmpeg", "-y", "-loglevel", "error", "-i", str(path),
          "-vn", "-ac", "1", "-ar", str(SR), "-c:a", "pcm_s16le", "-bitexact", str(out)],
@@ -56,7 +76,6 @@ def decode_to_wav(path: Path) -> Path:
 
 
 def load_wav(path: Path) -> np.ndarray:
-    import wave
     with wave.open(str(path), "rb") as w:
         data = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float64) / 32768.0
     return data
@@ -68,6 +87,8 @@ def voice_gate(x: np.ndarray) -> np.ndarray:
     from scipy.ndimage import binary_dilation
     win = int(0.05 * SR)
     n = len(x) // win * win
+    if n == 0:
+        return x
     rms = np.sqrt(np.mean(x[:n].reshape(-1, win) ** 2, axis=1))
     act = binary_dilation(rms > 0.008, iterations=3)
     if not act.any():
@@ -76,35 +97,70 @@ def voice_gate(x: np.ndarray) -> np.ndarray:
     return x[idx[0] * win: (idx[-1] + 1) * win]
 
 
+def welch_psd(x: np.ndarray, sr: int = SR, nperseg: int = WELCH_NPERSEG) -> tuple[np.ndarray, np.ndarray]:
+    """Compute single-pass Welch PSD estimate (O(N log nperseg), sub-second on 7+ min tracks)."""
+    arr = np.asarray(x, dtype=np.float64)
+    n = len(arr)
+    if n == 0:
+        return np.zeros(1, dtype=np.float64), np.zeros(1, dtype=np.float64)
+    eff_nperseg = max(1, min(int(nperseg), n))
+    # Use 50% overlap on short clips (<15s) for smooth averaging, and non-overlapping segments
+    # on long clips (>=15s, >=87 segments) to cut 7+ min diagnosis time in half without losing accuracy.
+    noverlap = 0 if n >= sr * 15 else (eff_nperseg // 2)
+    freqs, psd = signal.welch(
+        arr,
+        fs=sr,
+        window="hann",
+        nperseg=eff_nperseg,
+        noverlap=noverlap,
+        scaling="density",
+    )
+    return freqs, np.maximum(psd, 0.0)
+
+
+def _band_energy_from_psd(freqs: np.ndarray, psd: np.ndarray, lo: float, hi: float) -> float:
+    m = (freqs >= lo) & (freqs < hi)
+    if not np.any(m):
+        return float(10.0 * np.log10(PSD_EPS))
+    return float(10.0 * np.log10(float(np.mean(psd[m])) + PSD_EPS))
+
+
 def band_energy(x: np.ndarray, lo: float, hi: float) -> float:
-    n = len(x)
-    X = np.fft.rfft(x * np.hanning(n))
-    f = np.fft.rfftfreq(n, 1 / SR)
-    m = (f >= lo) & (f < hi)
-    return 10 * np.log10(np.mean(np.abs(X[m]) ** 2) + 1e-12)
+    freqs, psd = welch_psd(x, SR)
+    return _band_energy_from_psd(freqs, psd, lo, hi)
+
+
+def _crest_factors(x: np.ndarray, band_ranges: list[tuple[float, float]]) -> list[float]:
+    """Compute peak-vs-RMS envelope crest factor over 10ms Hann frames in a single FFT pass."""
+    win = int(0.01 * SR)
+    n = len(x) // win * win
+    if n == 0:
+        return [0.0 for _ in band_ranges]
+    hann = np.hanning(win).astype(np.float32)
+    frames = x[:n].reshape(-1, win).astype(np.float32, copy=False) * hann
+    X = np.abs(sp_fft.rfft(frames, axis=1))
+    f = sp_fft.rfftfreq(win, 1 / SR)
+    out: list[float] = []
+    for lo, hi in band_ranges:
+        m = (f >= lo) & (f < hi)
+        if not np.any(m):
+            out.append(0.0)
+            continue
+        band = X[:, m]
+        env = np.sqrt(np.mean(band * band, axis=1))
+        out.append(float(10.0 * np.log10((float(np.max(env)) + 1e-12) / (float(np.mean(env)) + 1e-12))))
+    return out
 
 
 def crest_factor(x: np.ndarray, lo: float, hi: float) -> float:
     """Peak-vs-RMS of the band envelope over ~10ms windows: how spikey the
     band's transients are. Sibilance (4-8k) reads 3+ dB above presence."""
-    win = int(0.01 * SR)
-    n = len(x) // win * win
-    frames = x[:n].reshape(-1, win)
-    X = np.abs(np.fft.rfft(frames * np.hanning(win), axis=1))
-    f = np.fft.rfftfreq(win, 1 / SR)
-    m = (f >= lo) & (f < hi)
-    band = X[:, m]
-    env = np.sqrt(np.mean(band ** 2, axis=1))
-    return float(10 * np.log10((np.max(env) + 1e-12) / (np.mean(env) + 1e-12)))
+    return _crest_factors(x, [(lo, hi)])[0]
 
 
-def ebur128(path: Path) -> dict:
-    out = subprocess.run(
-        ["ffmpeg", "-nostats", "-i", str(path), "-filter_complex", "ebur128",
-         "-f", "null", "-bitexact", "-"],
-        capture_output=True, text=True).stderr
+def _parse_ebur128_stderr(stderr: str) -> dict:
     lu, tp, lra = None, None, None
-    for line in out.splitlines():
+    for line in stderr.splitlines():
         s = line.strip()
         if s.startswith("I:"):
             lu = float(s.split()[1])
@@ -115,17 +171,24 @@ def ebur128(path: Path) -> dict:
     return {"lufs": lu, "true_peak": tp, "lra": lra}
 
 
+def ebur128(path: Path) -> dict:
+    out = subprocess.run(
+        ["ffmpeg", "-nostats", "-i", str(path), "-filter_complex", "ebur128",
+         "-f", "null", "-bitexact", "-"],
+        capture_output=True, text=True).stderr
+    return _parse_ebur128_stderr(out)
+
+
 def diagnose(label: str, x: np.ndarray, loud: dict, breath_stats: dict | None = None) -> dict:
-    ref = band_energy(x, 300, 1000)
-    bands = {name: band_energy(x, lo, hi) - ref for name, lo, hi in BANDS}
+    freqs, psd = welch_psd(x, SR)
+    ref = _band_energy_from_psd(freqs, psd, 300, 1000)
+    bands = {name: _band_energy_from_psd(freqs, psd, lo, hi) - ref for name, lo, hi in BANDS}
     tilt = np.polyfit(
         [np.log2(np.sqrt(lo * hi)) for lo, hi in OCT_BANDS],
-        [band_energy(x, lo, hi) for lo, hi in OCT_BANDS], 1)[0]
-    crest_pres = crest_factor(x, 1000, 4000)
-    crest_harsh = crest_factor(x, 4000, 8000)
-    centroid = float(np.sum(
-        np.abs(np.fft.rfft(x * np.hanning(len(x)))) * np.fft.rfftfreq(len(x), 1 / SR)
-    ) / (np.sum(np.abs(np.fft.rfft(x * np.hanning(len(x))))) + 1e-12))
+        [_band_energy_from_psd(freqs, psd, lo, hi) for lo, hi in OCT_BANDS], 1)[0]
+    crest_pres, crest_harsh = _crest_factors(x, [(1000, 4000), (4000, 8000)])
+    amp = np.sqrt(psd)
+    centroid = float(np.sum(amp * freqs) / (float(np.sum(amp)) + PSD_EPS))
 
     if breath_stats is None:
         breath_stats = _debreath.analyze_pause_breaths(x, SR, adaptive=True)
@@ -176,12 +239,28 @@ def main() -> None:
 
     reports = []
     for inp in args.inputs:
-        wav = decode_to_wav(inp)
-        raw_samples = load_wav(wav)
-        x = voice_gate(raw_samples)
-        loud = ebur128(wav)
-        breath_stats = _debreath.analyze_pause_breaths(raw_samples, SR, adaptive=True)
-        rep = diagnose(inp.name, x, loud, breath_stats=breath_stats)
+        with tempfile.TemporaryDirectory(prefix="audio_diag_") as td:
+            wav = _prepare_mono_wav(inp, Path(td))
+            ebur_proc = subprocess.Popen(
+                ["ffmpeg", "-nostats", "-i", str(wav), "-filter_complex", "ebur128",
+                 "-f", "null", "-bitexact", "-"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+            )
+            try:
+                raw_samples = load_wav(wav)
+                x = voice_gate(raw_samples)
+                breath_stats = _debreath.analyze_pause_breaths(raw_samples, SR, adaptive=True)
+                _, ebur_stderr = ebur_proc.communicate()
+            finally:
+                if ebur_proc.poll() is None:
+                    ebur_proc.terminate()
+                    try:
+                        ebur_proc.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        ebur_proc.kill()
+                        ebur_proc.wait()
+            loud = _parse_ebur128_stderr(ebur_stderr or "")
+            rep = diagnose(inp.name, x, loud, breath_stats=breath_stats)
         reports.append(rep)
         if args.json:
             print(json.dumps(rep, ensure_ascii=False, indent=1))
@@ -214,17 +293,21 @@ def _chart(inputs: list[Path], out: Path) -> None:
     hi = centers * 2 ** (1 / 6)
     fig, axes = plt.subplots(2, 1, figsize=(11, 7))
     for inp in inputs:
-        wav = decode_to_wav(inp)
-        x = voice_gate(load_wav(wav))
-        n = len(x)
-        X = np.abs(np.fft.rfft(x * np.hanning(n)))
-        f = np.fft.rfftfreq(n, 1 / SR)
+        with tempfile.TemporaryDirectory(prefix="audio_diag_chart_") as td:
+            wav = _prepare_mono_wav(inp, Path(td))
+            x = voice_gate(load_wav(wav))
+        f, P_all = welch_psd(x, SR)
         levels, crests = [], []
         for a, b in zip(lo, hi):
             m = (f >= a) & (f < b)
-            P = X[m] ** 2
-            levels.append(10 * np.log10(np.mean(P) + 1e-12))
-            crests.append(10 * np.log10(np.max(P) / (np.mean(P) + 1e-12) + 1e-12))
+            P = P_all[m]
+            if len(P) == 0:
+                levels.append(10.0 * np.log10(PSD_EPS))
+                crests.append(0.0)
+            else:
+                mean_p = float(np.mean(P))
+                levels.append(10.0 * np.log10(mean_p + PSD_EPS))
+                crests.append(10.0 * np.log10(float(np.max(P)) / (mean_p + PSD_EPS) + PSD_EPS))
         levels = np.array(levels) - np.max(levels)
         axes[0].semilogx(centers, levels, label=inp.name)
         axes[1].semilogx(centers, crests, label=inp.name)

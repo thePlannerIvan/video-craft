@@ -55,11 +55,7 @@ AUDIO_ONLY_KBPS = 48
 # failed copy used to leave a truncated file that build_review then reused forever.
 PROXY_ATTEMPTS = 3
 PROXY_RETRY_DELAY_S = 1.5
-# One keyframe per second. This is not a quality knob: review_slices.py cuts each
-# step out with `-c copy`, which can only start at a keyframe. At x264's default
-# keyframe interval (~8s here) a 6-second step came out with a 7.9s lead in front of
-# it, so every "slice" was bigger than the step it served. One-second spacing bounds
-# the lead to 1s and keeps slices genuinely small.
+# One keyframe per second for fast, responsive timeline scrubbing in the review console.
 DEFAULT_GOP = 30
 
 
@@ -324,7 +320,7 @@ def make(src: Path, out: Path | None = None, *, crf: int = DEFAULT_CRF,
         raise SystemExit(
             f"✗ 审阅副本没有变小：{size_mb:.1f}MB → {out_bytes / 1e6:.1f}MB"
             f"（上限 {max_mb:.0f}MB）。这份副本解决不了问题："
-            f"提高 --crf、下调 --audio-kbps，或改用 --slices 只交付当前窗口。")
+            f"提高 --crf、下调 --audio-kbps，或允许降分辨率。")
 
     os.replace(best["tmp"], out)   # atomic: the final path never holds a partial file
     record = {"ok": True, "action": "made", "path": str(out),
@@ -360,8 +356,8 @@ def main() -> int:
     ap.add_argument("--crf", type=int, default=DEFAULT_CRF)
     ap.add_argument("--audio-kbps", type=int, default=DEFAULT_AUDIO_KBPS)
     ap.add_argument("--gop", type=int, default=DEFAULT_GOP,
-                    help="关键帧间隔（帧），供 --slices 用 `-c copy` 切片时对准切点；"
-                         "传 0 表示不限制（给不会被切片的副本用，体积小得多）")
+                    help="关键帧间隔（帧），用于审阅页面快速拖动定位；"
+                         "传 0 表示不限制（体积更小）")
     ap.add_argument("--force", action="store_true", help="源片已经够小也照样生成")
     ap.add_argument("--no-downscale", action="store_true",
                     help="不允许降分辨率：原生像素压不进预算就返回失败，而不是降低画面")

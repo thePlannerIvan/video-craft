@@ -60,9 +60,9 @@ def entry(path: Path) -> dict | None:
 
 
 def source_paths(project: Path, *, include_review: bool = True) -> dict[str, Path]:
-    """Track authored files and used media, excluding render caches, lookdev approvals, and unused footage."""
+    """Track authored files and used media, excluding render caches, Visual QA sheets, and unused footage."""
     paths = {}
-    for rel in ('recompose.json', 'frame.json', 'material/frame/tokens.json',
+    for rel in ('frame.json', 'material/frame/tokens.json',
                 'edit/edl.json', 'edit/segment_durations.json', 'edit/cut-map.json',
                 'edit/montage-plan.json', 'edit/shot-list.json',
                 'edit/subtitles.srt', 'edit/caption_words.json', 'edit/captions.json',

@@ -385,7 +385,8 @@ class EdlPageContractCase(unittest.TestCase):
     def test_workbench_tokens_brand_mark_radii_and_type_scale(self):
         self.assertIn("/*__WORKBENCH_TOKENS__*/", self.html)
         self.assertNotIn("--wb-canvas: #FFFFFF", self.html, "不应在模板里重复定义全局令牌")
-        self.assertIn('viewBox="16 16 68 68"', self.html)
+        self.assertIn('aria-label="Planner’s Desk"', self.html)
+        self.assertIn('viewBox="0 0 24 24"', self.html)
         self.assertIn("data:image/svg+xml,", self.html)
         self.assertIn("prefers-color-scheme:dark", self.html)
         self.assertIn("#E24B2B", self.html)
@@ -636,7 +637,7 @@ class EdlMinimalUiAndDragCase(unittest.TestCase):
         ]
         for term in forbidden:
             self.assertNotIn(term, visible, f"可见 UI 不得出现工程术语/解释废话: {term}")
-        self.assertTrue(page.locator("svg.brand-mark[viewBox='16 16 68 68']").is_visible())
+        self.assertTrue(page.locator("svg.brand-mark[viewBox='0 0 24 24']").is_visible())
         self.assertTrue(page.locator("#btn-apply-cut").is_visible())
         self.assertTrue(page.locator("#btn-overall-comment").is_visible())
         self.assertTrue(page.locator("#bento-deleted").is_hidden(), "已剪清单默认收起")

@@ -1,4 +1,4 @@
-# Video Craft
+# <img src="assets/planners-desk.svg" width="32" height="32" alt="" /> Video Craft
 
 [![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-2563eb)](LICENSE)
 [![Node](https://img.shields.io/badge/node-%3E%3D22-339933)](https://nodejs.org)
@@ -7,7 +7,7 @@
 
 **把原始口播录音、实拍素材、录屏与思维模型动画，做成可在浏览器逐字删改、逐画面审阅与严格交付的视频工程——每轮先给你一个可点播、可锁时批注的交互审阅工作台，等你明确拍板后再经过严格核验输出高清成片与独立分轨素材。**
 
-> 作者：阿祖不看 TVC（小红书同名）· [demyth.info](https://demyth.info) · [Lawyif@163.com](mailto:Lawyif@163.com)
+> [Planner’s Desk](https://demyth.info/skills/) · 作者：阿祖不看 TVC（小红书同名）· [demyth.info](https://demyth.info) · [Lawyif@163.com](mailto:Lawyif@163.com)
 
 ---
 

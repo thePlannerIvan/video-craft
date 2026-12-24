@@ -12,7 +12,7 @@ Checks (S1-S12)
   S7  标记里不得出现未定义的自定义元素（零空壳）
   S8  舞台提升必须在初始化 IIFE 之外也被调用一次
   S9  D1 顶层授权载荷与普通反馈完全分账，且键盘事件带 IME `isComposing` 护栏
-  S10 严格遵守 Bento 令牌、planners-note 印记、三级圆角/五级字阶与零旧控件/零工程术语
+  S10 严格遵守 Bento 令牌、Planner’s Desk 印记、三级圆角/五级字阶与零旧控件/零工程术语
   S11 音频 A/B 与画面声景试听（#btn-broll-bed / #review-soundscape-audio）接线完整
   S12 横竖屏/安全区、聚焦静默暂停锁时与 D3 可达性跨模式切换接线完整
 
@@ -30,6 +30,7 @@ import json
 import re
 import sys
 import tempfile
+from urllib.parse import unquote
 from pathlib import Path
 
 SKILL_ROOT = Path(__file__).resolve().parents[2]
@@ -314,10 +315,14 @@ def s10_bento_tokens_brand_radii_type_and_zero_jargon(html: str) -> list[str]:
     if "data-ds-dark-theme" not in html or "prefers-color-scheme: dark" not in html:
         out.append("缺少双宿主暗色主题透传规则（data-ds-dark-theme / prefers-color-scheme: dark）")
 
-    # 2) planners-note SVG brand mark + adaptive favicon
-    if 'viewBox="16 16 68 68"' not in html or 'class="brand-mark"' not in html:
-        out.append("缺少 planners-note 同款品牌 Logo SVG（viewBox=\"16 16 68 68\"）")
-    if "data:image/svg+xml" not in html or "viewBox='16 16 68 68'" not in html:
+    # 2) Match the standalone Desk icon shipped with this skill.
+    icon = (SKILL_ROOT / "assets/planners-desk.svg").read_text(encoding="utf-8").strip()
+    mark = re.search(r'<svg class="brand-mark"[^>]*>.*?</svg>', html, re.S)
+    paths = re.findall(r' d="([^"]+)"', icon)
+    if not mark or 'viewBox="0 0 24 24"' not in mark[0] or not paths or any(d not in mark[0] for d in paths):
+        out.append("顶栏缺少 Planner’s Desk 标志或图形与套件不一致")
+    favicon = re.search(r'<link rel="icon"[^>]*href="data:image/svg\+xml,([^"]+)"', html)
+    if not favicon or unquote(favicon[1]) != icon:
         out.append("缺少明暗自适应 SVG data-URI favicon")
 
     # 3) Strict 3-level radii & 5-token type scale inside custom CSS (outside WORKBENCH_TOKENS block)

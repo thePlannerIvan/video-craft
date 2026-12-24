@@ -367,7 +367,7 @@ class ReviewBrowserTests(unittest.TestCase):
             finally:
                 browser.close()
 
-    def test_zero_engineering_jargon_and_planners_note_brand_mark(self):
+    def test_zero_engineering_jargon_and_desk_brand_mark(self):
         from playwright.sync_api import sync_playwright
 
         with sync_playwright() as pw:
@@ -377,7 +377,7 @@ class ReviewBrowserTests(unittest.TestCase):
                 page.goto(self.host["url"], wait_until="domcontentloaded")
                 page.wait_for_selector(".beat-nav-item", timeout=15000)
 
-                self.assertEqual(page.locator('svg.brand-mark[viewBox="16 16 68 68"]').count(), 1)
+                self.assertEqual(page.locator('svg.brand-mark[viewBox="0 0 24 24"]').count(), 1)
                 self.assertEqual(page.locator('link[rel="icon"][href^="data:image/svg+xml"]').count(), 1)
 
                 visible = page.inner_text("body")

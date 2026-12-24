@@ -13,7 +13,7 @@
 
 <p align="center">
   <a href="https://demyth.info/skills/#video-craft" title="点击观看 1080p 有声完整产品演示">
-    <img src="https://demyth.info/skills/media/video-craft-preview-v1.webp?v=2" alt="Video Craft 产品交互演示：像改文档一样，剪口播视频" width="100%" />
+    <img src="https://demyth.info/skills/media/video-craft-preview-v4.webp" alt="Video Craft 产品交互演示：像改文档一样，剪口播视频" width="100%" />
   </a>
 </p>
 

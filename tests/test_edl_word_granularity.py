@@ -149,6 +149,24 @@ class PreviewGranularityTest(unittest.TestCase):
     @unittest.skipIf(os.environ.get("VIDEO_CRAFT_BROWSER_TESTS") == "0",
                      "set VIDEO_CRAFT_BROWSER_TESTS=0 to skip local browser test")
     @unittest.skipUnless(have_playwright(), "needs playwright")
+    def test_offline_preview_keeps_favicon_in_document_head(self):
+        from playwright.sync_api import sync_playwright
+
+        with tempfile.TemporaryDirectory() as td:
+            edit = Path(td)
+            write_fixture(edit)
+            build_page(edit)
+            with sync_playwright() as pw:
+                browser = pw.chromium.launch()
+                page = browser.new_page()
+                page.goto((edit / "edl_preview.html").as_uri(), wait_until="domcontentloaded")
+                self.assertEqual(page.locator('head > link[rel="icon"]').count(), 1)
+                self.assertIn("逐字剪辑", page.locator("head > title").text_content())
+                browser.close()
+
+    @unittest.skipIf(os.environ.get("VIDEO_CRAFT_BROWSER_TESTS") == "0",
+                     "set VIDEO_CRAFT_BROWSER_TESTS=0 to skip local browser test")
+    @unittest.skipUnless(have_playwright(), "needs playwright")
     def test_coarse_page_selects_the_sentence_control(self):
         """The red control: without refinement the same drag cuts 3 seconds."""
         from playwright.sync_api import sync_playwright

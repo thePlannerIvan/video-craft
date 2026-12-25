@@ -50,6 +50,10 @@ sys.path.insert(0, str(HELPERS / "_internal" / "lib"))
 from lib.planners_modules import resolve_module  # noqa: E402
 sys.path.insert(0, str(resolve_module('planners-review-core') / 'scripts' / 'lib'))
 import review_host            # noqa: E402
+if __package__:
+    from .workbench_brand import assert_workbench_brand
+else:
+    from workbench_brand import assert_workbench_brand
 import edl_review_surface     # noqa: E402
 
 WORDS = "#transcript-root .clip-row .tok.word"
@@ -385,8 +389,9 @@ class EdlPageContractCase(unittest.TestCase):
     def test_workbench_tokens_brand_mark_radii_and_type_scale(self):
         self.assertIn("/*__WORKBENCH_TOKENS__*/", self.html)
         self.assertNotIn("--wb-canvas: #FFFFFF", self.html, "不应在模板里重复定义全局令牌")
-        self.assertIn('aria-label="Planner’s Desk"', self.html)
+        self.assertIn('aria-label="Video Craft"', self.html)
         self.assertIn('viewBox="0 0 24 24"', self.html)
+        self.assertIn("M2.5 8H8.5V12H2.5Z", self.html)
         self.assertIn("data:image/svg+xml,", self.html)
         self.assertIn("prefers-color-scheme:dark", self.html)
         self.assertIn("#E24B2B", self.html)
@@ -637,7 +642,7 @@ class EdlMinimalUiAndDragCase(unittest.TestCase):
         ]
         for term in forbidden:
             self.assertNotIn(term, visible, f"可见 UI 不得出现工程术语/解释废话: {term}")
-        self.assertTrue(page.locator("svg.brand-mark[viewBox='0 0 24 24']").is_visible())
+        assert_workbench_brand(self, page, "逐字剪辑")
         self.assertTrue(page.locator("#btn-apply-cut").is_visible())
         self.assertTrue(page.locator("#btn-overall-comment").is_visible())
         self.assertTrue(page.locator("#bento-deleted").is_hidden(), "已剪清单默认收起")

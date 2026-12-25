@@ -23,6 +23,10 @@ import review_surface        # noqa: E402
 from lib.planners_modules import resolve_module  # noqa: E402
 sys.path.insert(0, str(resolve_module("planners-review-core") / "scripts" / "lib"))
 import review_host           # noqa: E402
+if __package__:
+    from .workbench_brand import assert_workbench_brand
+else:
+    from workbench_brand import assert_workbench_brand
 
 
 TIMELINE = {
@@ -367,7 +371,7 @@ class ReviewBrowserTests(unittest.TestCase):
             finally:
                 browser.close()
 
-    def test_zero_engineering_jargon_and_desk_brand_mark(self):
+    def test_zero_engineering_jargon_and_video_craft_brand_mark(self):
         from playwright.sync_api import sync_playwright
 
         with sync_playwright() as pw:
@@ -377,8 +381,7 @@ class ReviewBrowserTests(unittest.TestCase):
                 page.goto(self.host["url"], wait_until="domcontentloaded")
                 page.wait_for_selector(".beat-nav-item", timeout=15000)
 
-                self.assertEqual(page.locator('svg.brand-mark[viewBox="0 0 24 24"]').count(), 1)
-                self.assertEqual(page.locator('link[rel="icon"][href^="data:image/svg+xml"]').count(), 1)
+                assert_workbench_brand(self, page, "逐画面审阅")
 
                 visible = page.inner_text("body")
                 forbidden = [

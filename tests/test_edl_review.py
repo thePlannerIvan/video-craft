@@ -10,12 +10,12 @@
      就假定 serve root 是它）；`entry` 相对 `dir`；`feedback` 就是 `selections.json`
      （保存语义整份覆盖，与旧 `/api/save` **1:1**，不需要任何收件层形状翻译）；`watch` 盯 `edl.json`。
   ② **页面契约**：裸标记只此一次（R3）· **R11** 永久刷新出口且是**纯 HTML 链接**（不依赖页面自己的
-     JS）· **R10** 整体入口（只 wake、不写 `selections.json`）· 没有顶层读存储（不透明源陷阱）·
+     JS）· **R10** 整体入口（独立存档、不写 `selections.json`）· 没有顶层读存储（不透明源陷阱）·
      **没有任何 `await` 排在渲染前面**。
   ③ **验证第 12 条**：加载后断页**真的长出了内容**（DOM 里的词数），不是只看宿主返回 ok。
   ④ **验证第 13 条（反面对照）**：把 `connect()` 换成**永不返回** → 页面**仍须**完整画出来。
   ⑤ **保存**：拖选一个词 → 保存 → `selections.json` 被整份覆盖，键与旧时代一致（含照旧写回去的 `dir`）。
-  ⑥ **整体意见**：只 wake，**不写** `selections.json`。
+  ⑥ **整体意见**：独立存档，**不写** `selections.json`。
   ⑦ **Range**：真素材（四个真项目里素材最大的那个）上 `bytes=0-1023` **只发 1024 B**。
 
 跑法：`tests/` 下
@@ -55,6 +55,7 @@ if __package__:
 else:
     from workbench_brand import assert_workbench_brand
 import edl_review_surface     # noqa: E402
+from _stage import inline_review_receipts  # noqa: E402
 
 WORDS = "#transcript-root .clip-row .tok.word"
 REAL_PROJECTS = Path(
@@ -325,7 +326,7 @@ class EdlPageContractCase(unittest.TestCase):
         cls.builder_path = HELPERS / "_internal" / "edl_preview_build.py"
         cls.builder_source = cls.builder_path.read_text(encoding="utf-8")
         cls.template_path = VIDEO_CRAFT / "visual" / "assets" / "cut-workbench-template.html"
-        cls.html = cls.template_path.read_text(encoding="utf-8")
+        cls.html = inline_review_receipts(cls.template_path.read_text(encoding="utf-8"))
 
     def test_template_is_extracted_and_builder_is_slim(self):
         self.assertTrue(self.template_path.is_file())
@@ -352,7 +353,7 @@ class EdlPageContractCase(unittest.TestCase):
         self.assertLess(idx, self.html.index('id="staleness"'))
 
     def test_an_overall_opinion_has_its_own_entry_and_does_not_touch_selections(self):
-        """R10 / D2：整体一句**只走 wake、不写 selections.json**（写进去会被 apply_selection 静默忽略）。"""
+        """R10 / D2：整体一句**独立存档、不写 selections.json**（写进去会被 apply_selection 静默忽略）。"""
         self.assertIn('id="btn-overall-comment"', self.html)
         self.assertIn('id="ov-text"', self.html)
         self.assertIn('id="ov-send"', self.html)
@@ -803,7 +804,90 @@ class EdlMinimalUiAndDragCase(unittest.TestCase):
         page.locator("#speed-menu .wb-speed-opt", has_text="1.5x").click()
         self.assertEqual(page.inner_text("#btn-speed"), "1.5x")
 
+    def test_open_overall_popover_stays_clickable_when_window_narrows(self):
+        page = self.open_page(width=1500, stub_bridge="""
+          window.ReviewBridge = {connect: async () => ({
+            asset: async rel => rel, draft: async () => ({ok:true}),
+            writeSnapshot: async () => ({ok:true}),
+            wake: async ({submissionId}) => ({submissionId,state:"completed"})
+          })};
+        """)
+        page.click("#btn-overall-comment")
+        page.fill("#ov-text", "节奏放慢")
+        page.set_viewport_size({"width": 809, "height": 720})
+        page.wait_for_function("() => document.querySelector('#ov-send').getBoundingClientRect().right <= innerWidth", timeout=2000)
+        page.click("#ov-send", timeout=2000)
+        page.wait_for_function("() => document.querySelector('#ov-state').textContent === '已完成'", timeout=2000)
+
+    def test_open_overall_popover_tracks_only_latest_receipt(self):
+        page = self.open_page(stub_bridge="""
+          window.answers = {};
+          window.ids = [];
+          window.ReviewBridge = {connect: async () => ({
+            asset: async rel => rel,
+            draft: async () => ({ok:true}),
+            writeSnapshot: async () => ({ok:true}),
+            wake: async ({submissionId}) => {
+              ids.push(submissionId);
+              return {submissionId, state:"accepted-unverified"};
+            },
+            receipt: async submissionId => ({submissionId, state:answers[submissionId] || "accepted-unverified"})
+          })};
+        """)
+        page.click("#btn-overall-comment")
+        for note in ["第一条", "第二条"]:
+            page.fill("#ov-text", note)
+            page.click("#ov-send")
+            page.wait_for_function("() => !document.querySelector('#ov-text').value", timeout=3000)
+        first, second = page.evaluate("ids")
+        for batch, state, expected in [(first, "failed", "等待确认"), (second, "completed", "已完成")]:
+            page.evaluate("([id, state]) => answers[id] = state", [batch, state])
+            page.locator(f'[data-batch-id="{batch}"] button').evaluate("b => b.click()")
+            self.assertTrue(page.is_visible("#overall-pop"))
+            self.assertEqual(page.inner_text("#ov-state"), expected)
+
+    def test_bound_overall_snapshot_reaches_one_waiter_without_touching_selections(self):
+        # Use a synthetic origin with no desktop transport. Only the local waiter receives it.
+        home = self.tmp / "bound"
+        edit = home / "edit"
+        shutil.copytree(self.edit, edit)
+        shutil.copyfile(self.tmp / "a.mp4", home / "a.mp4")
+        surface = edl_review_surface.write_surface(edit)
+        selections = edit / "selections.json"
+        selections.write_bytes(b'{"words":[]}\n')
+        env = dict(os.environ, HOME=str(home), CODEX_THREAD_ID="", ANTIGRAVITY_LS_ADDRESS="",
+                   ANTIGRAVITY_CONVERSATION_ID="a0000000-0000-0000-0000-000000000001")
+        cli = [review_host.node_binary(), str(resolve_module("planners-review-core") / "scripts/review-host.mjs")]
+        def command(*args):
+            return json.loads(subprocess.check_output([*cli, *args], env=env))
+        host = command("open", str(surface), "--no-open", "--bind-origin")
+        self.addCleanup(review_host.stop_host, host)
+        page = self.browser.new_page()
+        self.addCleanup(page.close)
+        page.goto(host["url"])
+        page.wait_for_selector(WORDS)
+        with subprocess.Popen([*cli, "wait", str(surface), "--timeout", "9000", "--fallback", "100"],
+                              stdout=subprocess.PIPE, env=env) as waiter:
+            page.wait_for_function("async () => (await (await fetch('/__review/capabilities')).json()).waiter_online",
+                                   timeout=5000)
+            page.click("#btn-overall-comment")
+            page.fill("#ov-text", "整段稍慢")
+            page.click("#ov-send")
+            event = json.loads(waiter.communicate(timeout=12)[0])
+        self.assertEqual(event["event"], "wake")
+        snapshot = json.loads(Path(event["feedback_path"]).read_text())
+        self.assertEqual(snapshot["text"], "整段稍慢")
+        self.assertEqual(selections.read_bytes(), b'{"words":[]}\n')
+        request = event["wake"]["requestId"]
+        self.assertTrue(command("receipt", request, "--result", "processing")["claimed"])
+        self.assertFalse(command("receipt", request, "--result", "processing")["claimed"])
+        command("receipt", request, "--result", "completed")
+        page.reload()
+        page.wait_for_function("id => document.querySelector('[data-batch-id=' + id + ']')?.textContent === '已完成'",
+                               arg=snapshot["batchId"], timeout=6000)
+
     def test_d2_apply_cut_and_overall_comment_separation(self):
+        (self.edit / "cut-review-draft.json").unlink(missing_ok=True)
         sel_file = self.edit / "selections.json"
         wake_log = self.edit / review_host.WAKE_LOG_NAME
         if sel_file.exists():
@@ -842,10 +926,133 @@ class EdlMinimalUiAndDragCase(unittest.TestCase):
         ids = [w["submission_id"] for w in wakes]
         self.assertTrue(all(ids))
         self.assertNotEqual(*ids)
+        snapshots = list((self.edit / ".review-snapshots").glob("*.json"))
+        self.assertEqual(len(snapshots), 1)
+        snapshot = json.loads(snapshots[0].read_text())
+        self.assertEqual(snapshot["batchId"], ids[1])
+        self.assertEqual(snapshot["text"], "整体语速再紧凑一点")
+        self.assertNotIn("approval", snapshot)
         self.assertEqual([e["submission_id"] for e in events if e["kind"] == "write" and e["submission_id"]], ids[:1])
         self.assertIn(page.locator('meta[name="video-craft-edl-sha256"]').get_attribute("content"), wakes[0]["text"])
         page.reload()
         page.wait_for_function("() => document.querySelectorAll('#cut-receipts [data-batch-id]').length === 2")
+
+    def test_changed_selection_after_failed_write_survives_autosave_and_reload(self):
+        page = self.open_page(stub_bridge="""
+          window.ReviewBridge = {connect: async () => ({
+            asset: async rel => rel,
+            draftRead: async () => ({draft:JSON.parse(sessionStorage.draft || "{}")}),
+            draft: async body => { sessionStorage.draft=JSON.stringify(body); return {ok:true}; },
+            write: async (body, options) => {
+              if (!options) sessionStorage.auto=JSON.stringify(body);
+              else if (!sessionStorage.first) {
+                sessionStorage.first=options.submissionId;
+                throw Error("failed");
+              } else window.sent={body,id:options.submissionId};
+              return {ok:true};
+            },
+            wake: async ({submissionId}) => ({submissionId,state:"queued"})
+          })};
+        """)
+        page.click("#w1")
+        page.click("#w2", modifiers=["Shift"])
+        page.click("#btn-apply-cut")
+        page.wait_for_function("() => !!sessionStorage.first")
+        page.click("#w4")
+        page.click("#w5", modifiers=["Shift"])
+        page.wait_for_function("() => JSON.parse(sessionStorage.auto || '{}').words?.length === 4", timeout=3000)
+        page.reload()
+        page.click("#btn-apply-cut")
+        page.wait_for_function("() => !!window.sent", timeout=3000)
+        self.assertNotEqual(page.evaluate("sent.id"), page.evaluate("sessionStorage.first"))
+        self.assertEqual(page.evaluate("sent.body"), page.evaluate("JSON.parse(sessionStorage.auto)"))
+
+    def test_saved_cut_after_reload_can_notify_without_rewriting(self):
+        page = self.open_page(stub_bridge="""
+          window.ReviewBridge = {connect: async () => ({
+            asset: async rel => rel,
+            draftRead: async () => ({draft:JSON.parse(sessionStorage.draft || "{}")}),
+            draft: async body => { sessionStorage.draft=JSON.stringify(body); return {ok:true}; },
+            write: async (_, {submissionId}) => {
+              sessionStorage.writes=JSON.stringify([...JSON.parse(sessionStorage.writes || "[]"),submissionId]);
+              return {ok:true};
+            },
+            wake: async notice => {
+              if (!sessionStorage.interrupted) {
+                sessionStorage.interrupted=JSON.stringify(notice);
+                return new Promise(()=>{});
+              }
+              window.replayed=notice;
+              return {submissionId:notice.submissionId,state:"completed"};
+            },
+            receipt: async submissionId => ({submissionId,state:"saved"}),
+            retry: async submissionId => { window.retried=submissionId; return {submissionId,state:"completed"}; }
+          })};
+        """)
+        page.click("#btn-overall-comment")
+        page.fill("#ov-text", "保留开头，删掉第二句")
+        page.keyboard.press("Escape")
+        page.click("#btn-apply-cut")
+        page.wait_for_function("() => !!sessionStorage.interrupted", timeout=3000)
+        page.reload()
+        row = page.locator("#cut-receipts [data-batch-id]")
+        row.get_by_text("重试通知").evaluate("b => b.click()", timeout=3000)
+        original = page.evaluate("JSON.parse(sessionStorage.interrupted)")
+        self.assertIn("保留开头，删掉第二句", original["text"])
+        self.assertIn(page.locator('meta[name="video-craft-edl-sha256"]').get_attribute("content"), original["text"])
+        self.assertEqual(page.evaluate("window.replayed"), original)
+        self.assertEqual(page.evaluate("JSON.parse(sessionStorage.writes)"), [original["submissionId"]])
+        self.assertIn("已完成", row.text_content())
+
+    def test_lost_cut_save_reuses_batch_then_only_retries_confirmed_undelivered(self):
+        page = self.open_page()
+        ids = []
+        def lose_first_response(route):
+            sid = route.request.headers.get("x-review-submission-id")
+            if not sid:
+                route.continue_()
+                return
+            ids.append(sid)
+            response = route.fetch()
+            self.assertTrue(response.ok)
+            if len(ids) == 1:
+                route.abort()
+            else:
+                route.fulfill(response=response)
+        page.locator("#w1").click()
+        page.locator("#w3").click(modifiers=["Shift"])
+        page.route("**/__review/write", lose_first_response)
+        page.click("#btn-apply-cut")
+        page.wait_for_function("() => document.querySelector('#save-state').textContent.includes('保存失败')", timeout=5000)
+        bridge = """const connect = ReviewBridge.connect;
+        ReviewBridge.connect = async (...args) => {
+          const r = await connect(...args);
+          window.retries = []; window.wakes = [];
+          r.wake = async ({submissionId}) => { wakes.push(submissionId); throw Error("lost"); };
+          r.receipt = async submissionId => ({submissionId,state:window.statusReply || "unknown"});
+          r.retry = async submissionId => { retries.push(submissionId); return {submissionId,state:"completed"}; };
+          return r;
+        };"""
+        def patch_bridge(route):
+            response = route.fetch()
+            route.fulfill(response=response, body=response.text() + "\n" + bridge)
+        page.route("**/__review/bridge.js", patch_bridge)
+        page.reload()
+        page.wait_for_function("() => !!window.wakes")
+        page.click("#btn-apply-cut")
+        page.wait_for_function("() => window.wakes.length === 1", timeout=5000)
+        self.assertEqual(ids, [ids[0], ids[0]])
+        self.assertTrue(json.loads((self.edit / "selections.json").read_text())["words"])
+        row = page.locator(f'[data-batch-id="{ids[0]}"]')
+        row.get_by_text("检查状态").evaluate("b => b.click()")
+        self.assertEqual(page.evaluate("retries"), [])
+        page.evaluate("window.statusReply='undelivered'")
+        row.get_by_text("检查状态").evaluate("b => b.click()")
+        row.get_by_text("重试通知").evaluate("b => b.click()")
+        self.assertEqual(page.evaluate("retries"), [ids[0]])
+        self.assertEqual(page.evaluate("wakes"), [ids[0]])
+        self.assertIn("已完成", row.text_content())
+        self.assertEqual(len(ids), 2)
 
     def test_topbar_stage_badge_without_cross_mode_switcher(self):
         page = self.open_page()

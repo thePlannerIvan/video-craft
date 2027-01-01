@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import subprocess
 import struct
 import sys
 import tempfile
@@ -113,7 +115,7 @@ class ReviewBrowserTests(unittest.TestCase):
         self.project = Path(tempfile.mkdtemp(prefix="video-craft-browser-")).resolve()
         (self.project / "review").mkdir()
         (self.project / "review" / "index.html").write_text(
-            TEMPLATE.read_text(encoding="utf-8"), encoding="utf-8"
+            build_review.inline_review_receipts(TEMPLATE.read_text(encoding="utf-8")), encoding="utf-8"
         )
         (self.project / "timeline").mkdir()
         (self.project / "timeline" / "timeline.json").write_text(
@@ -144,6 +146,79 @@ class ReviewBrowserTests(unittest.TestCase):
 
         page.on("request", on_request)
         page.on("response", on_response)
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg for a playable video")
+    def test_initial_composite_is_visible_after_async_asset_attachment(self):
+        from playwright.sync_api import sync_playwright
+        subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i",
+                        "color=c=black:s=320x180:d=1", "-c:v", "libvpx", str(self.project / "sample.webm")],
+                       check=True)
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page(viewport={"width": 809, "height": 760})
+            page.add_init_script("""
+              window.__COMPOSITE_VIDEO_URL__ = "sample.webm";
+              window.__REVIEW_DATA__ = {media:{compositeVideo:"sample.webm"}};
+            """)
+            page.goto(self.host["url"])
+            page.wait_for_function("() => document.querySelector('#composite-video-player').readyState >= 2", timeout=5000)
+            self.assertTrue(page.is_visible("#composite-video-player"))
+            self.assertFalse(page.is_visible("#composite-empty-placeholder"))
+            browser.close()
+
+    def test_latest_save_status_tracks_only_its_own_receipt(self):
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page()
+            page.goto(self.host["url"])
+            page.wait_for_selector(".beat-nav-item")
+            page.evaluate("""() => {
+              window.ids = [];
+              window.answers = {};
+              window.__vcReview.wake = async ({submissionId}) => {
+                ids.push(submissionId);
+                return {submissionId, state:"queued"};
+              };
+              window.__vcReview.receipt = async submissionId => ({submissionId, state:answers[submissionId] || "queued"});
+            }""")
+            for text in ["第一条", "第二条"]:
+                page.fill("#fb-text", text)
+                page.click("#fb-save")
+                page.wait_for_function("() => document.querySelector('#fb-text').value === ''", timeout=3000)
+            first, second = page.evaluate("ids")
+            for batch, state in [(second, "completed"), (first, "failed")]:
+                page.evaluate("([id, result]) => answers[id] = result", [batch, state])
+                page.wait_for_function("id => /已完成|处理失败/.test(document.querySelector('[data-batch-id=' + id + ']').textContent)", arg=batch, timeout=6000)
+                self.assertIn("已完成", page.text_content("#save-state"))
+            browser.close()
+
+    def test_lost_write_response_recovers_original_step_without_duplicating_it(self):
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page()
+            page.goto(self.host["url"])
+            page.wait_for_selector(".beat-nav-item")
+            page.fill("#fb-text", "放慢这个镜头")
+            def lose_response(route):
+                self.assertTrue(route.fetch().ok)
+                route.abort()
+            page.route("**/__review/write", lose_response, times=1)
+            page.click("#fb-save")
+            page.wait_for_function("() => document.querySelector('#save-state').textContent.includes('保存失败')")
+            path = submissions_file(self.project)
+            original = json.loads(path.read_text())
+            page.reload()
+            page.wait_for_selector(".beat-nav-item")
+            self.assertEqual(page.input_value("#fb-text"), "放慢这个镜头")
+            page.click("#fb-save")
+            page.wait_for_function("() => !document.querySelector('#fb-text').value")
+            self.assertEqual(json.loads(path.read_text()), original)
+            wakes = [e for e in map(json.loads, Path(self.host["wake_log"]).read_text().splitlines())
+                     if e["kind"] == "wake"]
+            self.assertEqual([w["submission_id"] for w in wakes], [original["records"][0]["batchId"]])
+            browser.close()
 
     def test_page_reads_timeline_through_the_bridge_and_submits(self):
         from playwright.sync_api import sync_playwright

@@ -24,7 +24,7 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 
 from _geometry import resolve_project_frame
-from _stage import inline_workbench_tokens
+from _stage import inline_review_receipts, inline_workbench_tokens
 from review_surface import write_surface, validate_surface
 import review_copy
 
@@ -944,7 +944,7 @@ def write_review_files(project_root: Path, review_data: dict) -> tuple[Path, Pat
     index_path = review_dir / "index.html"
 
     template_content = inline_workbench_tokens(
-        template_path.read_text(encoding="utf-8"),
+        inline_review_receipts(template_path.read_text(encoding="utf-8")),
         tokens_path.read_text(encoding="utf-8"),
     )
 

@@ -1768,27 +1768,30 @@ function showSaveState(msg, kind) {
 }
 
 /* === Undo Snapshot Stack === */
+function selectionSnapshot() {
+  return { sel: [...sel], pauseTargets: [...pauseTargets], restoreSet: [...restoreSet], fixes: [...fixes] };
+}
+
 function pushUndoSnapshot() {
-  state.undoStack.push({
-    sel: new Set(sel),
-    pauseTargets: new Map(pauseTargets),
-    restoreSet: new Set(restoreSet),
-    fixes: new Map(fixes),
-  });
+  state.undoStack.push(selectionSnapshot());
+}
+
+function restoreSelection(snap) {
+  sel.clear();
+  snap.sel.forEach(v => sel.add(v));
+  pauseTargets.clear();
+  snap.pauseTargets.forEach(([k, v]) => pauseTargets.set(k, v));
+  restoreSet.clear();
+  snap.restoreSet.forEach(v => restoreSet.add(v));
+  fixes.clear();
+  snap.fixes.forEach(([k, v]) => fixes.set(k, v));
+  syncTranscriptClasses();
 }
 
 function undoLast() {
   const snap = state.undoStack.pop();
   if (!snap) return;
-  sel.clear();
-  snap.sel.forEach((v) => sel.add(v));
-  pauseTargets.clear();
-  snap.pauseTargets.forEach((v, k) => pauseTargets.set(k, v));
-  restoreSet.clear();
-  snap.restoreSet.forEach((v) => restoreSet.add(v));
-  fixes.clear();
-  snap.fixes.forEach((v, k) => fixes.set(k, v));
-  syncTranscriptClasses();
+  restoreSelection(snap);
   if (state.cutPreview && state.cur >= 0) seekTo(state.t, false, true);
   scheduleAutoSave("已撤销上一步改动", false);
 }
@@ -1839,6 +1842,7 @@ async function writeSelectionsNow() {
   statusDot.classList.add("busy");
   statusTitle.textContent = "自动保存中…";
   try {
+    if (recoverSelection) await persistCutReceipts();
     await review.write(payload);
     clearTimeout(savePulseTimer);
     savePulseTimer = setTimeout(() => {
@@ -1856,6 +1860,7 @@ async function writeSelectionsNow() {
 
 function scheduleAutoSave(msg, allowUndo) {
   if (msg) showToast(msg, allowUndo);
+  delete pendingCuts["剪接"];
   if (!review) return;
   statusDot.classList.add("busy");
   statusTitle.textContent = "自动保存中…";
@@ -2905,23 +2910,13 @@ fixInput.addEventListener("keydown", (e) => {
 const applyBtn = document.getElementById("btn-apply-cut");
 const edlVersion = document.querySelector('meta[name="video-craft-edl-sha256"]').content;
 const cutBatches = [];
-const receiptLabels = {
-  saved: "已保存，尚未通知", queued: "排队中", processing: "正在处理",
-  completed: "已完成", failed: "处理失败", "accepted-unverified": "等待确认",
-  undelivered: "已保存，未送达",
-};
+/* INLINE_REVIEW_RECEIPTS */
 let submitting = false;
-function cutLabel(batch) {
-  return receiptLabels[batch.state] || "等待确认";
-}
-function acceptReceipt(batch, result) {
-  if (["completed", "failed"].includes(batch.state)) return;
-  if (result?.submissionId === batch.id && Object.hasOwn(receiptLabels, result.state)) {
-    if (batch.state === "processing" && !["completed", "failed"].includes(result.state)) return;
-    batch.state = result.state;
-  } else if (!batch.state && result?.via === "none" && result.woke === false) {
-    batch.state = "saved";
-  }
+let pendingCuts = {};
+let recoverSelection = false;
+function savedNotice(id) {
+  const batch = cutBatches.find(b => b.id === id);
+  return batch?.notice ? { submissionId: id, unit: batch.unit, text: batch.notice } : null;
 }
 function drawCutReceipts() {
   const list = document.getElementById("cut-receipts");
@@ -2930,54 +2925,65 @@ function drawCutReceipts() {
     const row = document.createElement("div");
     row.className = "wb-status-row";
     const status = document.createElement("strong");
-    status.dataset.batchId = batch.id;
-    status.textContent = cutLabel(batch);
+    drawReceipt(status, batch.id);
     row.append(batch.unit + " " + batch.time, status);
     list.append(row);
   }
 }
 async function persistCutReceipts() {
-  if (review.draft) await review.draft({ batches: cutBatches });
-}
-let checkingReceipts = false;
-async function checkReceipts() {
-  if (!review?.receipt || checkingReceipts || document.hidden) return;
-  checkingReceipts = true;
-  try {
-    for (const batch of cutBatches) {
-      if (["completed", "failed"].includes(batch.state)) continue;
-      try { acceptReceipt(batch, await review.receipt(batch.id)); } catch { continue; }
-    }
-    drawCutReceipts();
-  } finally { checkingReceipts = false; }
+  const selection = recoverSelection ? { edlVersion, ...selectionSnapshot() } : null;
+  const saved = await review.draft({ batches: cutBatches, pendingCuts, selection });
+  if (!saved?.ok) throw Error("未确认草稿写入");
 }
 async function submitCut(unit, text, payload) {
   if (submitting) return;
   submitting = true;
-  const id = "cut-" + Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, "0")).join("");
-  const batch = { id, unit, time: new Date().toLocaleTimeString("zh-CN") };
+  const pending = pendingCuts[unit];
+  if (payload) recoverSelection = true;
+  if (pending?.edlVersion !== edlVersion || pending.text !== text ||
+      JSON.stringify(pending.payload) !== JSON.stringify(payload)) pendingCuts[unit] = {
+    id: "cut-" + Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, "0")).join(""),
+    text, payload, edlVersion,
+  };
+  const { id } = pendingCuts[unit];
+  if (text) {
+    ovState.dataset.receiptFor = id;
+    ovState.textContent = "保存中…";
+  }
+  const message = payload
+    ? "video-craft helpers/stage_cut.py apply --selection-file <本批快照> --edl-sha256 " + edlVersion
+    : "整段剪辑意见，EDL " + edlVersion;
+  const notice = message + " · 批次 " + id + " · 意见 " + JSON.stringify(text);
+  const batch = { id, unit, notice, time: new Date().toLocaleTimeString("zh-CN") };
   try {
-    if (payload) {
-      clearTimeout(autoSaveTimer);
-      const saved = await review.write(payload, { submissionId: id });
-      if (saved?.ok === false) throw new Error("未确认写入");
-    }
-    cutBatches.unshift(batch);
+    if (payload) clearTimeout(autoSaveTimer);
     await persistCutReceipts();
-    const message = payload
-      ? "video-craft helpers/stage_cut.py apply --selection-file <本批快照> --edl-sha256 " + edlVersion
-      : "整段剪辑意见，EDL " + edlVersion;
+    if (!payload) {
+      const saved = await review.writeSnapshot({ batchId: id, text, edlVersion }, { submissionId: id });
+      if (!saved?.ok) throw new Error("未确认写入");
+    } else {
+      const saved = await review.write(payload, { submissionId: id });
+      if (!saved?.ok) throw new Error("未确认写入");
+    }
+    if (payload && pendingCuts[unit]?.id === id) recoverSelection = false;
+    delete pendingCuts[unit];
+    cutBatches.unshift(batch);
+    try { await persistCutReceipts(); }
+    catch (error) {
+      cutBatches.shift();
+      if (payload) recoverSelection = true;
+      pendingCuts[unit] = { id, text, payload, edlVersion };
+      throw error;
+    }
     try {
-      const result = await review.wake({
-        submissionId: id, unit, text: message + " · 批次 " + id + " · 意见 " + JSON.stringify(text)
-      });
-      acceptReceipt(batch, result);
-      if (ovText.value.trim() === text) ovText.value = "";
-    } catch { /* 保留输入，只核对原号。 */ }
+      const result = await review.wake(savedNotice(id));
+      acceptReceipt(id, result);
+      batch.state = receiptStates.get(id);
+    } catch { /* 业务已保存，只核对原号。 */ }
+    if (ovText.value.trim() === text) ovText.value = "";
     drawCutReceipts();
     await persistCutReceipts().catch(() => {});
-    const msg = cutLabel(batch);
-    if (text) ovState.textContent = msg;
+    const msg = batchLabel(id);
     if (payload) {
       statusDot.classList.remove("busy");
       statusDot.classList.add("ok");
@@ -2986,7 +2992,10 @@ async function submitCut(unit, text, payload) {
     }
     showToast(msg, false);
   } catch {
-    if (text) ovState.textContent = "保存失败，输入已保留";
+    if (ovState.dataset.receiptFor === id) {
+      delete ovState.dataset.receiptFor;
+      ovState.textContent = "保存失败，输入已保留";
+    }
     if (payload) showSaveState("保存失败，请重试", "err");
   } finally { submitting = false; }
 }
@@ -3000,14 +3009,22 @@ const overallPop = document.getElementById("overall-pop");
 const ovText = document.getElementById("ov-text");
 const ovState = document.getElementById("ov-state");
 
+function positionOverallPopover() {
+  if (overallPop.hidden) return;
+  const r = overallBtn.getBoundingClientRect();
+  clampPopover(overallPop, r.right - overallPop.offsetWidth, r.bottom + 6);
+}
+window.addEventListener("resize", positionOverallPopover);
+
 overallBtn.addEventListener("click", (e) => {
   e.stopPropagation();
   const wasHidden = overallPop.hidden;
   closeAllPopovers();
   if (wasHidden) {
+    delete ovState.dataset.receiptFor;
     ovState.textContent = "";
-    const r = overallBtn.getBoundingClientRect();
-    clampPopover(overallPop, r.right - 300, r.bottom + 6);
+    overallPop.hidden = false;
+    positionOverallPopover();
     ovText.focus();
   }
 });
@@ -3243,9 +3260,18 @@ async function connectBridge() {
   }
   try {
     const draft = await review.draftRead?.();
+    pendingCuts = draft?.draft?.pendingCuts || {};
+    const selection = draft?.draft?.selection;
+    if (selection?.edlVersion === edlVersion && !state.undoStack.length) {
+      recoverSelection = true;
+      restoreSelection(selection);
+    }
+    const restored = pendingCuts["整段"] || pendingCuts["剪接"];
+    if (restored?.edlVersion === edlVersion && !ovText.value) ovText.value = restored.text;
     const batches = draft?.draft?.batches;
     if (Array.isArray(batches)) cutBatches.push(...batches.filter(b => b?.id && b.unit));
   } catch { /* 不影响旧宿主浏览 */ }
+  for (const b of cutBatches) if (b.state) receiptStates.set(b.id, b.state);
   drawCutReceipts();
   void checkReceipts();
   setInterval(checkReceipts, 4000);

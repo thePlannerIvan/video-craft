@@ -102,6 +102,11 @@ _TOKENS_BEGIN = "/*===WORKBENCH_TOKENS_BEGIN===*/"
 _TOKENS_END = "/*===WORKBENCH_TOKENS_END===*/"
 
 
+def inline_review_receipts(template_html: str) -> str:
+    script = Path(__file__).resolve().parents[2] / "visual/assets/review-receipts.js"
+    return template_html.replace("/* INLINE_REVIEW_RECEIPTS */", script.read_text(encoding="utf-8"), 1)
+
+
 def inline_workbench_tokens(template_html: str, tokens_css: str) -> str:
     """Inline canonical workbench-tokens.css verbatim and validate <style> braces/parens."""
     stripped_tokens = tokens_css.rstrip()

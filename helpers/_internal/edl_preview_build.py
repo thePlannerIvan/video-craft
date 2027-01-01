@@ -30,7 +30,7 @@ if str(INTERNAL_DIR) not in sys.path:
     sys.path.insert(0, str(INTERNAL_DIR))
 
 from _edl import edl_digest  # noqa: E402
-from _stage import inline_workbench_tokens  # noqa: E402
+from _stage import inline_review_receipts, inline_workbench_tokens  # noqa: E402
 from _timecode import flatten as _flatten, parse_srt_file as _parse_srt_file  # noqa: E402
 
 PREVIEW_KEY = "__PREVIEW__"
@@ -241,7 +241,7 @@ def build_preview(edit_dir: Path, rendered_preview: Path | None = None, parser: 
     project_title = edit.parent.name if edit.name == "edit" and edit.parent.name else edit.name
 
     tokens_text = TOKENS_PATH.read_text(encoding="utf-8")
-    html_text = inline_workbench_tokens(TEMPLATE_PATH.read_text(encoding="utf-8"), tokens_text)
+    html_text = inline_workbench_tokens(inline_review_receipts(TEMPLATE_PATH.read_text(encoding="utf-8")), tokens_text)
 
     replacements = {
         "__EDL_SHA256__": edl_digest(edit / "edl.json"),

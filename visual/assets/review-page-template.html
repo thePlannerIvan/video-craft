@@ -924,6 +924,7 @@ body[data-orientation="portrait"] .beat-nav-item.has-thumb .beat-nav-title {
   let cachedRecords = [];
   let pendingDraftForTimeline = null;
   let draftTimer = null;
+  let pendingRecord = null;
   let saving = false;
 
   const fbText = document.getElementById("fb-text");
@@ -958,9 +959,18 @@ body[data-orientation="portrait"] .beat-nav-item.has-thumb .beat-nav-title {
     return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   }
 
-  function label(message, kind = "") {
+  function label(message, kind = "", batchId = null) {
     const el = document.getElementById("save-state");
-    if (el) { el.textContent = message; el.className = kind; }
+    if (el) {
+      el.textContent = message;
+      el.className = kind;
+      if (batchId) {
+        const delivery = document.createElement("span");
+        delivery.dataset.receiptFor = batchId;
+        delivery.textContent = batchLabel(batchId);
+        el.append(" · ", delivery);
+      }
+    }
     statusDot.classList.remove("busy", "error");
     if (kind === "dirty") statusDot.classList.add("busy");
     else if (kind === "error") statusDot.classList.add("error");
@@ -1172,6 +1182,12 @@ body[data-orientation="portrait"] .beat-nav-item.has-thumb .beat-nav-title {
   })();
 
   /* === Dual-Stage View Switcher (live | composite | static fallback) === */
+  function syncCompositeVisibility(video) {
+    const available = Boolean(video?.getAttribute("src"));
+    if (video) video.style.display = available ? "block" : "none";
+    document.getElementById("composite-empty-placeholder").hidden = available;
+  }
+
   function setStageViewMode(mode) {
     window.__vcSetStageMode = setStageViewMode;
     if (stageViewMode === "live" && mode !== "live") liveStage.pause();
@@ -1183,7 +1199,6 @@ body[data-orientation="portrait"] .beat-nav-item.has-thumb .beat-nav-title {
     const compWrap = document.getElementById("composite-player-wrap");
     const staticWrap = document.getElementById("static-stage-wrap");
     const compVid = document.getElementById("composite-video-player");
-    const compEmpty = document.getElementById("composite-empty-placeholder");
     const statusLabel = document.getElementById("stage-status-label");
 
     if (liveWrap) liveWrap.hidden = (mode !== "live");
@@ -1193,14 +1208,7 @@ body[data-orientation="portrait"] .beat-nav-item.has-thumb .beat-nav-title {
 
     if (mode === "composite") {
       pauseGlobalPlayback();
-      const compSrc = compVid && compVid.getAttribute("src");
-      if (compSrc) {
-        compVid.style.display = "block";
-        if (compEmpty) compEmpty.hidden = true;
-      } else {
-        if (compVid) compVid.style.display = "none";
-        if (compEmpty) compEmpty.hidden = false;
-      }
+      syncCompositeVisibility(compVid);
     } else if (mode === "live") {
       if (compVid && !compVid.paused) { try { compVid.pause(); } catch {} }
       pauseGlobalPlayback();
@@ -1938,13 +1946,12 @@ body[data-orientation="portrait"] .beat-nav-item.has-thumb .beat-nav-title {
     if (btn) btn.classList.toggle("approved", state.approved);
     const status = document.getElementById("approval-receipt");
     if (state.approvalMeta?.batchId) {
-      status.dataset.batchId = state.approvalMeta.batchId;
-      status.textContent = batchLabel(state.approvalMeta.batchId);
+      drawReceipt(status, state.approvalMeta.batchId);
     }
     if (lbl) lbl.textContent = state.approved ? "已确认导出" : "确认可导出";
   }
 
-  async function collectSubmissionsDoc() {
+  async function collectSubmissionsDoc(strict = true) {
     try {
       const text = await review.readText(submissionsRel, { optional: true });
       if (text) {
@@ -1957,68 +1964,44 @@ body[data-orientation="portrait"] .beat-nav-item.has-thumb .beat-nav-title {
         }
         if (Array.isArray(doc)) return { records: doc, approval: null };
       }
-    } catch {}
+    } catch (error) { if (strict) throw error; }
     return { records: [], approval: null };
   }
 
-  const receiptStates = new Map();
-  const receiptLabels = {
-    saved: "已保存，尚未通知", queued: "排队中", processing: "正在处理",
-    completed: "已完成", failed: "处理失败", "accepted-unverified": "等待确认",
-    undelivered: "已保存，未送达",
-  };
+  /* INLINE_REVIEW_RECEIPTS */
   function newBatchId() {
     return "review-" + Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, "0")).join("");
   }
-  function batchLabel(id) {
-    return receiptLabels[receiptStates.get(id)] || "已保存，等待确认";
+  function savedNotice(id) {
+    const approval = state.approvalMeta?.batchId === id;
+    const record = cachedRecords.find(rec => rec.batchId === id);
+    if (!approval && !record) return null;
+    const action = approval ? "approval" : "feedback";
+    const unit = approval ? (state.approvalMeta.approved ? "导出确认" : "取消导出")
+      : (record.phase === "overall" ? "整片" : record.stepId);
+    return { submissionId: id, unit,
+      text: "video-craft/visual " + JSON.stringify({ action, unit, batchId: id }) +
+        " · helpers/review_inbox.py --batch-id " + id + " --snapshot-file <snapshot>" };
   }
-  function acceptReceipt(id, result) {
-    const prior = receiptStates.get(id);
-    if (["completed", "failed"].includes(prior)) return;
-    if (result?.submissionId === id && Object.hasOwn(receiptLabels, result.state)) {
-      if (prior === "processing" && !["completed", "failed"].includes(result.state)) return;
-      receiptStates.set(id, result.state);
-    } else if (!prior && result?.via === "none" && result.woke === false) {
-      receiptStates.set(id, "saved");
-    }
-  }
-  async function notifyBatch(id, unit, action) {
+  async function notifyBatch(id) {
     try {
-      const result = await review.wake({ submissionId: id, unit,
-        text: "video-craft/visual " + JSON.stringify({ action, unit, batchId: id }) +
-          " · helpers/review_inbox.py --batch-id " + id + " --snapshot-file <本批快照>" });
+      const result = await review.wake(savedNotice(id));
       acceptReceipt(id, result);
     } catch { /* 已写入，投递未核对。只查回执，不重复唤醒。 */ }
     renderNotes();
-    return batchLabel(id);
   }
-  let checkingReceipts = false;
-  async function checkReceipts() {
-    if (!review?.receipt || checkingReceipts || document.hidden) return;
-    checkingReceipts = true;
-    try {
-      for (const el of document.querySelectorAll("[data-batch-id]")) {
-        const id = el.dataset.batchId;
-        if (["completed", "failed"].includes(receiptStates.get(id))) continue;
-        try { acceptReceipt(id, await review.receipt(id)); } catch { continue; }
-        if (el.dataset.batchId === id) el.textContent = batchLabel(id);
-      }
-    } finally { checkingReceipts = false; }
-  }
-
   async function writeSubmissionsDoc(records, approvalPayload = state.approvalMeta, submissionId = null) {
     const doc = {
       contract_version: "video-craft-review-submissions/1.0.0",
       surface: "video-craft/visual",
-      updated_at: new Date().toISOString(),
+      updated_at: submissionId ? (records.find(r => r.batchId === submissionId) || approvalPayload).createdAt : new Date().toISOString(),
       records,
     };
     if (approvalPayload && typeof approvalPayload === "object") {
       doc.approval = approvalPayload;
     }
     const saved = await review.write(doc, submissionId ? { submissionId } : undefined);
-    if (saved?.ok === false) throw new Error("未确认写入");
+    if (!saved?.ok) throw new Error("未确认写入");
   }
 
   function buildRecord(text) {
@@ -2107,8 +2090,7 @@ body[data-orientation="portrait"] .beat-nav-item.has-thumb .beat-nav-title {
       top.append(tBtn, uSpan);
       if (rec.batchId) {
         const status = document.createElement("span");
-        status.dataset.batchId = rec.batchId;
-        status.textContent = batchLabel(rec.batchId);
+        drawReceipt(status, rec.batchId);
         top.append(status);
       }
 
@@ -2159,19 +2141,27 @@ body[data-orientation="portrait"] .beat-nav-item.has-thumb .beat-nav-title {
     fbSaveBtn.disabled = true;
     label("保存中…", "dirty");
     try {
+      clearTimeout(draftTimer);
       const prevDoc = await collectSubmissionsDoc();
-      const record = buildRecord(text);
-      const nextRecords = prevDoc.records.concat([record]);
+      const record = pendingRecord?.text === text ? pendingRecord : buildRecord(text);
+      pendingRecord = record;
+      await persistDraft();
+      const existing = prevDoc.records.find(r => r.batchId === record.batchId);
+      if (existing && JSON.stringify(existing) !== JSON.stringify(record)) throw Error("批次内容冲突");
+      const nextRecords = existing ? prevDoc.records : prevDoc.records.concat([record]);
       const preservedApproval = prevDoc.approval;
-      await writeSubmissionsDoc(nextRecords, preservedApproval, record.batchId);
+      if (!existing) await writeSubmissionsDoc(nextRecords, preservedApproval, record.batchId);
+      pendingRecord = null;
+      try { await persistDraft(fbText.value.trim() === text ? "" : fbText.value); }
+      catch (error) { pendingRecord = record; throw error; }
       cachedRecords = nextRecords;
       state.approvalMeta = preservedApproval;
       renderNotes();
       renderBeats();
       const now = new Date();
       const hhmmss = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
-      const delivery = await notifyBatch(record.batchId, record.phase === "overall" ? "整片" : record.stepId, "feedback");
-      label(`已写入 · ${hhmmss} · ${delivery}`, "ok");
+      await notifyBatch(record.batchId);
+      label(`已写入 · ${hhmmss}`, "ok", record.batchId);
       if (staleNoted) noteStaleFree("内容已更新，请刷新。", { withReload: true });
       if (fbText.value.trim() === text) fbText.value = "";
       syncSaveButtonState();
@@ -2213,9 +2203,9 @@ body[data-orientation="portrait"] .beat-nav-item.has-thumb .beat-nav-title {
       syncApproveButton();
       cachedRecords = prevDoc.records;
       renderNotes();
-      const delivery = await notifyBatch(envelope.batchId, nextApproved ? "导出确认" : "取消导出", "approval");
+      await notifyBatch(envelope.batchId);
       syncApproveButton();
-      label((nextApproved ? "已确认可导出" : "已取消导出确认") + " · " + delivery, "ok");
+      label(nextApproved ? "已确认可导出" : "已取消导出确认", "ok", envelope.batchId);
       showToast(nextApproved ? "已确认可导出" : "已取消确认");
     } catch (e) {
       label(`确认失败：${e.message}`, "error");
@@ -2226,16 +2216,20 @@ body[data-orientation="portrait"] .beat-nav-item.has-thumb .beat-nav-title {
   });
 
   /* === Draft Save / Restore === */
-  async function saveDraft() {
-    if (!review) return;
-    try {
-      await review.draft({
-        text: fbText.value,
+  async function persistDraft(text = fbText.value) {
+      const result = await review.draft({
+        text, pendingRecord,
         mode: fbMode,
         stepId: state.step,
         snapshot: window.__REVIEW_DATA__?.snapshot || loadedTimelineId,
         theme: themeMode,
       });
+      if (!result?.ok) throw Error("未确认草稿写入");
+  }
+  async function saveDraft() {
+    if (!review) return;
+    try {
+      await persistDraft();
       if (!saving) label("草稿已保存 · 尚未提交", "dirty");
     } catch (error) { label(`草稿保存失败：${error.message} · 内容仍在页面`, "error"); }
   }
@@ -2243,6 +2237,7 @@ body[data-orientation="portrait"] .beat-nav-item.has-thumb .beat-nav-title {
     let draft = null;
     try { draft = JSON.parse(await review.readText(DRAFT_REL, { optional: true })); } catch { return; }
     if (!draft) return;
+    if (draft.pendingRecord?.batchId && draft.pendingRecord.status === "open") pendingRecord = draft.pendingRecord;
     if (!draft.text && !draft.mode && !draft.theme) return;
     if (draft.text) {
       fbText.value = draft.text;
@@ -2404,12 +2399,13 @@ body[data-orientation="portrait"] .beat-nav-item.has-thumb .beat-nav-title {
 
     const sizesOf = (rel) => (rel && window.__REVIEW_DATA__?.media?.sizes?.[rel]) || null;
     const compVid = document.getElementById("composite-video-player");
-    const compUrl = data.compositeVideoUrl || window.__COMPOSITE_VIDEO_URL__
+    const compUrl = data.compositeVideoUrl || window.__COMPOSITE_VIDEO_URL__ || window.__REVIEW_DATA__?.media?.compositeVideo
       || window.__REVIEW_DATA__?.media?.previewVideo || window.__SPEAKER_VIDEO_URL__
       || window.__REVIEW_DATA__?.media?.speakerVideo;
     const compSize = compUrl ? sizesOf(compUrl) : null;
     if (compVid && compUrl && (!compSize || !compSize.oversized)) {
       await attachMedia(compVid, compUrl);
+      syncCompositeVisibility(compVid);
     }
     if (compVid) {
       compVid.addEventListener("timeupdate", () => {
@@ -2581,7 +2577,7 @@ body[data-orientation="portrait"] .beat-nav-item.has-thumb .beat-nav-title {
         }
       });
     }
-    const existingDoc = await collectSubmissionsDoc();
+    const existingDoc = await collectSubmissionsDoc(false);
     cachedRecords = existingDoc.records;
     state.approvalMeta = existingDoc.approval;
     state.approved = Boolean(existingDoc.approval && existingDoc.approval.approved === true);

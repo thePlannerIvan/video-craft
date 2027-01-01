@@ -157,8 +157,8 @@ def check_project(project: Path) -> list[str]:
     page = project / PAGE_REL
     if not page.is_file():
         problems.append(
-            f"缺少审阅面 {page}——先把 visual/assets/review-page-template.html "
-            "复制到 <project>/review/index.html（见 references/review-and-delivery.md）"
+            f"缺少审阅面 {page}——先运行 helpers/review.py <project> "
+            "重新构建页面（见 references/review-and-delivery.md）"
         )
     elif PAGE_BRIDGE_MARKER not in page.read_text(encoding="utf-8", errors="replace"):
         # 一份过期副本没有注入点：宿主 serve 时替换不到东西，桥永远不加载，
@@ -166,12 +166,12 @@ def check_project(project: Path) -> list[str]:
         if LEGACY_SAVE_MARKER in page.read_text(encoding="utf-8", errors="replace"):
             problems.append(
                 f"{page} 是直存时代的审阅面（自己 POST 到已退役的 /api/feedback）——"
-                "重新复制 visual/assets/review-page-template.html 覆盖它"
+                "请运行 helpers/review.py <project> 重新构建页面"
             )
         else:
             problems.append(
                 f"{page} 是剪贴板时代的审阅面（只写剪贴板，连不上审阅宿主）——"
-                "重新复制 visual/assets/review-page-template.html 覆盖它"
+                "请运行 helpers/review.py <project> 重新构建页面"
             )
     data_path = project / 'review/review_data.json'
     if not (project / TIMELINE_REL).is_file() and not data_path.is_file():

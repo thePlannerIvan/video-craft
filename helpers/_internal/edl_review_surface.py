@@ -8,7 +8,7 @@
     读它去改 EDL），不是一句回对话的话。工件不许穿过人类语言通道：几十上百条浮点区间塞进
     一句 prompt 再变回 JSON 是丢信息的（规则"信息跨过任何一条边界都必须还是同一件事"）。
     `wake` 只当**门铃**。
-  · **整体意见（R10）走另一条通道**：页面另给一个「整段意见」入口，它**只 wake、不写
+  · **整体意见（R10）走另一条通道**：页面另给一个「整段意见」入口，它**独立保存快照后 wake、不写
     `selections.json`** —— 写进去会被 `apply_selection.py` 静默忽略（它只 get
     `words/pauses/restore/fixes`），那是一个死字段（R5b 的反面：进了数据却没人读）。
 
@@ -109,7 +109,7 @@ def surface_document(edit) -> dict:
         'wake': {'mode': 'queue', 'text': WAKE_TEXT},
         'watch': list(WATCH),
         'draft': 'cut-review-draft.json',
-        'capabilities': ['draft'],
+        'capabilities': ['draft', 'writeSnapshot'],
     }
 
 

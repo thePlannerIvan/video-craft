@@ -32,9 +32,11 @@
 
 收到原对话通知后，核对批次号、审阅面与快照。按通知中的命令登记 `processing`，已处理的批次跳过。使用通知指向的不可变数据文件，缺少快照或版本不符时停止核对。
 
-- **逐字选择**用 `python3 "<craft>/helpers/stage_cut.py" apply --project "<project>" --selection-file "<snapshot>" --edl-sha256 "<提交时的 EDL 摘要>"`。只应用本批剪点，重建逐字页。整段意见单独读取本批通知，不读写选择文件。
+- **逐字选择**用 `python3 "<craft>/helpers/stage_cut.py" apply --project "<project>" --selection-file "<snapshot>" --edl-sha256 "<提交时的 EDL 摘要>"`。只应用本批剪点，重建逐字页。整段意见通过宿主的 `writeSnapshot` 单独存档，读取该批的 `text` 和 `edlVersion`，不读写选择文件。旧宿主缺少该能力时升级宿主并重建审阅面。
 - **逐画面反馈或独立确认**用 `python3 "<craft>/helpers/review_inbox.py" "<project>" --batch-id "<submissionId>" --snapshot-file "<snapshot>"`。普通批次只收对应记录。导出确认须与当前独立确认相符，并通过快照和实时源码校验。仅在手工核对未绑定工作台时用不带批次参数的全量收件。
 - 检查 `imported`、`skipped`、`rejected` 与 `approval`。核实本批写回后登记 `completed`，明确失败登记 `failed` 并说明原因。向原对话回复本批结果。普通反馈不可代替出片授权。
+
+保存失败时保留原文并按原号再次保存。已保存但送达不明时使用「检查状态」，明确未送达时使用「重试通知」，不重放剪辑或授权操作。
 
 返修步骤如下。
 

@@ -1342,6 +1342,7 @@ select {
         <div class="wb-status-pop" id="status-pop">
           <div style="font-weight:580;color:var(--wb-ink-strong)" id="status-title">准备就绪</div>
           <div class="wb-status-row"><span>同步通道</span><strong id="net">连接中</strong></div>
+          <div id="cut-receipts" style="max-height:30vh;overflow:auto"></div>
           <div class="wb-status-row"><span>已选删词</span><strong id="status-cuts">0 词</strong></div>
         </div>
       </div>
@@ -2902,42 +2903,96 @@ fixInput.addEventListener("keydown", (e) => {
 
 /* === D2: Non-Blocking Apply + Lightweight Overall Comment === */
 const applyBtn = document.getElementById("btn-apply-cut");
-applyBtn.addEventListener("click", async () => {
-  if (!review) {
-    showSaveState("尚未连接，暂时无法提交", "err");
-    showToast("尚未连接，暂时无法提交", false);
-    return;
+const edlVersion = document.querySelector('meta[name="video-craft-edl-sha256"]').content;
+const cutBatches = [];
+const receiptLabels = {
+  saved: "已保存，尚未通知", queued: "排队中", processing: "正在处理",
+  completed: "已完成", failed: "处理失败", "accepted-unverified": "等待确认",
+  undelivered: "已保存，未送达",
+};
+let submitting = false;
+function cutLabel(batch) {
+  return receiptLabels[batch.state] || "等待确认";
+}
+function acceptReceipt(batch, result) {
+  if (["completed", "failed"].includes(batch.state)) return;
+  if (result?.submissionId === batch.id && Object.hasOwn(receiptLabels, result.state)) {
+    if (batch.state === "processing" && !["completed", "failed"].includes(result.state)) return;
+    batch.state = result.state;
+  } else if (!batch.state && result?.via === "none" && result.woke === false) {
+    batch.state = "saved";
   }
-  clearTimeout(autoSaveTimer);
-  const payload = buildSelectionsPayload();
-  try {
-    await review.write(payload);
-  } catch (_) {
-    showSaveState("保存失败，请重试", "err");
-    showToast("保存失败，请重试", false);
-    return;
+}
+function drawCutReceipts() {
+  const list = document.getElementById("cut-receipts");
+  list.replaceChildren();
+  for (const batch of cutBatches) {
+    const row = document.createElement("div");
+    row.className = "wb-status-row";
+    const status = document.createElement("strong");
+    status.dataset.batchId = batch.id;
+    status.textContent = cutLabel(batch);
+    row.append(batch.unit + " " + batch.time, status);
+    list.append(row);
   }
-  const extraNote = document.getElementById("ov-text").value.trim();
-  const wakeMsg = "剪接选择已保存（整份覆盖 selections.json）——跑 helpers/_internal/apply_selection.py 应用剪点，再重出这一页。" +
-    (extraNote ? (" 附整体备注：" + extraNote) : "");
-  let standaloneSaved = false;
+}
+async function persistCutReceipts() {
+  if (review.draft) await review.draft({ batches: cutBatches });
+}
+let checkingReceipts = false;
+async function checkReceipts() {
+  if (!review?.receipt || checkingReceipts || document.hidden) return;
+  checkingReceipts = true;
   try {
-    const wakeRes = await review.wake({ unit: "剪接", text: wakeMsg });
-    standaloneSaved = !wakeRes || wakeRes.woke === false;
-    if (extraNote) {
-      document.getElementById("ov-text").value = "";
-      document.getElementById("ov-state").textContent =
-        standaloneSaved ? "已发送（已保存修改，请回对话告知继续处理）" : "已发送";
+    for (const batch of cutBatches) {
+      if (["completed", "failed"].includes(batch.state)) continue;
+      try { acceptReceipt(batch, await review.receipt(batch.id)); } catch { continue; }
     }
-  } catch (_) {
-    standaloneSaved = true;
-  }
-  statusDot.classList.remove("busy");
-  statusDot.classList.add("ok");
-  statusTitle.textContent = "已提交剪辑";
-  const msg = standaloneSaved ? "已保存修改，请回对话告知继续处理" : "已保存并通知继续处理";
-  showSaveState(msg, "ok");
-  showToast(msg, false);
+    drawCutReceipts();
+  } finally { checkingReceipts = false; }
+}
+async function submitCut(unit, text, payload) {
+  if (submitting) return;
+  submitting = true;
+  const id = "cut-" + Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, "0")).join("");
+  const batch = { id, unit, time: new Date().toLocaleTimeString("zh-CN") };
+  try {
+    if (payload) {
+      clearTimeout(autoSaveTimer);
+      const saved = await review.write(payload, { submissionId: id });
+      if (saved?.ok === false) throw new Error("未确认写入");
+    }
+    cutBatches.unshift(batch);
+    await persistCutReceipts();
+    const message = payload
+      ? "video-craft helpers/stage_cut.py apply --selection-file <本批快照> --edl-sha256 " + edlVersion
+      : "整段剪辑意见，EDL " + edlVersion;
+    try {
+      const result = await review.wake({
+        submissionId: id, unit, text: message + " · 批次 " + id + " · 意见 " + JSON.stringify(text)
+      });
+      acceptReceipt(batch, result);
+      if (ovText.value.trim() === text) ovText.value = "";
+    } catch { /* 保留输入，只核对原号。 */ }
+    drawCutReceipts();
+    await persistCutReceipts().catch(() => {});
+    const msg = cutLabel(batch);
+    if (text) ovState.textContent = msg;
+    if (payload) {
+      statusDot.classList.remove("busy");
+      statusDot.classList.add("ok");
+      statusTitle.textContent = "已保存剪辑";
+      showSaveState(msg, "ok");
+    }
+    showToast(msg, false);
+  } catch {
+    if (text) ovState.textContent = "保存失败，输入已保留";
+    if (payload) showSaveState("保存失败，请重试", "err");
+  } finally { submitting = false; }
+}
+applyBtn.addEventListener("click", () => {
+  if (!review) { showSaveState("尚未连接，暂时无法提交", "err"); return; }
+  void submitCut("剪接", ovText.value.trim(), buildSelectionsPayload());
 });
 
 const overallBtn = document.getElementById("btn-overall-comment");
@@ -2982,16 +3037,7 @@ document.getElementById("ov-send").addEventListener("click", async () => {
     ovState.textContent = "未连接";
     return;
   }
-  try {
-    const wakeRes = await review.wake({ unit: "整段", text: "整段剪辑有一条整体意见：" + text });
-    ovText.value = "";
-    const standaloneSaved = !wakeRes || wakeRes.woke === false;
-    const msg = standaloneSaved ? "已发送（已保存修改，请回对话告知继续处理）" : "已发送";
-    ovState.textContent = msg;
-    showToast("整段意见已发送", false);
-  } catch (_) {
-    ovState.textContent = "发送失败";
-  }
+  await submitCut("整段", text, null);
 });
 
 /* === Resizable Monitor Splitter & Orientation === */
@@ -3195,6 +3241,14 @@ async function connectBridge() {
     setNet("离线", "off");
     return;
   }
+  try {
+    const draft = await review.draftRead?.();
+    const batches = draft?.draft?.batches;
+    if (Array.isArray(batches)) cutBatches.push(...batches.filter(b => b?.id && b.unit));
+  } catch { /* 不影响旧宿主浏览 */ }
+  drawCutReceipts();
+  void checkReceipts();
+  setInterval(checkReceipts, 4000);
   setNet("已连接", "ok");
   if (review.theme === "dark" || review.theme === "light") {
     document.body.toggleAttribute("data-ds-dark-theme", review.theme === "dark");

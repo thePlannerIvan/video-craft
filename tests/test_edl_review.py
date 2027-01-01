@@ -358,7 +358,7 @@ class EdlPageContractCase(unittest.TestCase):
         self.assertIn('id="ov-send"', self.html)
         start = self.html.index('document.getElementById("ov-send")')
         block = self.html[start:self.html.index("async function connectBridge()", start)]
-        self.assertIn("review.wake(", block)
+        self.assertIn('submitCut("整段", text, null)', block)
         self.assertNotIn("review.write(", block, "整体那一条不许写文件")
 
     def test_rendering_is_not_behind_any_await(self):
@@ -380,11 +380,11 @@ class EdlPageContractCase(unittest.TestCase):
     def test_saving_goes_through_the_bridge_not_a_hardcoded_endpoint(self):
         self.assertIn("review.write(payload)", self.html)
         self.assertNotIn('fetch("/api/save"', self.html)
-        self.assertIn("helpers/_internal/apply_selection.py", self.html, "门铃那句要说清下一步跑什么")
+        self.assertIn("helpers/stage_cut.py apply", self.html, "门铃那句要说清下一步跑什么")
         self.assertIn('id="btn-apply-cut"', self.html)
         self.assertIn('id="save-state"', self.html)
         self.assertIn("woke === false", self.html)
-        self.assertIn("已保存修改，请回对话告知继续处理", self.html)
+        self.assertIn("已保存，尚未通知", self.html)
 
     def test_workbench_tokens_brand_mark_radii_and_type_scale(self):
         self.assertIn("/*__WORKBENCH_TOKENS__*/", self.html)
@@ -523,7 +523,7 @@ class EdlBrowserCase(unittest.TestCase):
         self.assertEqual(set(saved["words"][0]), {"src", "start", "end"})
         wake_log = self.edit / review_host.WAKE_LOG_NAME
         self.assertTrue(wake_log.is_file(), "保存之后应当敲一下门铃")
-        self.assertIn("apply_selection.py", wake_log.read_text(encoding="utf-8"))
+        self.assertIn("stage_cut.py apply", wake_log.read_text(encoding="utf-8"))
 
     def test_an_overall_opinion_goes_to_the_conversation_and_leaves_the_file_alone(self):
         """R10 / D2 的另一条通道：整体一句 → wake 里有它，`selections.json` **一个字节不变**。"""
@@ -534,7 +534,7 @@ class EdlBrowserCase(unittest.TestCase):
         page.fill("#ov-text", "整段节奏偏慢，这一版剪点我想重挑")
         page.click("#ov-send")
         page.wait_for_function(
-            "() => /已发送/.test(document.getElementById('ov-state').textContent)", timeout=15000)
+            "() => /已保存，尚未通知/.test(document.getElementById('ov-state').textContent)", timeout=15000)
         after = target.read_bytes() if target.is_file() else None
         self.assertEqual(before, after, "整体意见**不许**动 selections.json")
         wake_log = (self.edit / review_host.WAKE_LOG_NAME).read_text(encoding="utf-8")
@@ -816,14 +816,14 @@ class EdlMinimalUiAndDragCase(unittest.TestCase):
         page.locator("#w3").click(modifiers=["Shift"])
         page.click("#btn-apply-cut")
         page.wait_for_function(
-            "() => !document.getElementById('save-state').hidden && /已保存修改，请回对话告知继续处理/.test(document.getElementById('save-state').textContent)",
+            "() => !document.getElementById('save-state').hidden && /已保存，尚未通知/.test(document.getElementById('save-state').textContent)",
             timeout=15000,
         )
         self.assertTrue(sel_file.is_file())
         saved = json.loads(sel_file.read_text(encoding="utf-8"))
         self.assertEqual(sorted(saved), ["dir", "fixes", "pauses", "restore", "words"])
         self.assertEqual(len(saved["words"]), 3)
-        self.assertIn("apply_selection.py", wake_log.read_text(encoding="utf-8"))
+        self.assertIn("stage_cut.py apply", wake_log.read_text(encoding="utf-8"))
 
         before_bytes = sel_file.read_bytes()
         page.click("#btn-overall-comment")
@@ -831,11 +831,21 @@ class EdlMinimalUiAndDragCase(unittest.TestCase):
         page.fill("#ov-text", "整体语速再紧凑一点")
         page.click("#ov-send")
         page.wait_for_function(
-            "() => /已发送/.test(document.getElementById('ov-state').textContent)", timeout=15000
+            "() => /已保存，尚未通知/.test(document.getElementById('ov-state').textContent)", timeout=15000
         )
-        self.assertIn("已保存修改，请回对话告知继续处理", page.inner_text("#ov-state"))
+        self.assertIn("已保存，尚未通知", page.inner_text("#ov-state"))
         self.assertEqual(before_bytes, sel_file.read_bytes(), "整体意见不许污染 selections.json")
         self.assertIn("整体语速再紧凑一点", wake_log.read_text(encoding="utf-8"))
+        events = [json.loads(line) for line in wake_log.read_text().splitlines()]
+        wakes = [e for e in events if e["kind"] == "wake"]
+        self.assertEqual([w["unit"] for w in wakes], ["剪接", "整段"])
+        ids = [w["submission_id"] for w in wakes]
+        self.assertTrue(all(ids))
+        self.assertNotEqual(*ids)
+        self.assertEqual([e["submission_id"] for e in events if e["kind"] == "write" and e["submission_id"]], ids[:1])
+        self.assertIn(page.locator('meta[name="video-craft-edl-sha256"]').get_attribute("content"), wakes[0]["text"])
+        page.reload()
+        page.wait_for_function("() => document.querySelectorAll('#cut-receipts [data-batch-id]').length === 2")
 
     def test_topbar_stage_badge_without_cross_mode_switcher(self):
         page = self.open_page()

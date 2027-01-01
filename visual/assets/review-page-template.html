@@ -716,6 +716,7 @@ body[data-orientation="portrait"] .beat-nav-item.has-thumb .beat-nav-title {
         </button>
         <div class="wb-status-pop" id="status-pop">
           <div class="wb-status-pop-title">状态详情</div>
+          <div class="wb-status-row"><span>导出确认</span><strong id="approval-receipt">未提交</strong></div>
           <div class="wb-status-row"><span>保存状态</span><strong id="save-state">连接中</strong></div>
           <div class="wb-status-row"><span>画面预览</span><strong id="stage-status-label">就绪</strong></div>
         </div>
@@ -1935,6 +1936,11 @@ body[data-orientation="portrait"] .beat-nav-item.has-thumb .beat-nav-title {
     const btn = document.getElementById("btn-approve");
     const lbl = document.getElementById("approve-label");
     if (btn) btn.classList.toggle("approved", state.approved);
+    const status = document.getElementById("approval-receipt");
+    if (state.approvalMeta?.batchId) {
+      status.dataset.batchId = state.approvalMeta.batchId;
+      status.textContent = batchLabel(state.approvalMeta.batchId);
+    }
     if (lbl) lbl.textContent = state.approved ? "已确认导出" : "确认可导出";
   }
 
@@ -1955,7 +1961,53 @@ body[data-orientation="portrait"] .beat-nav-item.has-thumb .beat-nav-title {
     return { records: [], approval: null };
   }
 
-  async function writeSubmissionsDoc(records, approvalPayload = state.approvalMeta) {
+  const receiptStates = new Map();
+  const receiptLabels = {
+    saved: "已保存，尚未通知", queued: "排队中", processing: "正在处理",
+    completed: "已完成", failed: "处理失败", "accepted-unverified": "等待确认",
+    undelivered: "已保存，未送达",
+  };
+  function newBatchId() {
+    return "review-" + Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, "0")).join("");
+  }
+  function batchLabel(id) {
+    return receiptLabels[receiptStates.get(id)] || "已保存，等待确认";
+  }
+  function acceptReceipt(id, result) {
+    const prior = receiptStates.get(id);
+    if (["completed", "failed"].includes(prior)) return;
+    if (result?.submissionId === id && Object.hasOwn(receiptLabels, result.state)) {
+      if (prior === "processing" && !["completed", "failed"].includes(result.state)) return;
+      receiptStates.set(id, result.state);
+    } else if (!prior && result?.via === "none" && result.woke === false) {
+      receiptStates.set(id, "saved");
+    }
+  }
+  async function notifyBatch(id, unit, action) {
+    try {
+      const result = await review.wake({ submissionId: id, unit,
+        text: "video-craft/visual " + JSON.stringify({ action, unit, batchId: id }) +
+          " · helpers/review_inbox.py --batch-id " + id + " --snapshot-file <本批快照>" });
+      acceptReceipt(id, result);
+    } catch { /* 已写入，投递未核对。只查回执，不重复唤醒。 */ }
+    renderNotes();
+    return batchLabel(id);
+  }
+  let checkingReceipts = false;
+  async function checkReceipts() {
+    if (!review?.receipt || checkingReceipts || document.hidden) return;
+    checkingReceipts = true;
+    try {
+      for (const el of document.querySelectorAll("[data-batch-id]")) {
+        const id = el.dataset.batchId;
+        if (["completed", "failed"].includes(receiptStates.get(id))) continue;
+        try { acceptReceipt(id, await review.receipt(id)); } catch { continue; }
+        if (el.dataset.batchId === id) el.textContent = batchLabel(id);
+      }
+    } finally { checkingReceipts = false; }
+  }
+
+  async function writeSubmissionsDoc(records, approvalPayload = state.approvalMeta, submissionId = null) {
     const doc = {
       contract_version: "video-craft-review-submissions/1.0.0",
       surface: "video-craft/visual",
@@ -1965,7 +2017,8 @@ body[data-orientation="portrait"] .beat-nav-item.has-thumb .beat-nav-title {
     if (approvalPayload && typeof approvalPayload === "object") {
       doc.approval = approvalPayload;
     }
-    await review.write(doc);
+    const saved = await review.write(doc, submissionId ? { submissionId } : undefined);
+    if (saved?.ok === false) throw new Error("未确认写入");
   }
 
   function buildRecord(text) {
@@ -1976,7 +2029,7 @@ body[data-orientation="portrait"] .beat-nav-item.has-thumb .beat-nav-title {
       text,
       status: "open",
       buildId: window.__REVIEW_DATA__?.buildId || null,
-      batchId: "review-" + new Date().toISOString().slice(0, 10) + "-1",
+      batchId: newBatchId(),
       createdAt: new Date().toISOString(),
       snapshot: window.__REVIEW_DATA__?.snapshot || loadedTimelineId,
       playbackTimeMs: liveMs,
@@ -2052,6 +2105,12 @@ body[data-orientation="portrait"] .beat-nav-item.has-thumb .beat-nav-title {
       uSpan.className = "feed-unit";
       uSpan.textContent = uLabel;
       top.append(tBtn, uSpan);
+      if (rec.batchId) {
+        const status = document.createElement("span");
+        status.dataset.batchId = rec.batchId;
+        status.textContent = batchLabel(rec.batchId);
+        top.append(status);
+      }
 
       const body = document.createElement("div");
       body.className = "feed-body";
@@ -2103,31 +2162,24 @@ body[data-orientation="portrait"] .beat-nav-item.has-thumb .beat-nav-title {
       const prevDoc = await collectSubmissionsDoc();
       const record = buildRecord(text);
       const nextRecords = prevDoc.records.concat([record]);
-      const preservedApproval = prevDoc.approval || state.approvalMeta;
-      await writeSubmissionsDoc(nextRecords, preservedApproval);
+      const preservedApproval = prevDoc.approval;
+      await writeSubmissionsDoc(nextRecords, preservedApproval, record.batchId);
       cachedRecords = nextRecords;
       state.approvalMeta = preservedApproval;
       renderNotes();
       renderBeats();
       const now = new Date();
       const hhmmss = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
-      let wakeNote = " · 未核对";
-      try {
-        const result = await review.wake({ unit: fbMode === "overall" ? "整片" : record.stepId });
-        if (result && (result.verified || result.Delivered)) wakeNote = " · 已送达";
-        else if (result && result.woke === false) wakeNote = " · 已保存，回对话继续即可";
-      } catch {
-        wakeNote = " · 未送达";
-      }
-      label(`已写入 · ${hhmmss} · 本批 ${nextRecords.length} 条${wakeNote}`, "ok");
+      const delivery = await notifyBatch(record.batchId, record.phase === "overall" ? "整片" : record.stepId, "feedback");
+      label(`已写入 · ${hhmmss} · ${delivery}`, "ok");
       if (staleNoted) noteStaleFree("内容已更新，请刷新。", { withReload: true });
-      fbText.value = "";
+      if (fbText.value.trim() === text) fbText.value = "";
       syncSaveButtonState();
       resetTimeLock();
       if (fbMode === "step" && state.currentScreenObj && state.currentScreenObj.id !== state.step) {
         applyFeedbackTarget(state.currentScreenObj);
       }
-      await clearDraft();
+      if (!fbText.value) await clearDraft().catch(() => {});
       showToast("意见已保存");
     } catch (e) {
       label(`保存失败：${e.message}`, "error");
@@ -2141,8 +2193,11 @@ body[data-orientation="portrait"] .beat-nav-item.has-thumb .beat-nav-title {
   document.getElementById("btn-approve").addEventListener("click", async () => {
     if (!review) { showToast("连接尚未就绪"); return; }
     const nextApproved = !state.approved;
-    state.approved = nextApproved;
+    if (saving) return;
+    saving = true;
+    syncSaveButtonState();
     const envelope = {
+      batchId: newBatchId(),
       kind: "browser-approval",
       approved: nextApproved,
       snapshotHash: window.__REVIEW_DATA__?.snapshot || loadedTimelineId || "",
@@ -2150,17 +2205,23 @@ body[data-orientation="portrait"] .beat-nav-item.has-thumb .beat-nav-title {
       note: nextApproved ? "网页快捷确认可导出" : "网页取消导出确认",
       createdAt: new Date().toISOString(),
     };
-    state.approvalMeta = envelope;
-    syncApproveButton();
     try {
       const prevDoc = await collectSubmissionsDoc();
-      await writeSubmissionsDoc(prevDoc.records, envelope);
+      await writeSubmissionsDoc(prevDoc.records, envelope, envelope.batchId);
+      state.approvalMeta = envelope;
+      state.approved = nextApproved;
+      syncApproveButton();
       cachedRecords = prevDoc.records;
       renderNotes();
-      label(nextApproved ? "已确认可导出" : "已取消导出确认", "ok");
+      const delivery = await notifyBatch(envelope.batchId, nextApproved ? "导出确认" : "取消导出", "approval");
+      syncApproveButton();
+      label((nextApproved ? "已确认可导出" : "已取消导出确认") + " · " + delivery, "ok");
       showToast(nextApproved ? "已确认可导出" : "已取消确认");
     } catch (e) {
       label(`确认失败：${e.message}`, "error");
+    } finally {
+      saving = false;
+      syncSaveButtonState();
     }
   });
 
@@ -2526,6 +2587,8 @@ body[data-orientation="portrait"] .beat-nav-item.has-thumb .beat-nav-title {
     state.approved = Boolean(existingDoc.approval && existingDoc.approval.approved === true);
     syncApproveButton();
     renderNotes();
+    void checkReceipts();
+    setInterval(checkReceipts, 4000);
     await restoreDraft();
     await loadTimeline();
     ensureAudioTrackUrls().catch(() => {});

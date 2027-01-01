@@ -101,6 +101,23 @@ class FinalCutBuildModeTests(unittest.TestCase):
         self.assertNotIn("final-cut-badge", index_html)
         self.assertNotIn("成片态·无工程态", index_html)
 
+    def test_live_digest_uses_the_new_manifest_on_initial_build_and_media_switch(self):
+        sys.path.insert(0, str(BUILD_REVIEW.parent))
+        self.addCleanup(sys.path.pop, 0)
+        from state_fingerprint import source_digest
+        for name in ("final.mp4", "replacement.mp4"):
+            with self.subTest(name=name):
+                media = self.project / "edit" / name
+                if not media.is_file():
+                    shutil.copy(self._template, media)
+                (self.project / "review/media.json").write_text(json.dumps({"compositeVideo": f"edit/{name}"}))
+                proc = self.build("--final-cut")
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                expected = self.review_data()["liveSourceHash"]
+                self.assertEqual(expected, source_digest(self.project.resolve()))
+                media.write_bytes(media.read_bytes() + b"changed")
+                self.assertNotEqual(expected, source_digest(self.project.resolve()))
+
     def test_allow_page_flag_is_retired(self) -> None:
         """--allow-page 旧十步页开关已随 v3.2 退役。"""
         proc = self.build("--allow-page")

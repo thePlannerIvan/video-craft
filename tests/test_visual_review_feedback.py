@@ -504,6 +504,24 @@ class InboxCase(SurfaceWrittenCase):
         )
         return snapshot, source_digest(self.project)
 
+    def test_feedback_batch_reads_frozen_record_only_and_never_imports_approval(self):
+        snapshot, live_hash = self._seed_snapshot_and_live_hash()
+        frozen = self.project / 'batch.json'
+        doc = {"records": [dict(RECORD, batchId="A", text="first"), dict(RECORD, batchId="B", text="second")],
+               "approval": {"kind":"browser-approval", "approved":True, "batchId":"export",
+                            "snapshotHash":snapshot, "liveSourceHash":live_hash, "note":"同意导出"}}
+        frozen.write_text(json.dumps(doc))
+        post_submissions(self.project, [dict(RECORD, batchId="C", text="later")])
+        receipt = INBOX.import_submissions(self.project, batch_id="A", snapshot_file=frozen)
+        self.assertEqual(receipt["seen"], 1)
+        self.assertEqual(receipt["approval"], None)
+        self.assertFalse((self.project / "review/approvals.json").exists())
+        self.assertEqual([r["text"] for r in self.lines("intro.jsonl")], ["first"])
+        with self.assertRaises(ValueError):
+            INBOX.import_submissions(self.project, batch_id="export", snapshot_file=frozen)
+        with self.assertRaises(ValueError):
+            INBOX.import_submissions(self.project, batch_id="C", snapshot_file=frozen)
+
     def test_top_level_approval_envelope_records_approvals_idempotently_and_skips_feedback(self):
         snapshot, live_hash = self._seed_snapshot_and_live_hash()
         path = INBOX.submissions_path(self.project)
@@ -602,8 +620,7 @@ class SurfaceContractCase(TempProjectCase):
         self.assertEqual(doc["dir"], "..")
         self.assertEqual(doc["entry"], "review/index.html")
         self.assertEqual(doc["feedback"], "review-submissions.json")
-        # 唤醒走插话：queue 会让提交排到当前回合之后，模型忙时界面同时出现「已送达」与「排队中」。
-        self.assertEqual(doc["wake"]["mode"], "steer")
+        self.assertEqual(doc["wake"]["mode"], "queue")
         self.assertEqual(doc["capabilities"], ["draft"])
         self.assertEqual(doc["draft"], "review-draft.json")
         self.assertIn('review_inbox.py', doc['wake']['text'])

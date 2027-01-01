@@ -49,8 +49,7 @@ ID = 'video-craft/edl-preview'
 # 一动，页面上的时间轴可能就是旧版。宿主不知道什么变了，页面也没法自己 diff（它手上没有
 # 构建时那份 edl.json），所以那一条提示只说戳证明了的事。
 WATCH = [EDIT_NAME]
-WAKE_TEXT = ('{unit}：剪接选择有更新，读 ' + FEEDBACK_NAME + '，跑 helpers/_internal/apply_selection.py 应用，'
-             '再重出这一页。')
+WAKE_TEXT = '{unit}：按提交批次和 EDL 版本核对剪辑意见，未授权出片。'
 HOST_STATE_REL = review_host.HOST_STATE_NAME                      # 与 surface 同目录
 
 
@@ -102,16 +101,15 @@ def surface_document(edit) -> dict:
         'id': ID,
         'title': 'EDL 剪接预演',
         'description': ('在时间线上拖选要删的词/停顿、双击改字；「保存选择」整份覆盖 '
-                        + FEEDBACK_NAME + '，回对话说一声「剪」。整段意见另走一道，不写进那份文件。'),
+                        + FEEDBACK_NAME + '，应用时按批提交。整段意见单独提交。'),
         'project_root': root,
         'dir': root,
         'entry': (Path(edit).relative_to(common_root(edit))/PAGE_NAME).as_posix(),
         'feedback': FEEDBACK_NAME,
-        # 唤醒走**插话**（`steer` → `next-step`）：提交的语义是"现在就改"，`queue` 会排到当前回合之后。
-        'wake': {'mode': 'steer', 'text': WAKE_TEXT},
+        'wake': {'mode': 'queue', 'text': WAKE_TEXT},
         'watch': list(WATCH),
-        # 这个面不上传图片（审阅只需要时间轴与播放器）。声明为空就是为空。
-        'capabilities': [],
+        'draft': 'cut-review-draft.json',
+        'capabilities': ['draft'],
     }
 
 

@@ -77,9 +77,7 @@ def surface_document(root=None):
         'entry': 'review/index.html',
         'feedback': 'review-submissions.json',
         'draft': 'review-draft.json',
-        # 唤醒走**插话**（`steer` → `next-step`）：人点了提交就是要"现在就改"，而 `queue` 会排到
-        # 当前回合之后 —— 模型正忙时它躺在持久队列里，界面上同时显示「已送达」与「排队中」两份。
-        'wake': {'mode': 'steer', 'text': WAKE_TEXT.replace('<本项目绝对路径>', str(Path(root).resolve()))
+        'wake': {'mode': 'queue', 'text': WAKE_TEXT.replace('<本项目绝对路径>', str(Path(root).resolve()))
                  if root is not None else WAKE_TEXT},
         # 本 Skill 没有单位级版本层（review-and-delivery.md 说明公共缝边界）。
         # 不为了适配缝硬造一个版本号；只声明宿主**该盯哪个文件**——时间轴一重派生，

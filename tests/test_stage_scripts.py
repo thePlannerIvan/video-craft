@@ -27,6 +27,32 @@ def run(script: str, *args: str) -> subprocess.CompletedProcess:
 
 
 class StageShells(unittest.TestCase):
+    def test_apply_uses_frozen_selection_only_and_rejects_stale_edl(self):
+        sys.path.insert(0, str(ROOT / "helpers"))
+        import stage_cut
+        edit = self.project / "edit"
+        (edit / "transcripts").mkdir()
+        (edit / "transcripts/A.json").write_text(json.dumps({"words":[
+            {"type":"word", "text":str(i), "start":i, "end":i+.5} for i in range(4)]}))
+        edl = edit / "edl.json"
+        edl.write_text(json.dumps({"sources":{"A":"unused.mp4"}, "ranges":[{"source":"A","start":0,"end":4}]}))
+        digest = stage_cut.edl_digest(edl)
+        selection = self.project / "data.json"
+        selection.write_text(json.dumps({"words":[{"src":"A", "start":1, "end":1.5}]}))
+        latest = edit / "selections.json"
+        latest.write_text('{"words":[]}')
+        actual_run = stage_cut.Stage.run
+        def execute(stage, tool, *args, **kwargs):
+            if tool == "apply_selection.py":
+                return actual_run(stage, tool, *args, **kwargs)
+            return 0
+        with patch.object(stage_cut.Stage, "run", execute), redirect_stdout(io.StringIO()):
+            stage_cut.do_apply(self.project, edit, False, selection_file=selection, expected_edl=digest)
+            self.assertNotEqual(stage_cut.edl_digest(edl), digest)
+            self.assertEqual(latest.read_text(), '{"words":[]}')
+            with self.assertRaises(stage_cut.Prereq):
+                stage_cut.do_apply(self.project, edit, False, selection_file=latest, expected_edl=digest)
+
     def test_apply_retry_does_not_repeat_edl_edit_and_rebuilds_preview(self):
         sys.path.insert(0, str(ROOT / 'helpers'))
         sys.path.insert(0, str(ROOT / 'helpers' / '_internal'))

@@ -59,7 +59,7 @@ def entry(path: Path) -> dict | None:
     return {"path": str(path), "sha256": sha256(path), "bytes": path.stat().st_size}
 
 
-def source_paths(project: Path, *, include_review: bool = True) -> dict[str, Path]:
+def source_paths(project: Path, *, include_review: bool = True, review_data: dict | None = None) -> dict[str, Path]:
     """Track authored files and used media, excluding render caches, Visual QA sheets, and unused footage."""
     paths = {}
     for rel in ('frame.json', 'material/frame/tokens.json',
@@ -81,12 +81,16 @@ def source_paths(project: Path, *, include_review: bool = True) -> dict[str, Pat
                 paths[p.relative_to(project).as_posix()] = p
     # Existing review/import contracts cover dynamic assets not visible in markup.
     contracts = [project / 'timeline/timeline.json']
-    if include_review: contracts.append(project / 'review/review_data.json')
+    # A build must fingerprint its incoming contract, not the previous file on disk.
+    if include_review and review_data is None:
+        contracts.append(project / 'review/review_data.json')
+    documents = [review_data] if include_review and review_data is not None else []
     for path in contracts:
-        try: data = json.loads(path.read_text(encoding='utf-8'))
+        try: documents.append(json.loads(path.read_text(encoding='utf-8')))
         except (OSError, ValueError): continue
-        records = data.get('sourceManifest') or []
-        records += list((data.get('sourceEvidence') or {}).values())
+    for data in documents:
+        records = list(data.get('sourceManifest') or [])
+        records.extend((data.get('sourceEvidence') or {}).values())
         for record in records:
             if not isinstance(record, dict) or not record.get('path'): continue
             p = Path(record['path'])
@@ -97,13 +101,13 @@ def source_paths(project: Path, *, include_review: bool = True) -> dict[str, Pat
     return paths
 
 
-def source_entries(project: Path) -> dict:
-    return {key: entry(path) for key, path in sorted(source_paths(project).items())}
+def source_entries(project: Path, *, review_data: dict | None = None) -> dict:
+    return {key: entry(path) for key, path in sorted(source_paths(project, review_data=review_data).items())}
 
 
-def source_digest(project: Path) -> str:
+def source_digest(project: Path, *, review_data: dict | None = None) -> str:
     """Return deterministic SHA-256 hex digest of all live tracked source entries."""
-    return hashlib.sha256(json.dumps(source_entries(project), sort_keys=True).encode("utf-8")).hexdigest()
+    return hashlib.sha256(json.dumps(source_entries(project, review_data=review_data), sort_keys=True).encode("utf-8")).hexdigest()
 
 
 def capture(project: Path) -> dict:

@@ -268,12 +268,16 @@ def do_review(project: Path, edit: Path, as_json: bool, surface_only: bool = Fal
     return stage.finish("review", as_json)
 
 
-def do_apply(project: Path, edit: Path, as_json: bool) -> int:
-    if not (edit / "selections.json").is_file():
+def do_apply(project: Path, edit: Path, as_json: bool, *, selection_file: Path | None = None,
+             expected_edl: str | None = None) -> int:
+    if selection_file is not None and not expected_edl:
+        raise Prereq("按批应用剪辑需要本批 EDL 版本")
+    source = selection_file or edit / "selections.json"
+    if not source.is_file():
         raise Prereq(f"还没有 {edit / 'selections.json'}：先让作者在逐字审阅面提交选择")
     stage = Stage("cut")
     receipt = _receipt(edit)
-    selection_digest = _digest(edit / "selections.json")
+    selection_digest = _digest(source)
     digest, raw_digest = _edl_digests(edit)
     accepted = {d for d in (digest, raw_digest) if d}
     same_selection = receipt.get("selection_sha256") == selection_digest
@@ -282,11 +286,13 @@ def do_apply(project: Path, edit: Path, as_json: bool) -> int:
     if same_selection:
         stage.note("相同选择已应用，本次仅重建逐字面，不再次改 EDL")
     else:
-        stage.run("apply_selection.py", edit)
+        if expected_edl is not None and expected_edl != digest:
+            raise Prereq("EDL 已变化，请重新核对剪点")
+        stage.run("apply_selection.py", edit, source)
         digest, _ = _edl_digests(edit)
         (edit / "selections.applied.json").write_text(json.dumps({
             "selection_sha256": selection_digest, "edl_sha256": digest,
-            "selection": json.loads((edit / "selections.json").read_text(encoding="utf-8")),
+            "selection": json.loads(source.read_text(encoding="utf-8")),
         }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     stage.run("edl_preview_build.py", edit)
     stage.run("edl_review_surface.py", edit, "--surface-only")
@@ -304,6 +310,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="prepare 时：转写后端（默认 auto：首选 SeedASR 2.0 → Scribe；离线兜底显式传 mlx）")
     ap.add_argument("--surface-only", action="store_true",
                     help="review 时：只写并校验 surface 契约，不起本地浏览器宿主")
+    ap.add_argument("--selection-file", type=Path, help="本批不可变剪辑选择")
+    ap.add_argument("--edl-sha256", help="提交时审阅面对应的 EDL 版本")
     ap.add_argument("--json", action="store_true", help="给机器读的结果")
     args = ap.parse_args(argv)
 
@@ -315,7 +323,7 @@ def main(argv: list[str] | None = None) -> int:
             return do_prepare(project, edit, args.source, args.backend, args.json)
         if args.action == "review":
             return do_review(project, edit, args.json, surface_only=args.surface_only)
-        return do_apply(project, edit, args.json)
+        return do_apply(project, edit, args.json, selection_file=args.selection_file, expected_edl=args.edl_sha256)
     except Prereq as exc:
         return report_error("cut", args.action, exc, args.json, EXIT_PREREQ)
     except Failed as exc:

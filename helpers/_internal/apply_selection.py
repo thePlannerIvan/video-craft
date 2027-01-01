@@ -42,7 +42,7 @@ from _words import load_words, normalize, words_inside  # noqa: E402
 
 if any(a in ("-h", "--help") for a in sys.argv[1:]):
     print(__doc__)
-    print("Usage: apply_selection.py <edit_dir>")
+    print("Usage: apply_selection.py <edit_dir> [selection_file]")
     sys.exit(0)
 
 EDIT = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path.cwd().resolve()
@@ -53,7 +53,7 @@ MERGE_TOL = 0.02
 MIN_SUBSEG = 0.25
 
 edl_path = EDIT / "edl.json"
-sel_path = EDIT / "selections.json"
+sel_path = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else EDIT / "selections.json"
 if not sel_path.exists():
     sys.exit("no selections.json — save a selection from the word picker first")
 

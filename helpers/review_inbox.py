@@ -88,8 +88,8 @@ def submissions_path(project: Path) -> Path:
     return (surface.parent/str(rel)).resolve()
 
 
-def load_submissions_doc(project: Path) -> tuple[list[dict], dict | None, dict]:
-    path = submissions_path(project)
+def load_submissions_doc(project: Path, snapshot_file: Path | None = None) -> tuple[list[dict], dict | None, dict]:
+    path = snapshot_file or submissions_path(project)
     if not path.is_file():
         return [], None, {}
     try:
@@ -226,14 +226,30 @@ def route_of(record: dict, project: Path | None = None) -> tuple:
     return None, routed, target
 
 
-def import_submissions(project: Path, dry_run: bool = False) -> dict:
+def import_submissions(project: Path, dry_run: bool = False, *, batch_id: str | None = None,
+                       snapshot_file: Path | None = None) -> dict:
     """收件：读提交文件 → 逐条追加进 `feedback/<chapterId>.jsonl`（幂等）。
 
     返回一份能直接给模型看的收据：收了几条、跳了几条（已收过）、拒了几条（及理由）、
     每条落到哪个文件、旧内容备份在哪。
     """
     project = Path(project).expanduser().resolve()
-    records, approval_obj, legacy_adjustments = load_submissions_doc(project)
+    if snapshot_file is not None and not batch_id:
+        raise ValueError("快照收件需要明确批次号")
+    records, approval_obj, legacy_adjustments = load_submissions_doc(project, snapshot_file)
+    if batch_id is not None:
+        if not batch_id.strip():
+            raise ValueError("批次号为空")
+        records = [r for r in records if r.get("batchId") == batch_id]
+        legacy_adjustments = {}
+        if approval_obj and approval_obj.get("batchId") == batch_id:
+            # An old frozen approval cannot restore a revoked or superseded live decision.
+            if records or load_submissions_doc(project)[1] != approval_obj:
+                raise ValueError("导出确认已变更或批次冲突")
+        else:
+            approval_obj = None
+            if len(records) != 1:
+                raise ValueError("找不到唯一的审阅意见批次")
     imported = load_cursor(project)
     binding = _load_review_binding(project)
     approval_receipt = None
@@ -287,9 +303,12 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="收件：审阅面的提交 → feedback/<chapterId>.jsonl 追加")
     parser.add_argument("project", help="视频项目目录（含 review/ timeline/）")
     parser.add_argument("--dry-run", action="store_true", help="只报会收哪几条，不写文件、不动游标")
+    parser.add_argument("--batch-id", help="只收取指定批次的意见或独立导出确认")
+    parser.add_argument("--snapshot-file", type=Path, help="原对话通知附带的不可变数据快照")
     args = parser.parse_args(argv)
     try:
-        receipt = import_submissions(Path(args.project), dry_run=args.dry_run)
+        receipt = import_submissions(Path(args.project), dry_run=args.dry_run, batch_id=args.batch_id,
+                                     snapshot_file=args.snapshot_file)
     except ValueError as error:
         print(json.dumps({"ok": False, "error": str(error)}, ensure_ascii=False, indent=1))
         return 2

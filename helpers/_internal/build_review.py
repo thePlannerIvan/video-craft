@@ -931,7 +931,7 @@ def write_review_files(project_root: Path, review_data: dict) -> tuple[Path, Pat
         src_hash = str(live.get("sourceHash") or "")
         if src_hash:
             review_data["snapshot"] = hashlib.sha256((review_data["snapshot"] + src_hash).encode()).hexdigest()[:20]
-    review_data["liveSourceHash"] = source_digest(project_root)
+    review_data["liveSourceHash"] = source_digest(project_root, review_data=review_data)
 
     # 1. 写入 review_data.json
     data_path = review_dir / "review_data.json"

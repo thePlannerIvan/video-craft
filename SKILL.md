@@ -23,6 +23,10 @@ description: 视频剪辑与工程制作：词级粗剪与语义字幕、定稿�
 | **返修或恢复项目** | 第 9 步 | `helpers/review_inbox.py` → 只改受影响源 → `helpers/review.py`（偏好沉淀见 [preferences.md](references/preferences.md)） | 收件回执 → 改源（不动未波及轨）→ 重建新快照交审 |
 | **作者明确出片** | 第 10 步 | `helpers/deliver.py --render`（自动过导出授权门禁） | 真实媒体文件、严格核验报告与交付指纹落盘 `成品/**` |
 
+## 启动工作台与接收意见
+
+逐字用 `stage_cut.py review --project "<project>" --surface-only`，逐画面用 `review.py "<project>" --no-open`。在 Codex 原对话执行 `node "<core>/scripts/review-host.mjs" open "<surface>" --bind-origin --no-open`，立即在可见内置浏览器复用当前绑定的同址标签或新建标签。核对画面及播放，支持时进入并核验侧栏全屏，否则说明可手动展开。不另挂等待者。按 [review-and-delivery.md](references/review-and-delivery.md) 第 2 节处理每批快照与回执。修改意见无权启动交付。
+
 ## 能力组合、独立画框与阶段总览
 
 第 1–2 步运行 `python3 "<craft>/helpers/_internal/resolve_vault.py" --style <style_id>` 解析`风格卡（Style Card）`（读取 `style.md`、`palette`、`anchors`、`patterns`、可选画框建议与全局视觉/口播底线；未挂载私有库时自动回退开源基准 [author-spec.md](references/author-spec.md) 与 [style-spec.md](references/style-spec.md)）。作者偏好记录、增量返修与规则沉淀统一遵循 [preferences.md](references/preferences.md)。**`风格`只定审美与`风格领词（Style Leading Words）`，与`能力组合`及`画框`彼此独立**。

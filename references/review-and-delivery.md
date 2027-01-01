@@ -28,13 +28,16 @@
 
 ## 2. 收件与返修闭环（`review_inbox.py`）
 
-人提交审阅结果后，先收件核查回执再改源：
+桌面启动沿用 Core 的原对话绑定。Codex 用内置浏览器，Antigravity 用相同启动命令去掉 `--no-open`，DSH 直接用 `review_open`。确认工作台可见、桥与播放可用后可结束启动回合，不并行等待。用户收起侧栏后不因回执抢焦点。无绑定时保留本地意见并说明尚未通知。
 
-```bash
-python3 "<craft>/helpers/review_inbox.py" "<project>"
-```
+收到原对话通知后，核对批次号、审阅面与快照。按通知中的命令登记 `processing`，已处理的批次跳过。使用通知指向的不可变数据文件，缺少快照或版本不符时停止核对。
 
-`review_inbox.py` 会先抽离顶层 `approval` 写入 `review/approvals.json`（不混入普通意见流水），再输出意见收据中的 `imported`、`skipped`、`rejected` 与 `legacy_adjustments`（有 `rejected` 时先修绑定或重建审阅再重收）：
+- **逐字选择**用 `python3 "<craft>/helpers/stage_cut.py" apply --project "<project>" --selection-file "<snapshot>" --edl-sha256 "<提交时的 EDL 摘要>"`。只应用本批剪点，重建逐字页。整段意见单独读取本批通知，不读写选择文件。
+- **逐画面反馈或独立确认**用 `python3 "<craft>/helpers/review_inbox.py" "<project>" --batch-id "<submissionId>" --snapshot-file "<snapshot>"`。普通批次只收对应记录。导出确认须与当前独立确认相符，并通过快照和实时源码校验。仅在手工核对未绑定工作台时用不带批次参数的全量收件。
+- 检查 `imported`、`skipped`、`rejected` 与 `approval`。核实本批写回后登记 `completed`，明确失败登记 `failed` 并说明原因。向原对话回复本批结果。普通反馈不可代替出片授权。
+
+返修步骤如下。
+
 1. 按时间读取 `feedback/*.jsonl`（整片意见在 `overall.jsonl`），对比当前`统一时间轴`与 `snapshot`，旧版意见先重定位再改源；
 2. 口播定稿改动回上游重定；局部动效、镜头、画框或声景直接在 `video-craft` 改源（`storyboard.json`、`remotion/src/**`、`frame.json` 或 `sound_design.py` 参数）；
 3. 改完源后重跑 **`helpers/review.py`** 重建新快照交审；仅当作者在对话中明确指示改动后直接导出时，按第 3 节走`对话明确授权导出`进入交付。

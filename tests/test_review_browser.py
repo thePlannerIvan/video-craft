@@ -215,6 +215,13 @@ class ReviewBrowserTests(unittest.TestCase):
             self.assertEqual(len(wakes), 2)
             self.assertEqual(wakes[0]["unit"], "整片")
             self.assertEqual(wakes[1]["unit"], "intro-001")
+            ids = [overall[0]["batchId"], record["batchId"]]
+            self.assertNotEqual(*ids)
+            self.assertEqual([w["submission_id"] for w in wakes], ids)
+            writes = [e for e in map(json.loads, wake_log.read_text().splitlines()) if e["kind"] == "write"]
+            self.assertEqual([e["submission_id"] for e in writes], ids)
+            self.assertIn("尚未通知", page.inner_text("#notes-feed"))
+            self.assertNotIn("approval", doc)
 
             # 4) Stale timeline warning -> stale flag on record -> #stale-reload
             timeline_path = self.project / "timeline" / "timeline.json"
@@ -344,6 +351,13 @@ class ReviewBrowserTests(unittest.TestCase):
                     doc2 = json.loads(sub_path.read_text(encoding="utf-8"))
                     self.assertEqual(len(doc2["records"]), 2)
                     self.assertTrue(doc2["approval"]["approved"])
+                    ids = [doc2["records"][0]["batchId"], doc2["approval"]["batchId"], doc2["records"][1]["batchId"]]
+                    self.assertEqual(len(set(ids)), 3)
+                    page.wait_for_function("() => !document.getElementById('fb-save').disabled")
+                    wakes = [e for e in map(json.loads, Path(host["wake_log"]).read_text().splitlines())
+                             if e["kind"] == "wake"]
+                    self.assertEqual([e["submission_id"] for e in wakes], ids)
+                    self.assertEqual(wakes[1]["unit"], "导出确认")
                 finally:
                     browser.close()
 
